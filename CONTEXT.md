@@ -79,6 +79,11 @@ _Avoid_: Alarm, notification, alert
 Text or an image saved into a Realm from any browser tab.
 _Avoid_: Clip, snip, save
 
+**Attachment**:
+An image stored in a Realm's `attachments/` folder, re-encoded and named by the hash of its
+contents.
+_Avoid_: Asset, media, upload, file
+
 ### Focus
 
 **Preset**:

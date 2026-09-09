@@ -357,6 +357,20 @@ you can capture *into* Coding while reading in a browser you never switched Real
 - **Text** → appended to the Realm's `Inbox.md` as a blockquote with source URL and timestamp.
 - **Images** → `/<Realm>/attachments/`, referenced by standard relative Markdown link, so the vault stays readable in Obsidian and by Claude Code. Images must render inside notes in the editor.
 
+**Captures are recompressed on arrival** (ADR-0007). The Service re-encodes to WebP at ~q80,
+caps the longest edge at 1600px, and names the file by the SHA-256 of the encoded bytes:
+`attachments/<hash>.webp`.
+
+Git is content-addressed, so an unchanged image is one blob forever — the 15-minute auto-commit
+costs nothing for files that did not change. What accumulates is only *new* bytes, permanently,
+since deleting an image later leaves it in history. Uncompressed, three captures a day is about
+550 MB of image bytes a year and roughly double that on disk. Re-encoding takes a typical
+screenshot from 500 KB–2 MB to 60–120 KB, bringing the year to about **200 MB on disk**.
+Content-addressed names make a repeated capture free and let the folder deduplicate itself.
+
+Re-encoding is lossy, which is invisible for screenshots of web pages but wrong for a diagram
+you will zoom into. The Service keeps an escape hatch to store a capture as lossless PNG.
+
 Captures are raw material and need triage; an inbox is the one place you'll actually look. The
 daily note is deliberately not the destination — it's the artefact you plan in.
 
@@ -462,6 +476,7 @@ Ordered by when each piece becomes usable, not by feature grouping.
 | Vault content leaves the machine (private git remote) | Accepted — deliberate reversal of the v3 rule |
 | A localhost server is reachable by every page you visit | Mitigated — loopback, random port, token, two auth paths; verified in the spike |
 | The Bun Service idles near 110 MB, 10x a Rust equivalent | Accepted — escape hatch is a Rust rewrite of the Service alone |
+| Captured images accumulate in git history forever | Mitigated — WebP re-encode, 1600px cap, content-addressed names; ~200 MB/yr. Next step is gitignoring `attachments/` |
 | Vault content sent to a free AI endpoint with training rights | Accepted — the sharpest tradeoff in the design |
 | Free-tier rate limits and unreliable tool calling | Accepted — expect the Partner to be flaky |
 | A browser without the extension is unblocked | Accepted — deterrent is uninstall friction |
