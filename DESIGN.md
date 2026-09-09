@@ -1,0 +1,410 @@
+# Ascend — Realms Design
+
+**Status:** agreed in design, not yet built. Supersedes `ascend_v3_feature_list.md` and `ascend_srs_v2.md`.
+**Date:** 9 September 2026
+
+---
+
+## 1. What Ascend is now
+
+Ascend is a **local-first desktop app for focused work, organised around Realms.**
+
+A Realm is an area of your life — Coding, Studying, Writing. Each one owns a folder
+of Markdown notes, its own visual identity, its own widgets, its own focus Presets, and its
+own bound sources. Switching Realm changes the whole interface, deliberately: the point is to
+prime a mental context, not to filter a list.
+
+Everything the app knows lives in Markdown files you own. The app helps you plan a day, hold
+focus, see what you've actually done, and talk to an AI partner about it.
+
+**What changed from v3.** Usage of quests, XP and the Pomodoro timer fell to near zero, while
+the notes vault and the daily note became the only parts used daily. Rather than deepen
+machinery nobody ran, the gamified productivity app is replaced by a notes-centred one. This is
+recorded as [ADR-0003](../docs/adr/0003-ascend-becomes-a-local-first-desktop-app-around-realms.md).
+
+---
+
+## 2. Platform
+
+| Concern | Decision |
+|---|---|
+| Shell | **Tauri** — system WebView2, ~10 MB binary. Chosen over Electron because the target machine has 7.8 GB RAM and already runs Chrome, VS Code and Claude Code; an all-day app should not bundle a second Chromium. |
+| UI | The existing React + TypeScript + Vite app, ported. |
+| Browser limb | A minimal **MV3 extension**, installed in *every* browser you use. |
+| App ↔ extension | A **local WebSocket server** in the Tauri app. Several extensions connect at once. |
+| Why split | Only an extension can block sites (`declarativeNetRequest`). Only a desktop app can run `git`, spawn plugins, paint an always-on-top window, and write the vault with no tab open. |
+
+The extension does exactly two things: **enforce blocking** and **capture from the current
+tab**. All state, all logic and all storage live in the desktop app. Switching from Chrome to
+Edge changes nothing, because both browsers ask the same process what's blocked.
+
+**Known hole, accepted:** a browser with no extension installed is unblocked. Closing it
+properly needs hosts-file or proxy-level intervention — admin rights, Defender friction, HTTPS
+complications. Left open; the deterrent is the friction of uninstalling.
+
+---
+
+## 3. The Realm
+
+A Realm is not a folder with a theme. It is a record composed of five things:
+
+1. **A vault folder** — `/Coding/`, `/Studying/`. Notes live in exactly one Realm.
+2. **A view** — background, typography, sidebar icons. Must differ *drastically* between Realms; if it looks the same, the context switch doesn't happen.
+3. **A widget set** — chosen from a catalogue, not hand-built per Realm.
+4. **Bound sources** — repositories, and later other feeds.
+5. **An AI scope** — what the Steward sees when you're standing in it.
+
+Realms are **records you create**, not hardcoded types. Adding a fifth Realm is a user action,
+not a source edit. Chrome allows only four *suggested* hotkeys, which limits shortcuts, not
+Realms.
+
+**Ships with three, developer-first:** Coding, Studying, Writing — plus Core. Business waits
+until there's content for it; a Realm you have nothing to put in is an empty room that makes
+the app feel unfinished.
+
+**The Steward can create Realms**, writing the folder and its config note. This falls under
+"creates new notes directly" in the write policy, and lands at stage 6 with the rest of the
+Steward, not earlier.
+
+### Switching Realms
+
+Realms are presented as a **tab bar** — the same shape as Pinterest's board tabs, where
+selecting a board shows its pins. Selecting a Realm tab shows that Realm's notes. Hotkeys
+switch too, for the first four.
+
+### Realm configuration
+
+A Realm's config — widget order, widget groups, background colour, theme — lives in a
+**`.realm.md`** note with YAML frontmatter. Human-editable, git-versioned, portable, and
+consistent with everything else being a file.
+
+The indexer reads it on change and caches it into SQLite; the UI renders from the cached row.
+**Nothing parses Markdown on render.** This is the same note-is-truth / index-is-queryable
+pattern used for checklist lines, not a new mechanism.
+
+*(This supersedes the earlier decision to hold Realm configs only in SQLite.)*
+
+### Widget catalogue — first build
+
+Six widgets ship initially:
+
+- Daily note + task pool
+- Preset / Dungeon launcher
+- Repo status
+- AI panel
+- Garden
+- Analytics summary
+
+### Notes above Realms
+
+`/Core/` holds notes that outlive any single Realm — long-term plans, monthly plans, a
+self-profile, a CV. These are not "notes in two Realms"; they are notes *about you*. `/Core/`
+is always in view and always in the Steward's context. Tags handle the rarer genuine overlap
+between two Realms.
+
+---
+
+## 4. Storage
+
+### The vault — source of truth
+
+Markdown files on disk, in a **git repository pushed to a private remote**. This replaces
+cloud sync for notes entirely.
+
+- **Auto-commit** on a ~15-minute timer and on quit, then push. Pull on launch.
+- Rejected: commit-per-save (destroys the one thing git history is good for here — finding the version before you wrecked a note) and manual sync (you'll forget).
+- **Single machine**, so no merge strategy is needed.
+
+**This reverses the v3 rule that note content never leaves the machine.** It's a private repo
+you control, and it is now the thing to be careful about.
+
+### Vault layout
+
+```
+/
+├── Core/
+│   ├── Daily/            ← daily notes live here; they are above Realms
+│   ├── <long-term plans, monthly plans, self-profile, CV>
+├── Coding/
+│   ├── attachments/      ← captured images
+│   ├── Inbox.md          ← captured text
+│   └── <notes>
+├── Studying/
+└── Writing/
+```
+
+Existing root notes move into `/Core/` wholesale. Realm folders start empty and fill as you
+touch files. No up-front migration — you'd be classifying notes before knowing how the Realms
+feel.
+
+### Local database
+
+**SQLite in the Tauri core process**, in a `.ascend/` directory, kept out of the vault's git
+history.
+
+Forced by two earlier decisions: the core process serves the WebSocket that tells every
+extension what to block, and it paints the always-on-top timer. Both need current Realm and
+Dungeon state, and neither can reach into a renderer's IndexedDB.
+
+Holds: Sessions, Realm configs, Presets, the Garden, and the checklist index. All of it is a
+**cache** — the index can be rebuilt from the notes at any time.
+
+### The checklist index
+
+A background indexer extracts `- [ ]` lines from notes into queryable rows, the same way
+`MetadataIndexer` already extracts tags and backlinks. The task pool is a table query; it never
+touches the filesystem at render time.
+
+**Caveat to design around:** there are no filesystem change notifications. If you edit the
+vault in Obsidian while Ascend is closed, the index is stale until it rescans. Rescan on window
+focus, comparing `lastModified` per file rather than re-reading everything.
+
+---
+
+## 5. Notes, planning and reminders
+
+**Notes is the landing route.** There is no Home page.
+
+**Launching restores the last Realm**, with the **daily note as the first pinned tab**.
+Restoring the Realm is what makes the context-switch thesis pay across sessions — landing
+somewhere neutral each morning throws away the priming the app is built on — while the pinned
+daily note means the plan is still the first thing you see.
+
+### Notes UI
+
+**Tabs, not cards.** A file list plus open note tabs, Obsidian-style. A card board was
+considered and cut: cards are for choosing, tabs are for working, and the working half is what
+this vault is for. It can return later if browsing ever feels worse than filing.
+
+**Subfolders inside a Realm are free-form.** The Realm is the only structural level Ascend
+imposes; below it, file how you think. An app-imposed `projects/` `reference/` `archive/`
+scaffold looks tidy on day one and fights you by month three, and the vault has to stay legible
+in Obsidian and to Claude Code.
+
+**Pins are global.** A pinned note survives every Realm switch — maximum three, with the daily
+note pinned by default. Per-Realm pins are a later addition, if ever.
+
+**The daily note is the plan.** It lives in `/Core/Daily/` and is global — you only have one
+day. The middle panel opens it with the **task pool docked below**.
+
+**The task pool** shows unchecked checklist lines from the *current Realm's* notes, excluding
+daily notes. The distinction: a box in a project note is *available* work; a box in today's
+note is *committed* work. Clicking a pool item adds it to the daily note. No opt-in marking
+required — the pool works without ceremony.
+
+**Reminders.** A time at the **start** of a checklist line (`1055`, `10:45`) schedules a
+desktop notification. Leading position only, so a note mentioning "the 10:45 train" doesn't
+become an alarm. A line with a leading time is committed by definition.
+
+---
+
+## 6. Focus
+
+**Presets belong to Realms.** Each Realm owns a set — Coding has "Deep" and "Research",
+Studying has "Reading" and "Practice". Presets keep their existing design: allowlist,
+blocklist, confirmation phrase. A shared global pool remains borrowable. Presets get their own
+page and are a first-class feature, not a corner control.
+
+**The Dungeon** is entering a Preset. Non-allowlisted sites become inaccessible across every
+browser with the extension installed.
+
+**The timer is an always-on-top window** — a frameless pill you park in a corner, replacing the
+Windows timer you currently pin. This is built early: it removes the exact reason the previous
+timer was abandoned.
+
+**A Dungeon run creates a Session record** — focus minutes, tab log, interruptions. No XP.
+
+**Leaving early** is deterred two ways: the confirmation phrase (friction at the moment of
+impulse) and a visible record (the abandoned session shows on launch and marks a gap in the
+Garden). Both are self-administered and therefore weak. If the Dungeon doesn't hold, live
+partner presence is the first knob to revisit.
+
+**Default blocklist:** a small curated list of well-known domains, baked in and fully editable.
+Domain-level blocking is inherently leaky — real coverage needs DNS-level filtering. What this
+buys is friction at the moment of impulse, which is the mechanism that works anyway.
+
+---
+
+## 7. Progress
+
+**No XP. No levels. No grades.** The entire progression economy is deleted.
+
+**The Garden** is a per-Realm heatmap grid. `Heatmap365` already exists in `ProgressMain.tsx`
+as a 53×7 GitHub-style grid taking `levels: number[]` — it needs feeding per-Realm data, not
+rewriting.
+
+- **Default fill: completed tasks.** Chosen for execution focus over time.
+- Toggle to focus minutes via the existing `ChartToggle`.
+- *Accepted tradeoff:* a day of real work with sloppy bookkeeping renders as a dead square.
+
+**Streaks are per Realm.** A global streak punishes the behaviour you want — a week of deep
+Coding work would break a Studying streak, and the fix would be five token minutes of
+Studying. Show current and longest per Realm.
+
+**Analytics** shows both time and output, with **time as the spine**: focus minutes per Realm
+per day and week, session counts, interruptions, blocked attempts, plus completed tasks as
+texture. Time is captured automatically; task counts depend on your bookkeeping.
+
+**Quality Score is dropped, its inputs kept.** A composite 0–100 was only worth its opacity
+while something consumed it mechanically, and that was XP. Show interruption count and override
+count directly — "interrupted 6 times, overrode a block twice" tells you what to change;
+"quality: 64" doesn't. `QualityRing` renders a completion percentage instead.
+
+---
+
+## 8. The Steward
+
+The AI partner. Named **Steward** because it covers both halves of the job — it *manages* your
+plans, notes and schedule, and it *serves*: it is on your side, not above you. Warden made the
+Dungeon metaphor too literal; Marshal was all push and no care.
+
+A persona with access to your notes, schedule, goals, plans, repos and difficulties. It asks
+questions, understands your circumstances, and pushes you toward success. Its chat is reachable
+from anywhere and is always aware of the Realm you're standing in.
+
+**Cadence:** a **morning brief and an end-of-day review**, plus on demand. Not reactive at
+first — interruption is what kills these, and you already stopped opening things that demanded
+attention. Reactive triggers (a Dungeon abandoned, a task carried four days, a repo untouched
+for a week) get added later, one at a time.
+
+**Context: an index, not the vault.** The Partner receives note titles, frontmatter, and the
+last 14 daily notes, plus a **tool it calls to read any specific note**. This cuts the prefix
+by an order of magnitude, scales as the vault grows, and produces better behaviour — an agent
+that fetches what it needs reads the relevant note carefully instead of skimming forty.
+
+**Write policy:** creates new notes directly; proposes edits to existing notes as a diff you
+accept. A partner that needs permission to write down what you agreed isn't a partner — but an
+agent silently rewriting notes you authored is how you lose trust in the vault permanently.
+
+**Provider: OpenRouter free tier.** No paid API.
+
+Two consequences, accepted deliberately:
+
+- **Free-tier terms generally permit prompts to be used for training.** The Partner reads your goals, difficulties, self-profile and daily notes. This is the sharpest privacy tradeoff in the design.
+- **Free endpoints are rate-limited and rotate without notice, and tool calling is where small models are least reliable** — which is exactly what the index-plus-fetch design depends on. Expect this to be the flaky part.
+
+Local inference was evaluated and ruled out: Intel UHD integrated graphics, 7.8 GB RAM and an
+i3-1125G4 limit you to a ~3B model on CPU at a few tokens per second, which will not do
+reliable tool calling or coaching worth reading.
+
+---
+
+## 9. Capture
+
+Right-click on any page → **Save to** → a submenu listing Realms, current Realm first. Chrome
+nests context menus natively, so this is one right-click with no modal and no mode error — and
+you can capture *into* Coding while reading in a browser you never switched Realms in.
+
+- **Text** → appended to the Realm's `Inbox.md` as a blockquote with source URL and timestamp.
+- **Images** → `/<Realm>/attachments/`, referenced by standard relative Markdown link, so the vault stays readable in Obsidian and by Claude Code. Images must render inside notes in the editor.
+
+Captures are raw material and need triage; an inbox is the one place you'll actually look. The
+daily note is deliberately not the destination — it's the artefact you plan in.
+
+**Constraint:** capture requires the desktop app running, since the extension sends captures
+over the WebSocket rather than writing files itself. If the app is closed, the extension queues
+and flushes on reconnect.
+
+---
+
+## 10. Repositories
+
+You do not code inside Ascend. You code in VS Code with Claude. The Coding Realm *reports* on
+repositories.
+
+A bound repo is `{ url, localPath }`:
+
+- **Local path first** — the app shells out to `git status` / `git log`: branch, uncommitted changes, ahead/behind, what you touched today. No token, no network. This is what "the status of repos I'm working on" actually means.
+- **GitHub API second** — PRs, issues, CI. Feeds the Partner's "which PR should I tackle".
+
+Storing both on one record from the start avoids restructuring later.
+
+---
+
+## 11. Accountability partner
+
+**A daily summary only.** One record a day: Realms worked, focus minutes, completion
+percentage. No task titles, no note titles, no URLs.
+
+Live presence was considered and rejected as too much continuous exposure. The cost: leaving a
+Dungeon early is invisible to your partner until tomorrow's number is slightly lower.
+
+---
+
+## 12. Plugins
+
+`plugins.json` in the vault root. The app watches it and spawns commands — in Tauri, via the
+shell plugin.
+
+**Local plus a registry**, with you as the sole author. The registry is the remaining
+justification for a remote database.
+
+First customer: **email triage**. Rather than building Gmail OAuth into the app, a script
+fetches your top unread and writes `email.md` into the Business Realm; the app only reads the
+file. Same pattern as the GitHub status injector. If the feed breaks, it breaks in a script you
+can run by hand.
+
+---
+
+## 13. What is deleted
+
+Quests and Tasks as database tables · the XP economy · Quest Level and Ascension Level · Grades
+· GM difficulty validation · AntiQuests · Daily Plans and Committed Tasks as tables ·
+`taskOrders` · the Supabase write-through sync queue and `conflictResolver` ·
+`ascend-backend/` (its only job was hiding an API key from a browser extension; a desktop app
+doesn't have that problem).
+
+A quest is now a `.md` note with tags. The daily note is the plan.
+
+GitHub issues #1, #2, #4, #5 and #6 were closed as superseded. #3 (delete `taskOrders`) remains
+true under any future.
+
+---
+
+## 14. What ports over
+
+| Module | Why it survives |
+|---|---|
+| `NoteEditor.tsx` | 965 lines of CodeMirror configuration you don't want to write twice |
+| `VaultService` | File System Access wrapper — adapts to Tauri's fs |
+| `MetadataIndexer` | Extend it to index checklist lines |
+| `FrontmatterService` | Unchanged |
+| `DailyNoteService` | Retarget to `/Core/Daily/` |
+| `VisibilityTracker` | Interruption tracking for Sessions |
+| Preset + `declarativeNetRequest` code | Moves into the extension limb |
+| `ProgressMain.tsx` charts | `Heatmap365`, `Heatmap90`, `FocusHeatmap`, `AreaChart` + `smoothPath`, `BarRow`, `QualityRing`, `ChartToggle` — pure SVG, prop-driven, zero data coupling |
+
+**Not ported:** `RechartsBarChart.tsx` (the only chart carrying a dependency — drop `recharts`)
+and `src/lib/analytics.ts` (opt-in product telemetry, half its event names reference deleted
+concepts).
+
+---
+
+## 15. Build order
+
+Ordered by when each piece becomes usable, not by feature grouping.
+
+1. **Spine** — Tauri shell, git-backed vault, Realm model, Notes landing route, daily note, task pool.
+   *Replaces what you already open Ascend for every day; usable the moment it exists.*
+2. **Focus** — Presets and Dungeon, the extension limb and WebSocket, the always-on-top timer.
+   *Fixes the specific reason the last version was abandoned.*
+3. **Capture** — context menu, inbox, attachments. Depends on the extension limb and the socket existing.
+4. **Repo status** — local `git` first, GitHub API second.
+5. **Garden and analytics** — after there is data worth charting.
+6. **The Steward.** Includes Realm creation.
+7. **Partner feed and plugins.**
+
+---
+
+## 16. Accepted risks
+
+| Risk | Status |
+|---|---|
+| Vault content leaves the machine (private git remote) | Accepted — deliberate reversal of the v3 rule |
+| Vault content sent to a free AI endpoint with training rights | Accepted — the sharpest tradeoff in the design |
+| Free-tier rate limits and unreliable tool calling | Accepted — expect the Partner to be flaky |
+| A browser without the extension is unblocked | Accepted — deterrent is uninstall friction |
+| Domain-level blocking is leaky | Accepted — the value is friction, not coverage |
+| Garden goes dark on unticked days | Accepted — toggle to minutes exists |
+| Dungeon deterrents are self-administered | Watch — live presence is the fallback |
+| Index goes stale on external vault edits | Mitigated by rescan on focus |

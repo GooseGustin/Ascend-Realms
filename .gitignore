@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+.env
+.env.local
+*.local
+.DS_Store
+Thumbs.db
+.secrets/
+
+# extension build artefacts and signing key — never commit
+dist.crx
+*.pem

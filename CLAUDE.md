@@ -1,0 +1,70 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository.
+
+## What this is
+
+**Ascend Realms** — a local-first desktop app for focused work, organised around Realms.
+Markdown files the user owns are the only source of truth.
+
+A **Realm** is an area of work (Coding, Studying, Writing). Each owns a vault folder, its own
+view, its own widget set, its own focus Presets, and its own bound sources. Switching Realm
+changes the whole interface deliberately, to prime a mental context.
+
+**Status: design complete, no application code yet.** `ported/` holds source copied verbatim
+from the predecessor and not yet adapted — see `PORTING.md`.
+
+## Read these first
+
+| File | What it is |
+|------|-----------|
+| `DESIGN.md` | The agreed design. ~50 decisions, with the rejected alternatives and what each cost. Authoritative for scope. |
+| `CONTEXT.md` | The glossary. Use these words exactly; the `_Avoid_` lines are not suggestions. |
+| `docs/adr/` | Decisions that would otherwise be re-litigated. |
+| `PORTING.md` | What came from the predecessor and what has to change. |
+
+## Vocabulary that bites
+
+- **Realm** is an area of work. **Domain** means a website hostname and nothing else — the blocking code uses it that way throughout. Never use "domain" for a Realm.
+- **Steward** is the AI partner. Not "the GM", not "the assistant", not "Operations Partner".
+- **Task** is an unchecked checklist line in a note. There is no Task table.
+- **Dungeon** is a focus run of a chosen duration with an optional Preset.
+
+## Architecture
+
+**Tauri desktop app + a thin MV3 browser extension.**
+
+- The desktop app is the product. It holds all state, all logic, all storage.
+- The extension does exactly two things: enforce site blocking, and capture from the current tab. It needs **no auth, no OAuth, no cloud** — it talks only to the app's local WebSocket server.
+- Install the extension in every browser; blocking state lives in one process, so switching browsers is not an escape.
+
+**Storage, in two layers:**
+
+1. The **vault** — Markdown on disk, a git repo pushed to a private remote. The source of truth.
+2. **SQLite** in the Tauri core process, under `.ascend/`. Purely a **cache** — Sessions, Realm configs, Presets, the Garden, the checklist index. All of it rebuildable from the notes.
+
+The recurring pattern: **the note is truth, an indexer makes it queryable, the UI reads the
+index.** Applies to checklist lines (the task pool) and to `.realm.md` config alike. Nothing
+parses Markdown on render.
+
+## Rules that are easy to get wrong
+
+- **Never write app state anywhere but the vault or the SQLite cache.** No IndexedDB — the core process can't reach it, and it needs Realm and Dungeon state to serve the WebSocket and paint the always-on-top timer.
+- **The vault must stay legible to Obsidian and to Claude Code.** Relative Markdown links, standard frontmatter, free-form subfolders. No app-only conventions that break outside Ascend.
+- **There are no filesystem change notifications.** Rescan on window focus, comparing `lastModified` per file.
+- **The Steward creates new notes directly; edits to existing notes are proposed as a diff.** Never silently rewrite a note the user authored.
+
+## Issue tracker
+
+GitHub issues via the `gh` CLI, once a remote exists.
+
+Triage labels are the five canonical roles: `needs-triage`, `needs-info`, `ready-for-agent`,
+`ready-for-human`, `wontfix`.
+
+## Predecessor
+
+`../ascend-v3/` is the previous version — a browser-extension app with quests, XP and levels.
+**It is still in daily use and must keep working.** Do not modify it. Its ADR-0001 and ADR-0002
+describe tables that only ever existed there.
+
+Why the split is recorded in `docs/adr/0004-separate-repository-from-ascend-v3.md`.

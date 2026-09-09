@@ -1,0 +1,73 @@
+/* ===== ASCEND v3 DESIGN TOKENS =====
+   Ported verbatim from resources/ascend-v3.html
+   Do not edit values here without updating the prototype.
+*/
+
+:root {
+  --bg-void:    oklch(97% 0.003 240);
+  --bg-deep:    oklch(95% 0.004 240);
+  --bg-surface: oklch(100% 0 0);
+  --bg-elevated:oklch(92% 0.005 240);
+  --text-primary:  oklch(18% 0.01 250);
+  --text-secondary:oklch(35% 0.01 250);
+  --text-muted:    oklch(55% 0.01 250);
+  --text-inverse:  oklch(99% 0 0);
+  --border-subtle: oklch(88% 0.006 240);
+  --border-default:oklch(80% 0.007 240);
+  --accent-primary: oklch(50% 0.18 155);
+  --accent-glow:    color-mix(in oklch, oklch(50% 0.18 155) 10%, transparent);
+  --accent-gold:    oklch(52% 0.17 85);
+  --accent-danger:  oklch(52% 0.2 25);
+  --accent-warning: oklch(58% 0.17 70);
+  --accent-success: oklch(50% 0.18 155);
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --code-bg: oklch(86% 0.007 240);
+  /* Code syntax token colours — light mode (GitHub Light palette) */
+  --code-keyword:   #cf222e;
+  --code-string:    #0a3069;
+  --code-number:    #0550ae;
+  --code-comment:   #6a737d;
+  --code-operator:  #cf222e;
+  --code-type:      #953800;
+  --code-function:  #8250df;
+  --code-property:  #116329;
+  --code-tag:       #116329;
+  --code-attr:      #8250df;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+  --r-xl: 14px;
+  --r-full: 9999px;
+}
+
+[data-theme="dark"] {
+  --bg-void:    oklch(20% 0.01 240);
+  --bg-deep:    oklch(23% 0.012 240);
+  --bg-surface: oklch(27% 0.013 240);
+  --bg-elevated:oklch(32% 0.013 240);
+  --text-primary:  oklch(93% 0.004 240);
+  --text-secondary:oklch(74% 0.008 240);
+  --text-muted:    oklch(52% 0.01 240);
+  --text-inverse:  oklch(99% 0 0);
+  --border-subtle: oklch(32% 0.012 240);
+  --border-default:oklch(38% 0.013 240);
+  --accent-primary: oklch(62% 0.18 155);
+  --accent-glow:    color-mix(in oklch, oklch(62% 0.18 155) 12%, transparent);
+  --accent-gold:    oklch(72% 0.17 85);
+  --accent-danger:  oklch(62% 0.2 25);
+  --accent-warning: oklch(70% 0.16 70);
+  --accent-success: oklch(62% 0.18 155);
+  --code-bg: oklch(15% 0.012 240);
+  /* Code syntax token colours — dark mode (Dracula palette) */
+  --code-keyword:   #ff79c6;
+  --code-string:    #f1fa8c;
+  --code-number:    #bd93f9;
+  --code-comment:   #6272a4;
+  --code-operator:  #ff79c6;
+  --code-type:      #8be9fd;
+  --code-function:  #50fa7b;
+  --code-property:  #ffb86c;
+  --code-tag:       #ff79c6;
+  --code-attr:      #50fa7b;
+}
