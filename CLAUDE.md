@@ -35,10 +35,10 @@ from the predecessor and not yet adapted — see `PORTING.md`.
 **A tray Service + a browser-tab UI + a thin MV3 extension.** The workspace is a pinned tab,
 not a desktop window — see `docs/adr/0005-*`.
 
-- The **Service** holds all state, all logic, all storage, and serves the UI at `http://127.0.0.1:<port>`. Packaged with Tauri for tray, autostart, notifications, installer, and the optional always-on-top pill. Normally runs with no window.
-- The **extension** does three things: enforce site blocking, forward captures, host the side-panel Dungeon timer. It needs **no auth, no OAuth, no cloud** — it talks only to the Service's WebSocket.
+- The **Service** is a **Bun** program holding all state, logic and storage, serving the UI at `http://127.0.0.1:<port>`. TypeScript throughout — no Rust. `Bun.serve()` for HTTP and WebSocket, `bun:sqlite` for the cache, `Bun.spawn` for git and plugins. Verified in `spike/bun/spike.ts`.
+- The **extension** does four things: enforce site blocking, forward captures, host the side-panel Dungeon timer, and fire Reminder notifications. It needs **no auth, no OAuth, no cloud** — it talks only to the Service's WebSocket.
 - Install the extension in every browser; blocking state lives in one process, so switching browsers is not an escape.
-- **Localhost is hostile.** Bind loopback only, random port, per-session token, and an `Origin` allowlist (the app's origin plus known `chrome-extension://` IDs). Any page the user visits can probe 127.0.0.1.
+- **Localhost is hostile.** Bind loopback only, random port, per-session token, and an `Origin` allowlist (the app's origin plus known `chrome-extension://` IDs). Any page the user visits can probe 127.0.0.1. **Two auth paths:** browsers by `Origin` (unforgeable), everything else by token — non-browser clients send no `Origin` at all.
 - **The Service owns the clock.** Browsers throttle background-tab timers; the tab and panel only display a countdown the Service keeps.
 
 **Storage, in two layers:**

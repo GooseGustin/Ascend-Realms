@@ -32,14 +32,20 @@ write the vault when it is closed. So the heavy lifting moves behind it.
 
 | Part | What it is |
 |---|---|
-| **Service** | A small program in the system tray. Owns SQLite, the vault and its git repo, plugins, reminders, notifications, and the WebSocket. Autostarts; you never look at it. |
+| **Service** | A **Bun** program owning SQLite, the vault and its git repo, plugins, reminders and the WebSocket. Autostarts; you never look at it. Verified against every hard requirement in `spike/bun/spike.ts` - see ADR-0006. |
 | **The app** | The React UI, served by the Service at `http://127.0.0.1:<port>` and opened as a **pinned browser tab**. This is the workspace. |
-| **Extension** | Minimal MV3, installed in *every* browser. Enforces blocking, forwards Captures, hosts the side-panel Dungeon timer, and can focus or reopen the app tab. |
+| **Extension** | Minimal MV3, installed in *every* browser. Enforces blocking, forwards Captures, hosts the side-panel Dungeon timer, **fires Reminder notifications**, and can focus or reopen the app tab. |
 | **Pill** *(optional, deferred)* | A small always-on-top native window the Service can open, for stretches of work outside the browser. |
 
-Packaged with **Tauri**, which supplies the tray, autostart, native notifications, the Windows
-installer, and — when it is wanted — the optional pill window. The Service normally runs with
-no window at all.
+**Bun, not Tauri.** Tauri was chosen when the app was a desktop window; once the workspace
+became a browser tab the window went unused, and Tauri was being kept for a tray icon, an
+installer and a deferred pill — thin justification for a second language and a multi-gigabyte
+Rust + MSVC toolchain. Bun gives one language across UI, Service and extension, `Bun.serve()`
+with WebSocket built in, and `bun:sqlite` with no native module to compile.
+
+**Notifications belong to the extension.** Reminders were the strongest argument for a native
+shell; `chrome.notifications` covers them, and for a browser-based workflow a browser is always
+running.
 
 **Why not a plain desktop app.** It was the earlier decision and it was wrong for this user:
 the workspace has to be a tab. **Why not a pure extension** (what ascend-v3 is): that takes
@@ -57,7 +63,7 @@ Any page you visit can attempt `fetch("http://127.0.0.1:...")`, so this is not o
 - Bind to loopback only; never `0.0.0.0`.
 - Random port at startup, written to a local file the app tab reads via its own origin.
 - Per-session token for the tab.
-- **Origin allowlist** on the WebSocket — the app's own origin plus known `chrome-extension://` IDs. Browsers set `Origin` and a page cannot forge it, so this cleanly separates the extension from any web page probing ports.
+- **Two auth paths, and both are needed.** Browsers — the app tab and the extension — are identified by `Origin`, which they set and cannot forge, so an allowlist needs no secret. **Non-browser clients send no `Origin` at all**, so a CLI or Claude Code talking to the Service must present the token instead. An Origin-only rule locks those out; a token-only rule is forgeable by any page that can read the token. The spike verifies all three cases, including a hostile origin refused at the socket.
 - Native messaging is the more robust alternative (no port, OS-mediated) at the cost of a registry-installed host manifest. Fall back to it if port discovery proves fragile.
 
 ### The blocking limb
@@ -72,15 +78,23 @@ complications. Left open; the deterrent is the friction of uninstalling.
 
 ### Footprint
 
+Measured on the target machine, not estimated — see ADR-0006.
+
 | | Cost |
 |---|---|
-| Install | ~10–25 MB. WebView2 ships with Windows 11, so 0 MB there |
-| Service idle, tab closed | ~5–15 MB — just the Rust process |
+| Install (`bun build --compile`) | ~50–100 MB; the Bun runtime is embedded |
+| Service idle, tab closed | **~105–120 MB** |
 | App tab open | a browser tab in a browser already running; no second Chromium |
 | Extension | 10–30 MB; MV3 unloads the service worker when idle |
 
-Close the tab and Ascend costs almost nothing. That is strictly better than a desktop app,
-which holds a WebView2 renderer open for as long as it runs.
+**The Service is not cheap at rest.** A Rust service would idle near 10 MB; Bun idles near
+110 MB — roughly 5–8% of the headroom typically free on a 7.8 GB machine, paid the whole time
+it runs. That gives back part of what choosing Tauri over Electron saved.
+
+Accepted, because the real comparison is not Bun against Rust but Bun against maintaining a
+second language: an Electron build would have cost 300–500 MB, and the app tab itself will cost
+more than the Service does. **If memory pressure bites in use, rewriting the Service in Rust is
+the escape hatch** — the UI, the extension and the protocol are unaffected by it.
 
 ---
 
@@ -429,9 +443,9 @@ concepts).
 
 Ordered by when each piece becomes usable, not by feature grouping.
 
-1. **Spine** — the Service (tray, SQLite, git-backed vault), the UI served to a pinned tab, the Realm model, Notes landing route, daily note, task pool.
+1. **Spine** — the Bun Service (SQLite, git-backed vault), the UI served to a pinned tab, the Realm model, Notes landing route, daily note, task pool.
    *Replaces what you already open Ascend for every day; usable the moment it exists.*
-2. **Focus** — Presets and Dungeon, the extension limb, the WebSocket and its Origin allowlist, the side-panel timer.
+2. **Focus** — Presets and Dungeon, the extension limb, the WebSocket and its two auth paths, the side-panel timer, Reminder notifications.
    *Fixes the specific reason the last version was abandoned.*
 3. **Capture** — context menu, inbox, attachments. Depends on the extension limb and the socket existing.
 4. **Repo status** — local `git` first, GitHub API second.
@@ -446,7 +460,8 @@ Ordered by when each piece becomes usable, not by feature grouping.
 | Risk | Status |
 |---|---|
 | Vault content leaves the machine (private git remote) | Accepted — deliberate reversal of the v3 rule |
-| A localhost server is reachable by every page you visit | Mitigated — loopback, random port, token, Origin allowlist |
+| A localhost server is reachable by every page you visit | Mitigated — loopback, random port, token, two auth paths; verified in the spike |
+| The Bun Service idles near 110 MB, 10x a Rust equivalent | Accepted — escape hatch is a Rust rewrite of the Service alone |
 | Vault content sent to a free AI endpoint with training rights | Accepted — the sharpest tradeoff in the design |
 | Free-tier rate limits and unreliable tool calling | Accepted — expect the Partner to be flaky |
 | A browser without the extension is unblocked | Accepted — deterrent is uninstall friction |
