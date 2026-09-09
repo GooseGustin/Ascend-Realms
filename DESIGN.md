@@ -26,21 +26,61 @@ recorded as [ADR-0003](../docs/adr/0003-ascend-becomes-a-local-first-desktop-app
 
 ## 2. Platform
 
-| Concern | Decision |
-|---|---|
-| Shell | **Tauri** — system WebView2, ~10 MB binary. Chosen over Electron because the target machine has 7.8 GB RAM and already runs Chrome, VS Code and Claude Code; an all-day app should not bundle a second Chromium. |
-| UI | The existing React + TypeScript + Vite app, ported. |
-| Browser limb | A minimal **MV3 extension**, installed in *every* browser you use. |
-| App ↔ extension | A **local WebSocket server** in the Tauri app. Several extensions connect at once. |
-| Why split | Only an extension can block sites (`declarativeNetRequest`). Only a desktop app can run `git`, spawn plugins, paint an always-on-top window, and write the vault with no tab open. |
+The workspace is a **browser tab**, because most of the work happens in the browser and app
+switching is the friction being designed out. But a tab cannot run `git`, spawn a plugin, or
+write the vault when it is closed. So the heavy lifting moves behind it.
 
-The extension does exactly two things: **enforce blocking** and **capture from the current
-tab**. All state, all logic and all storage live in the desktop app. Switching from Chrome to
-Edge changes nothing, because both browsers ask the same process what's blocked.
+| Part | What it is |
+|---|---|
+| **Service** | A small program in the system tray. Owns SQLite, the vault and its git repo, plugins, reminders, notifications, and the WebSocket. Autostarts; you never look at it. |
+| **The app** | The React UI, served by the Service at `http://127.0.0.1:<port>` and opened as a **pinned browser tab**. This is the workspace. |
+| **Extension** | Minimal MV3, installed in *every* browser. Enforces blocking, forwards Captures, hosts the side-panel Dungeon timer, and can focus or reopen the app tab. |
+| **Pill** *(optional, deferred)* | A small always-on-top native window the Service can open, for stretches of work outside the browser. |
+
+Packaged with **Tauri**, which supplies the tray, autostart, native notifications, the Windows
+installer, and — when it is wanted — the optional pill window. The Service normally runs with
+no window at all.
+
+**Why not a plain desktop app.** It was the earlier decision and it was wrong for this user:
+the workspace has to be a tab. **Why not a pure extension** (what ascend-v3 is): that takes
+back the git-backed vault, the plugin escape hatch, the repo-status widget and Capture-with-no-
+tab-open — four things explicitly asked for.
+
+**The Service owns the clock.** Browsers throttle timers in background tabs, so the tab and the
+side panel only ever *display* a countdown the Service is keeping. A Dungeon survives the tab
+being closed.
+
+### Localhost security
+
+Any page you visit can attempt `fetch("http://127.0.0.1:...")`, so this is not optional:
+
+- Bind to loopback only; never `0.0.0.0`.
+- Random port at startup, written to a local file the app tab reads via its own origin.
+- Per-session token for the tab.
+- **Origin allowlist** on the WebSocket — the app's own origin plus known `chrome-extension://` IDs. Browsers set `Origin` and a page cannot forge it, so this cleanly separates the extension from any web page probing ports.
+- Native messaging is the more robust alternative (no port, OS-mediated) at the cost of a registry-installed host manifest. Fall back to it if port discovery proves fragile.
+
+### The blocking limb
+
+The extension does exactly three things: **enforce blocking**, **forward Captures**, and
+**host the side-panel timer**. All state and all logic live in the Service, so switching from
+Chrome to Edge changes nothing — both browsers ask the same process what is blocked.
 
 **Known hole, accepted:** a browser with no extension installed is unblocked. Closing it
 properly needs hosts-file or proxy-level intervention — admin rights, Defender friction, HTTPS
 complications. Left open; the deterrent is the friction of uninstalling.
+
+### Footprint
+
+| | Cost |
+|---|---|
+| Install | ~10–25 MB. WebView2 ships with Windows 11, so 0 MB there |
+| Service idle, tab closed | ~5–15 MB — just the Rust process |
+| App tab open | a browser tab in a browser already running; no second Chromium |
+| Extension | 10–30 MB; MV3 unloads the service worker when idle |
+
+Close the tab and Ascend costs almost nothing. That is strictly better than a desktop app,
+which holds a WebView2 renderer open for as long as it runs.
 
 ---
 
@@ -208,9 +248,14 @@ page and are a first-class feature, not a corner control.
 **The Dungeon** is entering a Preset. Non-allowlisted sites become inaccessible across every
 browser with the extension installed.
 
-**The timer is an always-on-top window** — a frameless pill you park in a corner, replacing the
-Windows timer you currently pin. This is built early: it removes the exact reason the previous
-timer was abandoned.
+**The timer lives in the browser side panel.** A Dungeon countdown in a panel that stays open
+beside whatever you are working on — which, since the work is browser-based, is where you are
+looking. It is a tiny extension page; the Service keeps the clock, the panel displays it.
+
+Chrome and Edge use the Side Panel API; Firefox has `sidebarAction`, a different API for the
+same idea. **The optional pill** — a small always-on-top native window from the Service —
+covers stretches of work outside the browser, and is deferred until the side panel proves
+insufficient.
 
 **A Dungeon run creates a Session record** — focus minutes, tab log, interruptions. No XP.
 
@@ -384,9 +429,9 @@ concepts).
 
 Ordered by when each piece becomes usable, not by feature grouping.
 
-1. **Spine** — Tauri shell, git-backed vault, Realm model, Notes landing route, daily note, task pool.
+1. **Spine** — the Service (tray, SQLite, git-backed vault), the UI served to a pinned tab, the Realm model, Notes landing route, daily note, task pool.
    *Replaces what you already open Ascend for every day; usable the moment it exists.*
-2. **Focus** — Presets and Dungeon, the extension limb and WebSocket, the always-on-top timer.
+2. **Focus** — Presets and Dungeon, the extension limb, the WebSocket and its Origin allowlist, the side-panel timer.
    *Fixes the specific reason the last version was abandoned.*
 3. **Capture** — context menu, inbox, attachments. Depends on the extension limb and the socket existing.
 4. **Repo status** — local `git` first, GitHub API second.
@@ -401,6 +446,7 @@ Ordered by when each piece becomes usable, not by feature grouping.
 | Risk | Status |
 |---|---|
 | Vault content leaves the machine (private git remote) | Accepted — deliberate reversal of the v3 rule |
+| A localhost server is reachable by every page you visit | Mitigated — loopback, random port, token, Origin allowlist |
 | Vault content sent to a free AI endpoint with training rights | Accepted — the sharpest tradeoff in the design |
 | Free-tier rate limits and unreliable tool calling | Accepted — expect the Partner to be flaky |
 | A browser without the extension is unblocked | Accepted — deterrent is uninstall friction |

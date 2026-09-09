@@ -8,13 +8,17 @@ hand-written, so the Rust side is correct.
 As each module is adapted, move it out of `ported/` into its real home. `ported/` should be
 empty by the end of stage 2.
 
+Note the shell changed after these files were copied: the app is a **tray Service serving a
+browser tab**, not a desktop window (`docs/adr/0005-*`). Anything below that says "Tauri's fs"
+or assumes a renderer means: it belongs in the Service now.
+
 `git log` cannot follow these files across the repository boundary. This file is the only
 record of where they came from.
 
 | Ported file | Origin in ascend-v3 | What has to change |
 |---|---|---|
 | `components/notes/NoteEditor.tsx` | `src/components/notes/NoteEditor.tsx` | Nothing structural — 965 lines of CodeMirror configuration, the single largest reason not to start from scratch. Must gain inline image rendering. |
-| `services/vault/VaultService.ts` | `src/services/vault/VaultService.ts` | Replace File System Access API with Tauri's `fs`. Directory handles, permission prompts and the `showDirectoryPicker` flow all disappear. |
+| `services/vault/VaultService.ts` | `src/services/vault/VaultService.ts` | Move filesystem work into the Service. The File System Access API, directory handles, permission prompts and the `showDirectoryPicker` flow all disappear — the UI asks the Service over the WebSocket. |
 | `services/vault/MetadataIndexer.ts` | `src/services/vault/MetadataIndexer.ts` | Extend to index **checklist lines** (the task pool) and **`.realm.md` frontmatter** (Realm config). Gains `removeForPath` and `moveMetadata`, which the old version lacked — the cascade was done ad hoc in a component. Writes to SQLite, not Dexie. |
 | `services/vault/FrontmatterService.ts` | `src/services/vault/FrontmatterService.ts` | Unchanged. |
 | `services/vault/DailyNoteService.ts` | `src/services/vault/DailyNoteService.ts` | Retarget to `/Core/Daily/`. |

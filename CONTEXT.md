@@ -20,6 +20,15 @@ The scope above every Realm, holding notes about the user rather than about a su
 long-term plans, a self-profile, a CV, and the Daily Notes.
 _Avoid_: Global, root, personal, shared
 
+**Service**:
+The background program in the system tray that owns the Vault, the git repo, SQLite, plugins,
+reminders and the WebSocket, and serves the app to a browser tab. The user never looks at it.
+_Avoid_: Server, daemon, backend, core process
+
+**Side Panel**:
+The browser panel hosting the Dungeon countdown beside the user's work.
+_Avoid_: Sidebar, popup, widget
+
 **Vault**:
 The directory of the user's Markdown files, kept as a git repository pushed to a private remote.
 _Avoid_: Notebook, workspace, library

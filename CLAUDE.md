@@ -32,16 +32,19 @@ from the predecessor and not yet adapted — see `PORTING.md`.
 
 ## Architecture
 
-**Tauri desktop app + a thin MV3 browser extension.**
+**A tray Service + a browser-tab UI + a thin MV3 extension.** The workspace is a pinned tab,
+not a desktop window — see `docs/adr/0005-*`.
 
-- The desktop app is the product. It holds all state, all logic, all storage.
-- The extension does exactly two things: enforce site blocking, and capture from the current tab. It needs **no auth, no OAuth, no cloud** — it talks only to the app's local WebSocket server.
+- The **Service** holds all state, all logic, all storage, and serves the UI at `http://127.0.0.1:<port>`. Packaged with Tauri for tray, autostart, notifications, installer, and the optional always-on-top pill. Normally runs with no window.
+- The **extension** does three things: enforce site blocking, forward captures, host the side-panel Dungeon timer. It needs **no auth, no OAuth, no cloud** — it talks only to the Service's WebSocket.
 - Install the extension in every browser; blocking state lives in one process, so switching browsers is not an escape.
+- **Localhost is hostile.** Bind loopback only, random port, per-session token, and an `Origin` allowlist (the app's origin plus known `chrome-extension://` IDs). Any page the user visits can probe 127.0.0.1.
+- **The Service owns the clock.** Browsers throttle background-tab timers; the tab and panel only display a countdown the Service keeps.
 
 **Storage, in two layers:**
 
 1. The **vault** — Markdown on disk, a git repo pushed to a private remote. The source of truth.
-2. **SQLite** in the Tauri core process, under `.ascend/`. Purely a **cache** — Sessions, Realm configs, Presets, the Garden, the checklist index. All of it rebuildable from the notes.
+2. **SQLite** in the Service, under `.ascend/`. Purely a **cache** — Sessions, Realm configs, Presets, the Garden, the checklist index. All of it rebuildable from the notes.
 
 The recurring pattern: **the note is truth, an indexer makes it queryable, the UI reads the
 index.** Applies to checklist lines (the task pool) and to `.realm.md` config alike. Nothing
@@ -49,7 +52,7 @@ parses Markdown on render.
 
 ## Rules that are easy to get wrong
 
-- **Never write app state anywhere but the vault or the SQLite cache.** No IndexedDB — the core process can't reach it, and it needs Realm and Dungeon state to serve the WebSocket and paint the always-on-top timer.
+- **Never write app state anywhere but the vault or the SQLite cache.** No IndexedDB — the Service can't reach it, and it needs Realm and Dungeon state to serve the WebSocket and drive the timer.
 - **The vault must stay legible to Obsidian and to Claude Code.** Relative Markdown links, standard frontmatter, free-form subfolders. No app-only conventions that break outside Ascend.
 - **There are no filesystem change notifications.** Rescan on window focus, comparing `lastModified` per file.
 - **The Steward creates new notes directly; edits to existing notes are proposed as a diff.** Never silently rewrite a note the user authored.

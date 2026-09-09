@@ -2,10 +2,14 @@
 
 Usage of the quest, XP and Pomodoro features dropped to near zero while the notes vault and
 daily note became the only parts used daily. Rather than deepen machinery nobody runs, Ascend
-is rebuilt as a local-first desktop app (Electron) whose organising concept is the **Realm** —
+is rebuilt as a local-first application whose organising concept is the **Realm** —
 an area of work such as Coding or Studying that owns a vault folder, its own view and widget
 set, its own Focus Presets, and its own bound sources. Browser extensions shrink to enforcement
-limbs that subscribe to the desktop app over a local WebSocket.
+limbs that subscribe over a local WebSocket.
+
+*(The shell named here has changed twice since: Electron to Tauri, then desktop window to a
+tray Service with a browser-tab UI. See ADR-0005. The Realm concept and the deletions below
+are unaffected.)*
 
 ## What this deletes
 
