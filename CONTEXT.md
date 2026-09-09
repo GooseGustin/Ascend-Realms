@@ -1,6 +1,6 @@
 # Ascend
 
-Ascend is a local-first desktop app for focused work, organised around Realms. Markdown files
+Ascend is a local-first workspace for focused work, organised around Realms, served to a browser tab by a tray Service. Markdown files
 the user owns are the only source of truth. This file fixes the language of that model. It is
 a glossary and nothing else — no specs, no implementation notes.
 

@@ -7,7 +7,7 @@
 
 ## 1. What Ascend is now
 
-Ascend is a **local-first desktop app for focused work, organised around Realms.**
+Ascend is a **local-first workspace for focused work, organised around Realms** — a pinned browser tab, served by a small program in your system tray.
 
 A Realm is an area of your life — Coding, Studying, Writing. Each one owns a folder
 of Markdown notes, its own visual identity, its own widgets, its own focus Presets, and its

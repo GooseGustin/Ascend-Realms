@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-**Ascend Realms** — a local-first desktop app for focused work, organised around Realms.
+**Ascend Realms** — a local-first workspace for focused work, organised around Realms. The UI is a pinned browser tab served by a tray Service.
 Markdown files the user owns are the only source of truth.
 
 A **Realm** is an area of work (Coding, Studying, Writing). Each owns a vault folder, its own
@@ -54,7 +54,7 @@ parses Markdown on render.
 
 - **Never write app state anywhere but the vault or the SQLite cache.** No IndexedDB — the Service can't reach it, and it needs Realm and Dungeon state to serve the WebSocket and drive the timer.
 - **The vault must stay legible to Obsidian and to Claude Code.** Relative Markdown links, standard frontmatter, free-form subfolders. No app-only conventions that break outside Ascend.
-- **There are no filesystem change notifications.** Rescan on window focus, comparing `lastModified` per file.
+- **There are no filesystem change notifications.** Rescan on tab focus, comparing `lastModified` per file.
 - **The Steward creates new notes directly; edits to existing notes are proposed as a diff.** Never silently rewrite a note the user authored.
 
 ## Issue tracker

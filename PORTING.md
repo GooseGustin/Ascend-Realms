@@ -24,7 +24,7 @@ record of where they came from.
 | `services/vault/DailyNoteService.ts` | `src/services/vault/DailyNoteService.ts` | Retarget to `/Core/Daily/`. |
 | `services/tracker/VisibilityTracker.ts` | `src/services/tracker/VisibilityTracker.ts` | Interruption tracking for Sessions. Persists to SQLite. |
 | `services/preset/FocusPresetService.ts` | `src/services/preset/FocusPresetService.ts` | Presets become Realm-owned. **Drop `durationMin`** — duration belongs to the Dungeon run, not the Preset. Drop the local `SYNC_PRIORITY = 5` shadow and all sync-queue calls. |
-| `background/index.ts` | `src/background/index.ts` | Reference only. The `declarativeNetRequest` blocking logic becomes the extension limb; the timer/alarm logic is replaced by the desktop app's own timer. Everything auth-related is deleted — the limb needs no identity. |
+| `background/index.ts` | `src/background/index.ts` | Reference only. The `declarativeNetRequest` blocking logic becomes the extension limb; the timer/alarm logic is replaced by the Service's own timer. Everything auth-related is deleted — the limb needs no identity. |
 | `components/progress/ProgressMain.tsx` | `src/components/progress/ProgressMain.tsx` | **Reference only — do not port whole.** Take only the chart components: `Heatmap365` (this is the Garden), `Heatmap90`, `FocusHeatmap`, `AreaChart` + `smoothPath`, `BarRow`, `QualityRing`, `ChartToggle`. Pure SVG, prop-driven, zero data coupling. The other ~650 lines are statistics aggregation being replaced. |
 | `styles/tokens.css` | `src/styles/tokens.css` | Starting point for theming. Realms each override these, so the token set has to support per-Realm palettes. |
 
@@ -35,7 +35,7 @@ record of where they came from.
 - **`src/services/sync/`** — `SyncService` and `conflictResolver`. The write-through queue is gone; `conflictResolver` was never called in production anyway.
 - **`src/services/db/`** — the Dexie schema. Replaced by SQLite.
 - **Everything quest, XP, level, grade, AntiQuest, GM or planner related.**
-- **`ascend-backend/`** — its only job was hiding an API key from a browser extension. A desktop app doesn't have that problem.
+- **`ascend-backend/`** — its only job was hiding an API key from a browser extension. The Service holds the key locally, so that problem is gone.
 
 ## Known defects in the ported code
 
