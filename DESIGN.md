@@ -82,7 +82,7 @@ Measured on the target machine, not estimated — see ADR-0006.
 
 | | Cost |
 |---|---|
-| Install (`bun build --compile`) | ~50–100 MB; the Bun runtime is embedded |
+| Install (`bun build --compile`) | **112 MB** *(measured)*; the Bun runtime is embedded |
 | Service idle, tab closed | **~105–120 MB** |
 | App tab open | a browser tab in a browser already running; no second Chromium |
 | Extension | 10–30 MB; MV3 unloads the service worker when idle |

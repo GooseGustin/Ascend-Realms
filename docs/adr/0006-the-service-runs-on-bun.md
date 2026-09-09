@@ -58,8 +58,10 @@ corrected in `DESIGN.md`.
 native shell; `chrome.notifications` covers them, and for a browser-based workflow a browser is
 always running.
 
-**The compiled Service is larger** — `bun build --compile` embeds the runtime, so ~50–100 MB on
-disk against Tauri's ~10 MB. Still far below Electron.
+**The compiled Service is larger** — `bun build --compile` embeds the runtime: **112 MB**,
+measured, against Tauri's ~10 MB. That is closer to Electron than to Tauri on disk. Accepted
+because disk is not the constrained resource on this machine and the vault will dwarf it within
+a year; RAM is the one to watch.
 
 **The tray icon and the installer are no longer free.** A startup-folder entry plus status shown
 in the app tab covers most of what the tray was for. If the always-on-top pill is ever wanted, a
