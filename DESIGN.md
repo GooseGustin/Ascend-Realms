@@ -122,6 +122,10 @@ Steward, not earlier.
 
 ### Switching Realms
 
+**Core has a tab too**, first in the bar. It is not a fourth Realm — it is the scope above them
+all, holding `Daily/`, your plans, and the Steward's knowledge base. On first run, with no last
+Realm to restore, you land there on an empty daily note.
+
 Realms are presented as a **tab bar** — the same shape as Pinterest's board tabs, where
 selecting a board shows its pins. Selecting a Realm tab shows that Realm's notes. Hotkeys
 switch too, for the first four.
@@ -380,6 +384,17 @@ suggestions on the same surface where you are already reviewing yesterday.
 daily notes, and a `Core/Schedule.md` you maintain yourself. A real calendar integration is a
 plugin later — the same pattern chosen for Gmail.
 
+**Chats anchor to notes.** Opening the chat inside a note starts a conversation whose context is
+that note and its Realm; it stays there rather than following you between tabs, and opening the
+chat in another note starts a different thread. History lives in SQLite keyed by note path, and
+the Steward offers to write a **summary** into the note when a conversation reaches something
+worth keeping — never the transcript, which would destroy the note as a note.
+
+**Its knowledge base is Core, in Markdown you can edit.** `Profile.md`, `Schedule.md`,
+`Goals.md` — written during onboarding, extended with use. If the Steward believes something
+wrong about you, you open the file and fix it. Inferred patterns may be cached in SQLite, but
+anything it *believes* is a file. Recorded as ADR-0009.
+
 **Postponement is tracked.** The Steward keeps the carry count per task and raises it once it
 crosses a threshold, rather than letting a task quietly migrate forward forever. A partner that needs permission to write down what you agreed isn't a partner — but an
 agent silently rewriting notes you authored is how you lose trust in the vault permanently.
@@ -394,6 +409,35 @@ Two consequences, accepted deliberately:
 Local inference was evaluated and ruled out: Intel UHD integrated graphics, 7.8 GB RAM and an
 i3-1125G4 limit you to a ~3B model on CPU at a few tokens per second, which will not do
 reliable tool calling or coaching worth reading.
+
+### First run
+
+You land in **Core**, on an empty daily note, with Realm tabs for Coding, Studying and Writing
+already present. A second tab, **Welcome**, explains the app and invites you to meet the Steward
+by opening the chat.
+
+The Steward then asks for a few minutes: how you work, what you are working on, roughly when
+your days have shape. From that it writes `Core/Profile.md`, `Core/Schedule.md` and
+`Core/Goals.md`, seeds an index note per Realm, and offers to create Realms you turn out to
+need. It keeps learning with use rather than trying to finish the job in one sitting.
+
+**What onboarding may create:** Core notes and Realm seeds, including honest setup tasks —
+picking a vault folder, connecting a repo. **Not a pool of invented work.** It has just met you
+and cannot know your actual tasks; a pool of guesses on day one teaches you the pool is noise.
+
+**Two fragilities, accepted knowingly.**
+
+The first thing a user experiences depends on the last thing built — onboarding needs the
+Steward, which is stage 6 of 7. So **the Welcome tab must work standalone**: it explains the app
+and lets you create Realms and notes by hand, with the Steward as an invitation rather than a
+gate. Stage 1 ships that; the conversation arrives later.
+
+And onboarding is a multi-turn conversation on the least reliable component in the design. On a
+free tier, rate limits and flaky tool-calling are expected, and a first-run interview is where
+that failure costs most. **It must be skippable.** A static form collecting the same facts was
+rejected — it is a second implementation of onboarding that will drift from the first.
+
+---
 
 ---
 
@@ -506,14 +550,14 @@ concepts).
 
 Ordered by when each piece becomes usable, not by feature grouping.
 
-1. **Spine** — the Bun Service (SQLite, git-backed vault), the UI served to a pinned tab, the Realm model, Notes landing route, daily note, task pool.
+1. **Spine** — the Bun Service (SQLite, git-backed vault), the UI served to a pinned tab, the Realm model, Core tab, Notes landing route, daily note, task pool, and a standalone Welcome tab.
    *Replaces what you already open Ascend for every day; usable the moment it exists.*
 2. **Focus** — Presets and Dungeon, the extension limb, the WebSocket and its two auth paths, the side-panel timer, Reminder notifications.
    *Fixes the specific reason the last version was abandoned.*
 3. **Capture** — context menu, inbox, attachments. Depends on the extension limb and the socket existing.
 4. **Repo status** — local `git` first, GitHub API second.
 5. **Garden and analytics** — after there is data worth charting.
-6. **The Steward.** Includes Realm creation.
+6. **The Steward.** Anchored chat, the Core knowledge base, onboarding, and Realm creation.
 7. **Partner feed and plugins.**
 
 ---

@@ -17,8 +17,14 @@ _Avoid_: Domain (means a website hostname), area, field, track, space, mode
 
 **Core**:
 The scope above every Realm, holding notes about the user rather than about a subject —
-long-term plans, a self-profile, a CV, and the Daily Notes.
-_Avoid_: Global, root, personal, shared
+long-term plans, a self-profile, a CV, the Daily Notes, and the Steward's knowledge base. Has a
+tab of its own, first in the bar, but is not a Realm.
+_Avoid_: Global, root, personal, home, shared
+
+**Chat**:
+A conversation with the Steward, belonging to the Note it was opened in. Its context is that
+Note and its Realm; it does not follow the user between tabs.
+_Avoid_: Thread, session, conversation panel
 
 **Service**:
 The background program in the system tray that owns the Vault, the git repo, SQLite, plugins,
