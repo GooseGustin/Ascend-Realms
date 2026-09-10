@@ -149,6 +149,23 @@ Six widgets ship initially:
 - Garden
 - Analytics summary
 
+### What a Realm contains
+
+Ascend requires exactly three things, and creates each on demand:
+
+| File | When |
+|---|---|
+| `.realm.md` | At Realm creation — widget order, groups, colour, theme |
+| `Inbox.md` | On the first text Capture |
+| `attachments/` | On the first image Capture |
+
+**Nothing else is imposed.** A new Realm is *seeded* with `Inbox.md` and one index note, both
+deletable — a starting point, not a structure. Subfolders below the Realm are free-form.
+
+**A project is a note tagged `#project`.** No special file, no table — the same move as a quest
+becoming a note with tags. The project widget is a tag query; the task pool reads every note in
+the Realm regardless.
+
 ### Notes above Realms
 
 `/Core/` holds notes that outlive any single Realm — long-term plans, monthly plans, a
@@ -238,17 +255,37 @@ in Obsidian and to Claude Code.
 **Pins are global.** A pinned note survives every Realm switch — maximum three, with the daily
 note pinned by default. Per-Realm pins are a later addition, if ever.
 
-**The daily note is the plan.** It lives in `/Core/Daily/` and is global — you only have one
-day. The middle panel opens it with the **task pool docked below**.
+**One daily note per day**, named by date. A single rolling note would destroy the Garden, the
+analytics, carry-over, and any ability to read back what a given Tuesday looked like — and it
+would make every git diff churn on the same file.
 
-**The task pool** shows unchecked checklist lines from the *current Realm's* notes, excluding
-daily notes. The distinction: a box in a project note is *available* work; a box in today's
-note is *committed* work. Clicking a pool item adds it to the daily note. No opt-in marking
-required — the pool works without ceremony.
+### Committing a task
 
-**Reminders.** A time at the **start** of a checklist line (`1055`, `10:45`) schedules a
-desktop notification. Leading position only, so a note mentioning "the 10:45 train" doesn't
-become an alarm. A line with a leading time is committed by definition.
+Three actions exist on a pool task and stay distinct:
+
+| Action | What happens |
+|---|---|
+| **Commit** | The line is copied into today's daily note. The source line gains an Obsidian block id (`^t7f3a2`); the copy carries the same id. |
+| **Complete** | Ticking either copy flips both. The project note keeps the record of what was done; the daily note records when. |
+| **Remove** (`x`) | The source line is deleted for good. The task leaves the pool permanently. |
+
+Recorded as [ADR-0008](docs/adr/0008-committed-tasks-link-source-and-daily-note-by-block-id.md).
+
+**Repeating tasks** carry a `#daily` or `#weekly` tag in the line itself, and stay in the pool
+after being committed. The rule lives where you can read it, in plain Markdown, and works in
+Obsidian. Repetition opts out of *removal*, not out of linking — a repeating task still gets an
+id and still writes back on completion.
+
+### Carry-over
+
+Yesterday's uncompleted tasks are **offered, never inherited**. They appear in the morning
+brief's review of yesterday — what was checked, what wasn't — and adding one is a click.
+Committing is the ritual the daily note exists for; waking to a plan you never made hollows it
+out, and a task you have quietly given up on would otherwise follow you for months.
+
+- **Yesterday's line is marked `- [>]`** — Obsidian's convention for deferred. It separates a task you moved on from one you abandoned, which is the distinction the postponement count depends on, and it stops every past day reading as a failure.
+- **A carried task arrives untimed.** Its leading time was a decision about yesterday's shape, and re-arming it silently means a notification at a time that already failed once — which is how people learn to ignore notifications.
+- **The strip shows a carry count** — "carried 4×". A task carried four times is telling you it is too big, badly defined, or not actually wanted, and the count surfaces that at the moment you are deciding whether to commit again.
 
 ---
 
@@ -332,7 +369,19 @@ by an order of magnitude, scales as the vault grows, and produces better behavio
 that fetches what it needs reads the relevant note carefully instead of skimming forty.
 
 **Write policy:** creates new notes directly; proposes edits to existing notes as a diff you
-accept. A partner that needs permission to write down what you agreed isn't a partner — but an
+accept.
+
+**Suggestions never touch the daily note directly.** The Steward proposes tasks in the morning
+brief — drawn from your weekly goals, your schedule, and patterns in past daily notes — and you
+click to add them. That keeps the write policy intact without needing a diff UI, and puts
+suggestions on the same surface where you are already reviewing yesterday.
+
+**Schedule** comes from two places, neither of which needs an API: patterns inferred from past
+daily notes, and a `Core/Schedule.md` you maintain yourself. A real calendar integration is a
+plugin later — the same pattern chosen for Gmail.
+
+**Postponement is tracked.** The Steward keeps the carry count per task and raises it once it
+crosses a threshold, rather than letting a task quietly migrate forward forever. A partner that needs permission to write down what you agreed isn't a partner — but an
 agent silently rewriting notes you authored is how you lose trust in the vault permanently.
 
 **Provider: OpenRouter free tier.** No paid API.

@@ -66,6 +66,20 @@ An unchecked checklist line in a Note. Available work when it sits in an ordinar
 committed work once it is in a Daily Note.
 _Avoid_: Todo, item, subtask, quest
 
+**Project**:
+A Note tagged `#project`. Not a file type and not a table — projects are notes, like everything
+else.
+_Avoid_: Quest, epic, initiative
+
+**Repeating Task**:
+A Task tagged `#daily` or `#weekly` in its own line, which stays in the Task Pool after being
+committed.
+_Avoid_: Recurring task, habit, routine
+
+**Carry-over**:
+Yesterday's uncompleted Tasks, offered in the morning brief for re-commitment. Never automatic.
+_Avoid_: Rollover, backlog, inherited
+
 **Task Pool**:
 The unchecked Tasks across the current Realm's Notes, excluding Daily Notes — the work
 available to commit to today.
