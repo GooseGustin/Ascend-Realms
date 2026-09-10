@@ -23,8 +23,13 @@ _Avoid_: Global, root, personal, home, shared
 
 **Chat**:
 A conversation with the Steward, belonging to the Note it was opened in. Its context is that
-Note and its Realm; it does not follow the user between tabs.
+Note and its Realm; it does not follow the user between tabs, and the Note's tab is marked while
+one is anchored.
 _Avoid_: Thread, session, conversation panel
+
+**Flashcard**:
+A `Question :: Answer` line in a Note, reviewable as a deck.
+_Avoid_: Card, quiz item, prompt
 
 **Service**:
 The background program in the system tray that owns the Vault, the git repo, SQLite, plugins,

@@ -291,6 +291,64 @@ out, and a task you have quietly given up on would otherwise follow you for mont
 - **A carried task arrives untimed.** Its leading time was a decision about yesterday's shape, and re-arming it silently means a notification at a time that already failed once — which is how people learn to ignore notifications.
 - **The strip shows a carry count** — "carried 4×". A task carried four times is telling you it is too big, badly defined, or not actually wanted, and the count surfaces that at the moment you are deciding whether to commit again.
 
+### Widgets
+
+Realms compose from a catalogue. Most of the value is in the universal ones; the rest give a
+Realm its character.
+
+**Universal** — available to any Realm, Core included:
+
+| Widget | Shows |
+|---|---|
+| **Notes** | The tab area. The main region, always present. |
+| **Task pool** | Realm-scoped unchecked Tasks, 2–3 columns. Click to commit, `x` to remove, an input to add. |
+| **Garden** | That Realm's heatmap. In Core, every Realm's side by side. |
+| **Dungeon launcher** | Duration picker plus the Realm's Presets. |
+| **Chat** | Opens the anchored Chat. |
+| **Streaks** | Current and longest, per Realm. |
+| **Analytics summary** | Focus minutes, sessions, interruptions. |
+
+**Core:** *Yesterday's review* (the Steward's assessment, what was checked and what wasn't,
+encouragement pointed at the week's goal) · *Goals* (the current week, month and standing goals,
+rendered).
+
+**Coding:** *Repo status* — per bound repo, the branch, ahead/behind, uncommitted file count and
+last commit with a relative time, all from local `git`; open PR count is the API half and comes
+second · *Issues* · *Projects* (notes tagged `#project` with open task counts).
+
+**Studying:** *Flashcards* · *Multiple choice* · *Sources* (notes tagged `#source`, plus the
+snapshot gallery).
+
+**Writing:** *Drafts* (notes tagged `#draft` with a status from frontmatter) · *Word count*.
+
+**Quick-add writes to the Realm's `Inbox.md`.** A hand-typed task is untriaged by definition,
+which is what the Inbox is for — one bucket to review rather than two.
+
+**Flashcards are a plain deck for now.** Cards live in Markdown as `Question :: Answer`, the
+Obsidian spaced-repetition convention, so the Steward and the user write the same thing.
+Spaced-repetition scheduling is wanted later: intervals in SQLite, cards staying in the vault.
+
+### Goals
+
+Periodic goals get periodic notes; standing goals get one file:
+
+```
+Core/Weekly/2026-W37.md      goals and review for one week
+Core/Monthly/2026-09.md      goals and review for one month
+Core/Goals.md                long-term ambitions, no period
+```
+
+A single file would force a choice between overwriting each week — losing the history — and
+accumulating forever, making "what is this week's goal" a parsing problem. Dated notes parallel
+`Core/Daily/` exactly.
+
+**On the ritual day the app creates the note from a template and surfaces it, with or without
+the Steward.** The Steward, when present, opens a conversation about it instead of handing over
+a blank; when absent, the blank is still a prompt. The day is the user's to pick, and it gives
+the Steward a legitimate third moment to speak alongside the morning brief and evening review.
+
+---
+
 ---
 
 ## 6. Focus
@@ -386,7 +444,12 @@ plugin later — the same pattern chosen for Gmail.
 
 **Chats anchor to notes.** Opening the chat inside a note starts a conversation whose context is
 that note and its Realm; it stays there rather than following you between tabs, and opening the
-chat in another note starts a different thread. History lives in SQLite keyed by note path, and
+chat in another note starts a different thread. **The note's tab shows a marker** when a chat is
+anchored to it, so an active conversation is findable rather than lost behind a tab.
+
+The chat appears as a **panel beside the note, inside its tab** — not a bottom drawer and not
+inline at the end of the document. Both of those push the content you are discussing off-screen,
+which is the whole problem. On a narrow window the panel becomes an overlay drawer. History lives in SQLite keyed by note path, and
 the Steward offers to write a **summary** into the note when a conversation reaches something
 worth keeping — never the transcript, which would destroy the note as a note.
 
