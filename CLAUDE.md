@@ -56,6 +56,8 @@ parses Markdown on render.
 - **The vault must stay legible to Obsidian and to Claude Code.** Relative Markdown links, standard frontmatter, free-form subfolders. No app-only conventions that break outside Ascend.
 - **There are no filesystem change notifications.** Rescan on tab focus, comparing `lastModified` per file.
 - **The Steward creates new notes directly; edits to existing notes are proposed as a diff.** Never silently rewrite a note the user authored.
+- **Ascend is single-user and the vault has one writer.** Shared work enters as a bound source — something else owns it, Ascend reports on it. No assignees, no shared boards. ADR-0010.
+- **A Realm gains character by configuring generic widgets, not by adding widget types.** Chart, Gallery, Query List and Embed read a versioned data contract that a plugin writes. Plugins ship data, never UI code. ADR-0011.
 
 ## Issue tracker
 
@@ -66,7 +68,8 @@ Triage labels are the five canonical roles: `needs-triage`, `needs-info`, `ready
 
 ## Predecessor
 
-`../ascend-v3/` is the previous version — a browser-extension app with quests, XP and levels.
+[`ascend-v3`](../../webDevelopment/ascend-project/ascend-v3) is the previous version — a browser-extension app with quests, XP and levels.
+It lives outside this folder, at `projects/webDevelopment/ascend-project/ascend-v3`.
 **It is still in daily use and must keep working.** Do not modify it. Its ADR-0001 and ADR-0002
 describe tables that only ever existed there.
 

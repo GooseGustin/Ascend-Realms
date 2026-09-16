@@ -4,7 +4,7 @@ Ascend is a local-first workspace for focused work, organised around Realms, ser
 the user owns are the only source of truth. This file fixes the language of that model. It is
 a glossary and nothing else — no specs, no implementation notes.
 
-The full design is in `resources/ascend-realms-design.md`.
+The full design is in [`DESIGN.md`](./DESIGN.md).
 
 ## Language
 
@@ -53,9 +53,16 @@ The Note for one calendar day, held in Core. It is the user's plan for that day.
 _Avoid_: Journal, log, daily plan
 
 **Widget**:
-One panel a Realm can display, chosen from a fixed catalogue. A Realm's widget order, grouping
-and colours are declared in its `.realm.md`.
+One panel a Realm can display, chosen from a catalogue. Some are fixed in behaviour, such as the
+Task Pool; the generic ones — Chart, Gallery, Query List, Embed — are pointed at a source and
+render whatever a Data Contract describes. A Realm's widget order, grouping and colours are
+declared in its `.realm.md`.
 _Avoid_: Component, card, module, tool
+
+**Data Contract**:
+The versioned shape a generic Widget expects from the source it is pointed at. Plugins write it,
+Widgets read it, and neither ships UI code to the other.
+_Avoid_: Schema, format, API, spec
 
 **Pin**:
 A Note kept open across every Realm switch. Global, never per-Realm; at most three.
@@ -175,5 +182,11 @@ its state; the user codes elsewhere.
 _Avoid_: Project, linked repo
 
 **Plugin**:
-A user-authored script the app runs on a trigger, declared in `plugins.json`.
+A user-authored script the app runs on a trigger, declared in `plugins.json`. It produces data a
+Widget reads — never interface code the app executes.
 _Avoid_: Extension (means the browser limb), integration, script
+
+**Bound Source**:
+Anything outside the Vault that a Realm reports on — a Bound Repo, a Plugin's output, a feed.
+Work shared with other people enters this way; Ascend is single-user and the Vault has one writer.
+_Avoid_: Integration, connection, sync

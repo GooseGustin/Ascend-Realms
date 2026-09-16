@@ -20,7 +20,7 @@ focus, see what you've actually done, and talk to an AI partner about it.
 **What changed from v3.** Usage of quests, XP and the Pomodoro timer fell to near zero, while
 the notes vault and the daily note became the only parts used daily. Rather than deepen
 machinery nobody ran, the gamified productivity app is replaced by a notes-centred one. This is
-recorded as [ADR-0003](../docs/adr/0003-ascend-becomes-a-local-first-desktop-app-around-realms.md).
+recorded as [ADR-0003](docs/adr/0003-ascend-becomes-a-local-first-desktop-app-around-realms.md).
 
 ---
 
@@ -153,6 +153,9 @@ Six widgets ship initially:
 - Garden
 - Analytics summary
 
+Beyond these, a Realm's character comes from **configuring generic widgets**, not from new widget
+types — see §5 and [ADR-0011](docs/adr/0011-widgets-are-generic-and-read-a-versioned-data-contract.md).
+
 ### What a Realm contains
 
 Ascend requires exactly three things, and creates each on demand:
@@ -189,9 +192,14 @@ cloud sync for notes entirely.
 - **Auto-commit** on a ~15-minute timer and on quit, then push. Pull on launch.
 - Rejected: commit-per-save (destroys the one thing git history is good for here — finding the version before you wrecked a note) and manual sync (you'll forget).
 - **Single machine**, so no merge strategy is needed.
+- **One writer.** Ascend is single-user; work shared with other people arrives as a bound source rather than as a second contributor to the vault. Recorded as [ADR-0010](docs/adr/0010-ascend-is-single-user-and-shared-work-arrives-as-a-bound-source.md).
 
 **This reverses the v3 rule that note content never leaves the machine.** It's a private repo
 you control, and it is now the thing to be careful about.
+
+**Setting up a remote is the wall non-developers hit**, so a hosted vault remote is offered as a
+paid service — see [ADR-0012](docs/adr/0012-hosted-vault-sync-and-a-managed-steward-fund-the-app.md).
+Pointing Ascend at your own remote stays first class and costs nothing.
 
 ### Vault layout
 
@@ -214,12 +222,12 @@ feel.
 
 ### Local database
 
-**SQLite in the Tauri core process**, in a `.ascend/` directory, kept out of the vault's git
-history.
+**SQLite in the Service**, in a `.ascend/` directory, kept out of the vault's git history.
+`bun:sqlite`, so there is no native module to compile — see ADR-0006.
 
-Forced by two earlier decisions: the core process serves the WebSocket that tells every
-extension what to block, and it paints the always-on-top timer. Both need current Realm and
-Dungeon state, and neither can reach into a renderer's IndexedDB.
+Forced by two earlier decisions: the Service serves the WebSocket that tells every extension
+what to block, and it owns the clock that the app tab and the side panel merely display. Both
+need current Realm and Dungeon state, and neither can reach into a browser tab's IndexedDB.
 
 Holds: Sessions, Realm configs, Presets, the Garden, and the checklist index. All of it is a
 **cache** — the index can be rebuilt from the notes at any time.
@@ -320,6 +328,23 @@ second · *Issues* · *Projects* (notes tagged `#project` with open task counts)
 snapshot gallery).
 
 **Writing:** *Drafts* (notes tagged `#draft` with a status from frontmatter) · *Word count*.
+
+**Generic** — the same four widgets, configured differently, are how a Realm gets its character
+without new widget types. Each declares its source in `.realm.md` and reads a **versioned data
+contract**; a plugin writes the data, the widget only renders it. Recorded as
+[ADR-0011](docs/adr/0011-widgets-are-generic-and-read-a-versioned-data-contract.md).
+
+| Widget | Reads |
+|---|---|
+| **Chart** | A Markdown table or a frontmatter series in a Note |
+| **Gallery** | A folder of images — `attachments/`, or any subfolder |
+| **Query list** | A tag or checklist-index query |
+| **Embed** | A Note, or an external page |
+
+Charts for a Business Realm and a carousel for a Graphics one are configuration, not code: the
+ported `ProgressMain.tsx` charts are already pure SVG and prop-driven, and *Projects* and
+*Sources* above are this pattern unacknowledged. Third-party widget *code* is never loaded — the
+app tab holds a token to a Service with filesystem and `git` access.
 
 **Quick-add writes to the Realm's `Inbox.md`.** A hand-typed task is untriaged by definition,
 which is what the Inbox is for — one bucket to review rather than two.
@@ -462,11 +487,15 @@ anything it *believes* is a file. Recorded as ADR-0009.
 crosses a threshold, rather than letting a task quietly migrate forward forever. A partner that needs permission to write down what you agreed isn't a partner — but an
 agent silently rewriting notes you authored is how you lose trust in the vault permanently.
 
-**Provider: OpenRouter free tier.** No paid API.
+**Provider: OpenRouter free tier by default, and bring-your-own key from day one.** The Steward
+talks to any OpenAI-compatible endpoint; the key and base URL are settings. A managed tier is the
+paid alternative for people who want neither a key nor the free tier's terms — see
+[ADR-0012](docs/adr/0012-hosted-vault-sync-and-a-managed-steward-fund-the-app.md). BYO key is a
+field and a switch while the Steward is built at stage 6, and a refactor if left until after.
 
-Two consequences, accepted deliberately:
+Two consequences of the free default, accepted deliberately:
 
-- **Free-tier terms generally permit prompts to be used for training.** The Partner reads your goals, difficulties, self-profile and daily notes. This is the sharpest privacy tradeoff in the design.
+- **Free-tier terms generally permit prompts to be used for training.** The Partner reads your goals, difficulties, self-profile and daily notes. This is the sharpest privacy tradeoff in the design, and it has to be stated plainly where the Steward is first enabled rather than buried — accepting it for yourself and imposing it on another user are different acts.
 - **Free endpoints are rate-limited and rotate without notice, and tool calling is where small models are least reliable** — which is exactly what the index-plus-fetch design depends on. Expect this to be the flaky part.
 
 Local inference was evaluated and ruled out: Intel UHD integrated graphics, 7.8 GB RAM and an
@@ -530,7 +559,7 @@ you will zoom into. The Service keeps an escape hatch to store a capture as loss
 Captures are raw material and need triage; an inbox is the one place you'll actually look. The
 daily note is deliberately not the destination — it's the artefact you plan in.
 
-**Constraint:** capture requires the desktop app running, since the extension sends captures
+**Constraint:** capture requires the Service running, since the extension sends captures
 over the WebSocket rather than writing files itself. If the app is closed, the extension queues
 and flushes on reconnect.
 
@@ -562,11 +591,13 @@ Dungeon early is invisible to your partner until tomorrow's number is slightly l
 
 ## 12. Plugins
 
-`plugins.json` in the vault root. The app watches it and spawns commands — in Tauri, via the
-shell plugin.
+`plugins.json` in the vault root. The Service watches it and spawns commands via `Bun.spawn`.
 
-**Local plus a registry**, with you as the sole author. The registry is the remaining
-justification for a remote database.
+**Local plus a registry**, with you as the sole author at first. The registry is the remaining
+justification for a remote database, and ADR-0011 makes it load-bearing: if generic widgets get
+their data from plugins, the registry is how a Realm gains character, and it needs submissions,
+versioning and a trust story. It stays free — it is not a revenue line, and it carries data
+producers and declarative widget configuration, never third-party UI code.
 
 First customer: **email triage**. Rather than building Gmail OAuth into the app, a script
 fetches your top unread and writes `email.md` into the Business Realm; the app only reads the
@@ -580,7 +611,7 @@ can run by hand.
 Quests and Tasks as database tables · the XP economy · Quest Level and Ascension Level · Grades
 · GM difficulty validation · AntiQuests · Daily Plans and Committed Tasks as tables ·
 `taskOrders` · the Supabase write-through sync queue and `conflictResolver` ·
-`ascend-backend/` (its only job was hiding an API key from a browser extension; a desktop app
+`ascend-backend/` (its only job was hiding an API key from a browser extension; a local Service
 doesn't have that problem).
 
 A quest is now a `.md` note with tags. The daily note is the plan.
@@ -595,7 +626,7 @@ true under any future.
 | Module | Why it survives |
 |---|---|
 | `NoteEditor.tsx` | 965 lines of CodeMirror configuration you don't want to write twice |
-| `VaultService` | File System Access wrapper — adapts to Tauri's fs |
+| `VaultService` | File System Access wrapper — the filesystem work moves into the Service |
 | `MetadataIndexer` | Extend it to index checklist lines |
 | `FrontmatterService` | Unchanged |
 | `DailyNoteService` | Retarget to `/Core/Daily/` |
@@ -625,7 +656,20 @@ Ordered by when each piece becomes usable, not by feature grouping.
 
 ---
 
-## 16. Accepted risks
+## 16. How it is paid for
+
+Ascend is free, and two hosted services carry the cost — **hosted vault sync** and a **managed
+Steward tier**. Neither is obligatory: your own git remote and your own API key are first-class
+paths that cost nothing and must keep working. There is no paid licence, no marketplace revenue
+share, no ads, and nothing derived from vault content is ever sold. Recorded as
+[ADR-0012](docs/adr/0012-hosted-vault-sync-and-a-managed-steward-fund-the-app.md).
+
+Nothing here gets built before the app does. It is written down now only because BYO key at stage
+6 and the widget data contract at stage 7 are cheap to design for and expensive to retrofit.
+
+---
+
+## 17. Accepted risks
 
 | Risk | Status |
 |---|---|
@@ -640,3 +684,5 @@ Ordered by when each piece becomes usable, not by feature grouping.
 | Garden goes dark on unticked days | Accepted — toggle to minutes exists |
 | Dungeon deterrents are self-administered | Watch — live presence is the fallback |
 | Index goes stale on external vault edits | Mitigated by rescan on focus |
+| Hosting other people's vaults raises obligations the local-only design never had | Watch — encryption at rest, a deletion path and a plain-git export are conditions of shipping sync (ADR-0012) |
+| A free managed Steward would be unbounded cost | Mitigated — BYO key is first class, managed inference is paid (ADR-0012) |
