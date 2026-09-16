@@ -40,3 +40,8 @@ block.
 **Footprint improves.** With the tab closed, Ascend is a ~5–15 MB tray process; a desktop app
 would hold a WebView2 renderer open for as long as it ran. Tauri is retained for packaging —
 tray, autostart, native notifications, the Windows installer, and the optional pill.
+
+*(Superseded in part by [ADR-0006](0006-the-service-runs-on-bun.md): Tauri was dropped
+altogether. The Service is a single binary from `bun build --compile`, notifications moved to
+the extension, and the pill stays deferred. The footprint figure above was later measured at
+~105–120 MB rather than 5–15 MB — see ADR-0006.)*

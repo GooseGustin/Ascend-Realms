@@ -11,4 +11,5 @@ Markdown files you own are the only source of truth.
 - [`PORTING.md`](./PORTING.md) — what came from the predecessor
 - [`docs/adr/`](./docs/adr/) — decisions
 
-Successor to [`ascend-v3`](../ascend-v3), which remains in daily use until this replaces it.
+Successor to [`ascend-v3`](../../webDevelopment/ascend-project/ascend-v3) — which lives in the old workspace at
+`projects/webDevelopment/ascend-project/` and remains in daily use until this replaces it.

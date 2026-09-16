@@ -1,16 +1,22 @@
 # Porting from ascend-v3
 
-Everything under `ported/` is copied **verbatim** from `../ascend-v3/src/` and is **not wired
-to any build**. There is no `package.json`, no `tsconfig.json` and no Tauri scaffold yet — that
-is stage 1 work, and the scaffold should be generated with `npm create tauri-app` rather than
-hand-written, so the Rust side is correct.
+Everything under `ported/` is copied **verbatim** from the predecessor's `src/` and is **not
+wired to any build**. There is no `package.json` and no `tsconfig.json` yet — that is stage 1
+work. There is no Tauri scaffold to generate and no Rust toolchain to install: the Service is a
+Bun program and the UI is React served by it (ADR-0006).
+
+**Where the predecessor lives.** `ascend-v3` was left behind when this repository moved to
+`projects/productivity/`. It is at
+[`projects/webDevelopment/ascend-project/ascend-v3`](../../webDevelopment/ascend-project/ascend-v3) — still in daily use, still not to be
+modified.
 
 As each module is adapted, move it out of `ported/` into its real home. `ported/` should be
 empty by the end of stage 2.
 
 Note the shell changed after these files were copied: the app is a **tray Service serving a
-browser tab**, not a desktop window (`docs/adr/0005-*`). Anything below that says "Tauri's fs"
-or assumes a renderer means: it belongs in the Service now.
+browser tab**, not a desktop window (`docs/adr/0005-*`). Anything in the ported code that
+reaches for a desktop shell's filesystem or assumes a renderer means: it belongs in the Service
+now.
 
 `git log` cannot follow these files across the repository boundary. This file is the only
 record of where they came from.
