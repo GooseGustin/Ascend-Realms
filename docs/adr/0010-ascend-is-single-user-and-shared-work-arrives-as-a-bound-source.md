@@ -56,9 +56,10 @@ Ascend reads. This needs no architectural change, because it is what the app alr
 multi-user vaults are answered with a bound source or declined.
 
 **Hosted vault sync (ADR-0012) syncs one user's machines, not several users.** Multi-device is a
-supported future; multi-writer is not. A merge strategy may still be needed for one user on two
-machines, and that is a smaller problem with a real answer — last-writer-wins per file, with git
-history as the recovery path.
+supported future; multi-writer is not. A merge strategy is still needed for one user on two
+machines — that is a smaller problem, and [ADR-0014](0014-the-vault-is-single-machine-at-v1-and-multi-device-by-destination.md)
+answers it. *(The last-writer-wins suggestion made here was rejected there: it deletes the loser
+with no signal, and the file most likely to be edited on two machines is the daily note.)*
 
 **Nothing in the file format needs to change to keep this door open.** Should the decision ever
 be revisited, the vault is still plain Markdown in git, which is the most portable starting point

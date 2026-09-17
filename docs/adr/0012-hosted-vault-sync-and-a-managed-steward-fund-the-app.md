@@ -63,3 +63,46 @@ later polish. It syncs one user's machines — ADR-0010 rules out multiple write
 **Nothing here is built before there is an app.** The project is at build-order stage 1 with no
 paying user and no application code; this ADR fixes the shape so that stage-6 and stage-7 work
 does not foreclose it.
+
+## Amendment — the settled specifics
+
+Six questions this ADR left open, answered:
+
+**Sync is a managed git remote**, not a custom sync engine — plain git over HTTPS with a scoped
+token per user. Export is then free by construction, the client code is the `git push` that
+already exists, and the thing being sold is the absence of setup: onboarding provisions the repo
+and the token without ever saying the word "git". A sync engine would be a year of work to
+differentiate on an axis nobody buys on.
+
+**The managed Steward is the primary line; sync is secondary.** Developers are the audience the
+product is built for, already own a private repo, and will correctly take the free self-hosted
+path forever. "I don't want to think about keys, rate limits or which model" converts on them;
+hosted git never will. Sync becomes primary only when a Realm exists for the non-developer
+segment — that is the trigger to reprice.
+
+**One subscription covers both.** Sync costs almost nothing to give away, makes the price feel
+worth more than its tokens, and raises the cost of leaving. Independent pricing stays in reserve
+for when sync-alone demand is real; going from one simple number to a matrix later is easier
+than untangling one now.
+
+**Flat price, visible budget, and a fallback rather than a stop.** The Steward's usage is
+unbounded per conversation, so two users on one price can differ by 50x, and the heaviest user is
+the most engaged one. A published monthly budget shown as a bar — people accept a cap they can
+see and resent one that ambushes them. At the cap it switches to the user's own key, or to the
+free tier, and says so. Refusing to answer is the only option that loses the customer.
+
+**The free/paid line is model quality and volume, never capability.** [ADR-0015](0015-the-steward-is-an-assistant-with-app-driven-retrieval.md)
+removed capability as a candidate: with app-driven retrieval the free Steward briefs, reviews,
+suggests, writes notes, proposes diffs and searches the vault. Gating *scale* was considered and
+rejected — it punishes long-term users and puts the least reliable mechanism on the free side,
+which is how a funnel teaches people the product does not work.
+
+**Credentials live in the OS credential store**, never the vault and never SQLite — see
+[ADR-0016](0016-an-account-is-additive-and-never-required.md), which also fixes what an account
+may and may not be required for.
+
+**Build order: stage 8**, gated on a number rather than a feeling — sustained daily use by the
+author, plus at least one person outside this machine asking to pay. Within stage 8, the managed
+Steward proxy comes before hosted sync: it follows the ranking above and it is the smaller build,
+an authenticated proxy with a quota counter against operating git hosting. Only BYO key stays in
+stage 6, because only BYO key becomes a refactor if deferred.

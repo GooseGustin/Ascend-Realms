@@ -8,7 +8,7 @@ set, its own Focus Presets, and its own bound sources. Browser extensions shrink
 limbs that subscribe over a local WebSocket.
 
 *(The shell named here has changed twice since: Electron to Tauri, then desktop window to a
-tray Service with a browser-tab UI. See ADR-0005. The Realm concept and the deletions below
+background Service with a browser-tab UI. See ADR-0005. The Realm concept and the deletions below
 are unaffected.)*
 
 ## What this deletes

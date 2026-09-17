@@ -2,7 +2,8 @@
 
 A local-first workspace for focused work, organised around **Realms** — areas of work
 (Coding, Studying, Writing), each with its own notes, interface, widgets and focus Presets.
-Markdown files you own are the only source of truth.
+Markdown files you own are the only source of truth, served to a pinned browser tab by a
+background Service.
 
 **Status:** design complete, no application code yet.
 

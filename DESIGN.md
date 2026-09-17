@@ -7,7 +7,7 @@
 
 ## 1. What Ascend is now
 
-Ascend is a **local-first workspace for focused work, organised around Realms** — a pinned browser tab, served by a small program in your system tray.
+Ascend is a **local-first workspace for focused work, organised around Realms** — a pinned browser tab, served by a small background program on your machine.
 
 A Realm is an area of your life — Coding, Studying, Writing. Each one owns a folder
 of Markdown notes, its own visual identity, its own widgets, its own focus Presets, and its
@@ -32,7 +32,7 @@ write the vault when it is closed. So the heavy lifting moves behind it.
 
 | Part | What it is |
 |---|---|
-| **Service** | A **Bun** program owning SQLite, the vault and its git repo, plugins, reminders and the WebSocket. Autostarts; you never look at it. Verified against every hard requirement in `spike/bun/spike.ts` - see ADR-0006. |
+| **Service** | A **Bun** program owning SQLite, the vault and its git repo, plugins, reminders and the WebSocket. Starts at login; you never look at it — there is no tray icon (ADR-0017). Verified against every hard requirement in `spike/bun/spike.ts` - see ADR-0006. |
 | **The app** | The React UI, served by the Service at `http://127.0.0.1:<port>` and opened as a **pinned browser tab**. This is the workspace. |
 | **Extension** | Minimal MV3, installed in *every* browser. Enforces blocking, forwards Captures, hosts the side-panel Dungeon timer, **fires Reminder notifications**, and can focus or reopen the app tab. |
 | **Pill** *(optional, deferred)* | A small always-on-top native window the Service can open, for stretches of work outside the browser. |
@@ -191,7 +191,8 @@ cloud sync for notes entirely.
 
 - **Auto-commit** on a ~15-minute timer and on quit, then push. Pull on launch.
 - Rejected: commit-per-save (destroys the one thing git history is good for here — finding the version before you wrecked a note) and manual sync (you'll forget).
-- **Single machine**, so no merge strategy is needed.
+- **Single machine at v1**, so no conflict can occur — the remote is backup, not sync. Multi-device is the destination, so the git layer is written as though it may be behind: every auto-push is preceded by a pull-rebase, and **on conflict the Service stops** — it halts auto-commit, leaves both versions, resolves nothing unattended, and notifies. See [ADR-0014](docs/adr/0014-the-vault-is-single-machine-at-v1-and-multi-device-by-destination.md).
+- **The Service never fails quietly on anything that stops the vault being saved.** A stalled sync is a Reminder-class notification through the extension, plus a state indicator in the app tab.
 - **One writer.** Ascend is single-user; work shared with other people arrives as a bound source rather than as a second contributor to the vault. Recorded as [ADR-0010](docs/adr/0010-ascend-is-single-user-and-shared-work-arrives-as-a-bound-source.md).
 
 **This reverses the v3 rule that note content never leaves the machine.** It's a private repo
@@ -207,6 +208,7 @@ Pointing Ascend at your own remote stays first class and costs nothing.
 /
 ├── Core/
 │   ├── Daily/            ← daily notes live here; they are above Realms
+│   ├── Sessions/         ← one note per day of Dungeon runs, aggregates only
 │   ├── <long-term plans, monthly plans, self-profile, CV>
 ├── Coding/
 │   ├── attachments/      ← captured images
@@ -229,8 +231,16 @@ Forced by two earlier decisions: the Service serves the WebSocket that tells eve
 what to block, and it owns the clock that the app tab and the side panel merely display. Both
 need current Realm and Dungeon state, and neither can reach into a browser tab's IndexedDB.
 
-Holds: Sessions, Realm configs, Presets, the Garden, and the checklist index. All of it is a
-**cache** — the index can be rebuilt from the notes at any time.
+Holds: Realm configs, the Garden, the checklist index, the FTS index, chat history and the Tab
+Log. All of it is a **cache** — either rebuildable from the notes, or deliberately machine-local
+and disposable.
+
+**Sessions and Presets are vault files, not rows** — see
+[ADR-0013](docs/adr/0013-sessions-and-presets-are-vault-files-the-tab-log-is-not.md). Nothing in
+the vault used to record a Dungeon run, which meant a restore returned every note and silently
+dropped all of Analytics. A Session note carries aggregates only; the **Tab Log stays in SQLite**,
+per machine, because committing a list of every site you visited would put browsing history in git
+history for good.
 
 ### The checklist index
 
@@ -381,7 +391,8 @@ the Steward a legitimate third moment to speak alongside the morning brief and e
 **Presets belong to Realms.** Each Realm owns a set — Coding has "Deep" and "Research",
 Studying has "Reading" and "Practice". Presets keep their existing design: allowlist,
 blocklist, confirmation phrase. A shared global pool remains borrowable. Presets get their own
-page and are a first-class feature, not a corner control.
+page and are a first-class feature, not a corner control. **They are vault files**, not rows —
+user-authored configuration belongs in a file for the same reason `.realm.md` does (ADR-0013).
 
 **The Dungeon** is entering a Preset. Non-allowlisted sites become inaccessible across every
 browser with the extension installed.
@@ -390,12 +401,21 @@ browser with the extension installed.
 beside whatever you are working on — which, since the work is browser-based, is where you are
 looking. It is a tiny extension page; the Service keeps the clock, the panel displays it.
 
+**The panel also carries quick-capture and Tasks** — an input that appends to the Realm's
+`Inbox.md`, and the Realm's Tasks as tickable lines, both over the WebSocket that is already open.
+That covers jotting something down and ticking something off without leaving the tab you are
+working in. **The editor stays in the workspace tab**: the panel is an extension page, so putting
+`NoteEditor.tsx` in it would push CodeMirror through Chrome Web Store review — the thing ADR-0005
+was pleased to avoid — and would put two live editors on one note.
+
 Chrome and Edge use the Side Panel API; Firefox has `sidebarAction`, a different API for the
 same idea. **The optional pill** — a small always-on-top native window from the Service —
 covers stretches of work outside the browser, and is deferred until the side panel proves
 insufficient.
 
-**A Dungeon run creates a Session record** — focus minutes, tab log, interruptions. No XP.
+**A Dungeon run creates a Session record** — focus minutes, interruptions, overrides. No XP. It is
+appended to `Core/Sessions/YYYY-MM-DD.md` as **aggregates only**; the Tab Log stays in SQLite and
+stays disposable, exactly as its definition promises (ADR-0013).
 
 **Leaving early** is deterred two ways: the confirmation phrase (friction at the moment of
 impulse) and a visible record (the abandoned session shows on launch and marks a gap in the
@@ -450,10 +470,21 @@ first — interruption is what kills these, and you already stopped opening thin
 attention. Reactive triggers (a Dungeon abandoned, a task carried four days, a repo untouched
 for a week) get added later, one at a time.
 
-**Context: an index, not the vault.** The Partner receives note titles, frontmatter, and the
-last 14 daily notes, plus a **tool it calls to read any specific note**. This cuts the prefix
-by an order of magnitude, scales as the vault grows, and produces better behaviour — an agent
-that fetches what it needs reads the relevant note carefully instead of skimming forty.
+**An assistant with app-driven retrieval, not an agent.** One model call per request: the app
+assembles the context, the model returns text. There is no tool-calling loop. The brief and review
+run on a fixed set — `Profile.md`, `Schedule.md`, `Goals.md`, the week note, the last 14 daily
+notes, carry counts. Anchored chat already knows its note. Cross-vault questions go through
+**SQLite FTS5** over note bodies; no embeddings. Recorded as
+[ADR-0015](docs/adr/0015-the-steward-is-an-assistant-with-app-driven-retrieval.md).
+
+*(This supersedes the earlier index-plus-fetch design. What separates an assistant from an agent
+is not whether it reads your notes — it is who decides what to read. Letting the model decide
+buys prefix efficiency, not capability, and pays for it in the one thing free endpoints cannot
+do: reliable tool calling. The loop returns later as an optimisation for large vaults on capable
+models.)*
+
+**General knowledge is in scope, unadvertised.** No chat surface of its own, no model picker. The
+token budget does the enforcing.
 
 **Write policy:** creates new notes directly; proposes edits to existing notes as a diff you
 accept.
@@ -584,6 +615,17 @@ Storing both on one record from the start avoids restructuring later.
 **A daily summary only.** One record a day: Realms worked, focus minutes, completion
 percentage. No task titles, no note titles, no URLs.
 
+**The app generates it; you copy it and send it.** No account, no email, no OAuth, no server, and
+nothing for the recipient to install — it pastes into whatever channel you already share with your
+partner. A webhook was considered and rejected as developer-only: it needs somewhere to point it.
+Routing it through hosted infrastructure was rejected because a free feature would then scale your
+costs with non-paying users.
+
+*Accepted weakness:* a summary you send yourself is self-administered, and on a bad day you simply
+won't send it. The mechanism selects for good days. This is the same weakness §6 names in the
+Dungeon's deterrents, and the honest fallback is the same — a revocable, view-only partner link,
+which needs a relay and therefore waits for the account at stage 8.
+
 Live presence was considered and rejected as too much continuous exposure. The cost: leaving a
 Dungeon early is invisible to your partner until tomorrow's number is slightly lower.
 
@@ -646,13 +688,14 @@ Ordered by when each piece becomes usable, not by feature grouping.
 
 1. **Spine** — the Bun Service (SQLite, git-backed vault), the UI served to a pinned tab, the Realm model, Core tab, Notes landing route, daily note, task pool, and a standalone Welcome tab.
    *Replaces what you already open Ascend for every day; usable the moment it exists.*
-2. **Focus** — Presets and Dungeon, the extension limb, the WebSocket and its two auth paths, the side-panel timer, Reminder notifications.
+2. **Focus** — Presets and Dungeon, the extension limb, the WebSocket and its two auth paths, the side panel (timer, quick-capture, Tasks), Reminder notifications.
    *Fixes the specific reason the last version was abandoned.*
 3. **Capture** — context menu, inbox, attachments. Depends on the extension limb and the socket existing.
 4. **Repo status** — local `git` first, GitHub API second.
 5. **Garden and analytics** — after there is data worth charting.
-6. **The Steward.** Anchored chat, the Core knowledge base, onboarding, and Realm creation.
-7. **Partner feed and plugins.**
+6. **The Steward.** Anchored chat, the Core knowledge base, onboarding, Realm creation, FTS search, and **BYO key** — the one piece of the paid design that must land here, because it is a settings field now and a refactor later.
+7. **Partner feed and plugins.** The partner feed is generate-and-copy; it needs no server.
+8. **Paid infrastructure** — the account, the managed Steward proxy, then hosted sync. *Gated on a number, not a feeling: sustained daily use by you, plus one person outside this machine asking to pay.*
 
 ---
 
@@ -664,8 +707,19 @@ paths that cost nothing and must keep working. There is no paid licence, no mark
 share, no ads, and nothing derived from vault content is ever sold. Recorded as
 [ADR-0012](docs/adr/0012-hosted-vault-sync-and-a-managed-steward-fund-the-app.md).
 
-Nothing here gets built before the app does. It is written down now only because BYO key at stage
-6 and the widget data contract at stage 7 are cheap to design for and expensive to retrofit.
+**One subscription covers both**, at a flat price with a published monthly token budget shown as a
+bar. At the cap the Steward falls back to your own key or the free tier and says so — it never
+refuses to answer. The free/paid line is **model quality and volume, never capability**: with
+app-driven retrieval (ADR-0015) the free Steward does everything the paid one does, with a weaker
+model and a smaller allowance.
+
+An **account** is additive and never required — the app works forever signed out, offline, and
+never blocks on a network call at launch. It buys billing identity, hosted storage and quota, and
+nothing else ([ADR-0016](docs/adr/0016-an-account-is-additive-and-never-required.md)).
+
+Nothing here gets built before the app does — it is stage 8. It is written down now only because
+BYO key at stage 6 and the widget data contract at stage 7 are cheap to design for and expensive
+to retrofit.
 
 ---
 
@@ -674,7 +728,7 @@ Nothing here gets built before the app does. It is written down now only because
 | Risk | Status |
 |---|---|
 | Vault content leaves the machine (private git remote) | Accepted — deliberate reversal of the v3 rule |
-| A localhost server is reachable by every page you visit | Mitigated — loopback, random port, token, two auth paths; verified in the spike |
+| A localhost server is reachable by every page you visit | Mitigated — loopback, random port, token, two auth paths; verified in the spike. Once inference is managed, the token protects spend as well as privacy, so the Service rate-limits inference itself |
 | The Bun Service idles near 110 MB, 10x a Rust equivalent | Accepted — escape hatch is a Rust rewrite of the Service alone |
 | Captured images accumulate in git history forever | Mitigated — WebP re-encode, 1600px cap, content-addressed names; ~200 MB/yr. Next step is gitignoring `attachments/` |
 | Vault content sent to a free AI endpoint with training rights | Accepted — the sharpest tradeoff in the design |
@@ -685,4 +739,6 @@ Nothing here gets built before the app does. It is written down now only because
 | Dungeon deterrents are self-administered | Watch — live presence is the fallback |
 | Index goes stale on external vault edits | Mitigated by rescan on focus |
 | Hosting other people's vaults raises obligations the local-only design never had | Watch — encryption at rest, a deletion path and a plain-git export are conditions of shipping sync (ADR-0012) |
-| A free managed Steward would be unbounded cost | Mitigated — BYO key is first class, managed inference is paid (ADR-0012) |
+| A free managed Steward would be unbounded cost | Mitigated — BYO key is first class, managed inference is paid, and a visible budget falls back rather than stopping (ADR-0012) |
+| Partner check-ins are user-sent and skew toward good days | Watch — same self-administration weakness as the Dungeon's deterrents; the revocable partner link is the fallback (§11) |
+| A sync stall could go unnoticed while the tab is closed | Mitigated — halt-and-notify through the extension, plus a state indicator in the tab (ADR-0014) |

@@ -1,6 +1,6 @@
 # Ascend
 
-Ascend is a local-first workspace for focused work, organised around Realms, served to a browser tab by a tray Service. Markdown files
+Ascend is a local-first workspace for focused work, organised around Realms, served to a browser tab by a background Service. Markdown files
 the user owns are the only source of truth. This file fixes the language of that model. It is
 a glossary and nothing else — no specs, no implementation notes.
 
@@ -32,9 +32,10 @@ A `Question :: Answer` line in a Note, reviewable as a deck.
 _Avoid_: Card, quiz item, prompt
 
 **Service**:
-The background program in the system tray that owns the Vault, the git repo, SQLite, plugins,
-reminders and the WebSocket, and serves the app to a browser tab. The user never looks at it.
-_Avoid_: Server, daemon, backend, core process
+The background program that owns the Vault, the git repo, SQLite, plugins, reminders and the
+WebSocket, and serves the app to a browser tab. It starts at login and the user never looks at
+it. It has no tray icon; its state shows in the app tab.
+_Avoid_: Server, daemon, backend, core process, tray app
 
 **Side Panel**:
 The browser panel hosting the Dungeon countdown beside the user's work.
@@ -129,7 +130,9 @@ enforced across every browser; without one, only the global default blocklist ap
 _Avoid_: Focus mode, deep work mode, lockdown
 
 **Session**:
-The record of one Dungeon run — start, end, focus minutes, Interruptions, Tab Log.
+The record of one Dungeon run — start, end, focus minutes, Realm, Preset, Interruption and
+Override counts — appended to a dated note in `Core/Sessions/`. Aggregates only; the Tab Log is
+not part of it.
 _Avoid_: Sitting, block, work period
 
 **Interruption**:
@@ -149,7 +152,8 @@ A site that interrupts with a challenge the user can pass to continue.
 _Avoid_: Warning, greylist
 
 **Tab Log**:
-The record of sites visited during one Session, kept with that Session and no longer.
+The record of sites visited during one Session, kept with that Session and no longer. It lives in
+SQLite, never in the Vault, and is never committed.
 _Avoid_: History, browsing log
 
 ### Progress
@@ -175,6 +179,16 @@ _Avoid_: GM, AI, assistant, coach, agent, bot, Operations Partner, Warden
 A person who receives a daily summary of the user's Realms worked, focus minutes and completion
 percentage. A human, never the AI.
 _Avoid_: Watcher, buddy, friend
+
+**Check-in**:
+The daily summary the app generates for an Accountability Partner, which the user copies and
+sends themselves. Distinct from the Steward's evening **review**, which is for the user alone.
+_Avoid_: Report, standup, update, digest
+
+**Account**:
+Optional sign-in, buying exactly three things — billing identity, hosted storage, and a managed
+inference quota. The app is fully usable without one, forever.
+_Avoid_: Login, profile (means `Core/Profile.md`), user, subscription
 
 **Bound Repo**:
 A code repository a Realm reports on, identified by a remote URL and a local path. Ascend reads

@@ -13,7 +13,7 @@ modified.
 As each module is adapted, move it out of `ported/` into its real home. `ported/` should be
 empty by the end of stage 2.
 
-Note the shell changed after these files were copied: the app is a **tray Service serving a
+Note the shell changed after these files were copied: the app is a **background Service serving a
 browser tab**, not a desktop window (`docs/adr/0005-*`). Anything in the ported code that
 reaches for a desktop shell's filesystem or assumes a renderer means: it belongs in the Service
 now.
