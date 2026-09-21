@@ -35,8 +35,12 @@ interface RequestContext {
 
 function corsHeaders(request: Request, port: number): Record<string, string> {
   const origin = request.headers.get("origin");
+  // Only an allowlisted origin gets CORS headers at all. Echoing an arbitrary
+  // origin alongside allow-credentials would let any page the user visits read
+  // responses from the Service. See IMPLEMENTATION.md section 3.
+  if (!origin || !isAllowedOrigin(request, port)) return {};
   return {
-    "access-control-allow-origin": origin ?? "*",
+    "access-control-allow-origin": origin,
     "access-control-allow-credentials": "true",
     "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
     "access-control-allow-headers": "content-type,x-ascend-token",
@@ -53,7 +57,16 @@ export function parseCookie(request: Request, name: string): string | null {
   return null;
 }
 
-function isAllowedOrigin(request: Request, port: number): boolean {
+// Extension IDs are not known until the extension ships in Stage 2; until then
+// this is the hook that will carry them, fed from the environment.
+function allowedExtensionOrigins(): string[] {
+  return (process.env.ASCEND_EXTENSION_ORIGINS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.startsWith("chrome-extension://"));
+}
+
+export function isAllowedOrigin(request: Request, port: number): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
   return [
@@ -61,6 +74,7 @@ function isAllowedOrigin(request: Request, port: number): boolean {
     `http://localhost:${port}`,
     "http://127.0.0.1:5173",
     "http://localhost:5173",
+    ...allowedExtensionOrigins(),
   ].includes(origin);
 }
 
@@ -135,6 +149,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request, port) });
 
   if (url.pathname === "/api/handshake" && request.method === "POST") {
+    // A browser must come from an allowlisted origin; anything else (the CLI,
+    // the native host) has to present the token it already holds. Without this
+    // the handshake hands full vault access to any page that can guess the port.
+    if (!isAuthorized(request, url, context.token, port)) {
+      return sendError("Unauthorized", 401, undefined, request, port);
+    }
     const cookie = parseCookie(request, "ascend_session");
     if (cookie === context.token) {
       return sendJson({ ok: true, port, vault: context.vault, environment: context.config.environment }, {}, request, port);
@@ -181,8 +201,11 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson({ logs: await context.logger.tail(count) }, {}, request, port);
     }
     if (url.pathname === "/api/stop" && request.method === "POST") {
-      await context.stop();
-      return sendJson({ ok: true }, {}, request, port);
+      // Shut down after this response has been flushed; stopping first closes
+      // the socket and the caller sees a connection error rather than an ack.
+      const response = await sendJson({ ok: true }, {}, request, port);
+      setTimeout(() => void context.stop(), 50);
+      return response;
     }
     if (url.pathname === "/api/reindex") {
       const notes = await listMarkdownFiles(context.vault);

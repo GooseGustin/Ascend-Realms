@@ -22,7 +22,14 @@ interface ParsedArgs {
   vault?: string;
   configDir?: string;
   environment?: "development" | "production";
+  noBootstrap?: boolean;
   positional: string[];
+}
+
+function toEnvironment(value: string | undefined): "development" | "production" | undefined {
+  if (value === "development" || value === "dev") return "development";
+  if (value === "production" || value === "prod") return "production";
+  return undefined;
 }
 
 function parseArgs(args: string[]): ParsedArgs {
@@ -30,10 +37,19 @@ function parseArgs(args: string[]): ParsedArgs {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (!arg) continue;
-    if (arg === "--dev" || arg === "--environment=development") {
+    if (arg === "--dev") {
       parsed.environment = "development";
-    } else if (arg === "--environment=production") {
-      parsed.environment = "production";
+    } else if (arg.startsWith("--environment=")) {
+      const value = toEnvironment(arg.slice("--environment=".length));
+      if (!value) throw new Error("--environment expects development or production");
+      parsed.environment = value;
+    } else if (arg === "--environment") {
+      const value = toEnvironment(args[index + 1]);
+      if (!value) throw new Error("--environment expects development or production");
+      parsed.environment = value;
+      index += 1;
+    } else if (arg === "--no-bootstrap") {
+      parsed.noBootstrap = true;
     } else if (arg === "--config-dir") {
       const value = args[index + 1];
       if (value === undefined) throw new Error("Missing value for --config-dir");
@@ -117,7 +133,17 @@ async function killProcess(pid: number): Promise<void> {
   }
 }
 
-const DEFAULT_EXTENSION_ID = "BCPMXYWJ2EDVIKSEYSLGSE7";
+// The extension does not exist until Stage 2, so there is no ID to default to.
+// A fabricated one would install a manifest that silently matches nothing.
+function requireExtensionId(): string {
+  const extensionId = process.env.ASCEND_EXTENSION_ID;
+  if (!extensionId || !/^[a-p]{32}$/.test(extensionId)) {
+    throw new Error(
+      "Set ASCEND_EXTENSION_ID to the extension's 32-character ID before installing the native host.",
+    );
+  }
+  return extensionId;
+}
 
 function nativeMessagingHostDirectories(): string[] {
   const home = homedir();
@@ -143,26 +169,20 @@ function nativeMessagingHostDirectories(): string[] {
   ];
 }
 
-async function installNativeHostIntoDirectory(hostDir: string, executable: string, manifest: Record<string, unknown>): Promise<void> {
-  await mkdir(hostDir, { recursive: true });
-  const executableTarget = path.join(hostDir, executable);
-  const sourceExecutable = path.join(hostDir, executable);
-  if (path.resolve(sourceExecutable) !== path.resolve(executableTarget)) {
-    await copyFile(sourceExecutable, executableTarget);
-  }
-  const sourceScript = path.join(hostDir, "native-host.ts");
-  const scriptTarget = path.join(hostDir, "native-host.ts");
-  if (path.resolve(sourceScript) !== path.resolve(scriptTarget)) {
-    await copyFile(sourceScript, scriptTarget);
+async function installNativeHostIntoDirectory(sourceDir: string, targetDir: string, executable: string, manifest: Record<string, unknown>): Promise<void> {
+  if (path.resolve(sourceDir) === path.resolve(targetDir)) return;
+  await mkdir(targetDir, { recursive: true });
+  for (const file of [executable, "native-host.ts"]) {
+    await copyFile(path.join(sourceDir, file), path.join(targetDir, file));
   }
   if (process.platform !== "win32") {
-    await chmod(executableTarget, 0o755);
+    await chmod(path.join(targetDir, executable), 0o755);
   }
-  await writeFile(path.join(hostDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  await writeFile(path.join(targetDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 
 async function installNativeHost(configDir: string): Promise<void> {
-  const extensionId = process.env.ASCEND_EXTENSION_ID ?? DEFAULT_EXTENSION_ID;
+  const extensionId = requireExtensionId();
   const hostDir = path.join(configDir, "native-host");
   await mkdir(hostDir, { recursive: true });
   const executable = process.platform === "win32" ? "native-host.cmd" : "native-host.sh";
@@ -186,7 +206,7 @@ async function installNativeHost(configDir: string): Promise<void> {
   const failures: string[] = [];
   for (const targetDir of nativeMessagingHostDirectories()) {
     try {
-      await installNativeHostIntoDirectory(targetDir, executable, manifest);
+      await installNativeHostIntoDirectory(hostDir, targetDir, executable, manifest);
       installed.push(targetDir);
     } catch (error) {
       failures.push(`${targetDir}: ${error instanceof Error ? error.message : String(error)}`);
@@ -212,7 +232,7 @@ async function foreground(parsed: ParsedArgs): Promise<void> {
   const vault = parsed.vault ?? config.vault;
   if (!vault) throw new Error("No vault selected. Run `ascend --vault <path>` to establish one.");
   const resolved = path.resolve(vault);
-  await bootstrapVault(resolved, environment);
+  if (!parsed.noBootstrap) await bootstrapVault(resolved, environment);
   await writeConfig(configDir, { ...config, environment, vault: resolved });
   const service = await startService({ configDir, environment, vault: resolved, bootstrap: false });
   console.log(`Ascend Service listening on http://127.0.0.1:${service.server.port}`);
@@ -233,18 +253,20 @@ async function backgroundStart(parsed: ParsedArgs): Promise<void> {
   const resolved = path.resolve(vault);
   await bootstrapVault(resolved, environment);
   await writeConfig(configDir, { ...config, environment, vault: resolved });
+  // cli.ts is the entry point; cli-commands.ts has no import.meta.main block,
+  // so spawning this module would exit immediately and never take the lock.
   const child = Bun.spawn([
     process.execPath,
-    import.meta.path,
+    path.join(import.meta.dirname, "cli.ts"),
     "foreground",
-    "--config-dir",
-    configDir,
-    "--environment",
-    environment,
-    "--vault",
-    resolved,
+    `--config-dir=${configDir}`,
+    `--environment=${environment}`,
+    `--vault=${resolved}`,
     "--no-bootstrap",
   ], { detached: true, stdout: "ignore", stderr: "ignore" });
+  // Without unref the parent waits on the detached child and never returns the
+  // shell, which is the opposite of what `start` is for.
+  child.unref();
   console.log(`Ascend Service starting (pid ${child.pid})`);
   await waitForLock(configDir);
   const lock = await readLock(configDir);
@@ -278,13 +300,7 @@ async function configCommand(configDir: string, args: string[]): Promise<void> {
     cursor = cursor[segment] as Record<string, unknown>;
   }
   cursor[segments.at(-1) ?? ""] = parsedValue;
-  await writeConfig(configDir, {
-    ...config,
-    ...next,
-    environment: config.environment,
-    vault: config.vault,
-    portPreferences: config.portPreferences,
-  });
+  await writeConfig(configDir, next as unknown as ServiceConfig);
   console.log(`Updated ${key}`);
 }
 
@@ -333,28 +349,10 @@ export async function runCli(args = process.argv.slice(2)): Promise<void> {
   if (parsed.command === "stop") { await stopCommand(configDir); return; }
   if (parsed.command === "status") { await statusCommand(configDir); return; }
 
-  if (!parsed.vault) throw new Error("No vault selected. Run `ascend --vault <path>` to establish one.");
+  // No --vault is fine: foreground() and backgroundStart() fall back to the
+  // configured vault and report a usable error when there is none.
   if (parsed.command === "start") {
-    const resolved = path.resolve(parsed.vault);
-    await bootstrapVault(resolved, environment);
-    const config = await readConfig(configDir);
-    await writeConfig(configDir, { ...config, environment, vault: resolved });
-    const child = Bun.spawn([
-      process.execPath,
-      import.meta.path,
-      "foreground",
-      "--config-dir",
-      configDir,
-      "--environment",
-      environment,
-      "--vault",
-      resolved,
-      "--no-bootstrap",
-    ], { detached: true, stdout: "ignore", stderr: "ignore" });
-    console.log(`Ascend Service starting (pid ${child.pid})`);
-    await waitForLock(configDir);
-    const lock = await readLock(configDir);
-    console.log(JSON.stringify(lock ?? { pid: child.pid }, null, 2));
+    await backgroundStart(parsed);
     return;
   }
 

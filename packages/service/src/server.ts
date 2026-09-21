@@ -67,7 +67,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const stop = async (): Promise<void> => {
     if (stopped) return;
     stopped = true;
-    if (server) await server.stop(true);
+    if (server) await server.stop(false);
     database.close();
     await clearLock(configDir, process.pid);
     await logger.log("info", "Ascend Service stopped");
