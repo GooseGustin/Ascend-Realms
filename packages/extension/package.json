@@ -1,0 +1,13 @@
+{
+  "name": "@ascend/extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.ts",
+    "typecheck": "bun build ./src/background.ts --target=browser --outfile /dev/null"
+  },
+  "devDependencies": {
+    "bun-types": "latest",
+    "typescript": "latest"
+  }
+}

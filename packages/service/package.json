@@ -1,0 +1,27 @@
+{
+  "name": "@ascend/service",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "ascend": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "start": "bun run src/cli.ts start",
+    "stop": "bun run src/cli.ts stop",
+    "status": "bun run src/cli.ts status",
+    "ascend": "bun run src/cli.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ascend/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "bun-types": "latest",
+    "typescript": "latest"
+  }
+}

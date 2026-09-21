@@ -1,0 +1,106 @@
+import type { Note, Project, Realm, Task } from "@ascend/shared";
+
+export class ApiError extends Error {
+  constructor(public readonly status: number, message: string, public readonly details?: unknown) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body !== undefined && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+  const response = await fetch(path, {
+    ...init,
+    headers,
+    credentials: "same-origin",
+  });
+  const data = await response.json().catch(() => null) as unknown;
+  if (!response.ok) {
+    const payload = data as { message?: string; details?: unknown } | null | undefined;
+    throw new ApiError(response.status, payload?.message ?? `Request failed with status ${response.status}`, payload?.details);
+  }
+  return data as T;
+}
+
+function withRealm(path: string, realm: string): string {
+  const separator = path.includes("?") ? "&" : "?";
+  return `${path}${separator}realm=${encodeURIComponent(realm)}`;
+}
+
+export const api = {
+  handshake: () => request<{ ok: true; port: number; vault: string; environment: "development" | "production" }>(
+    "/api/handshake",
+    { method: "POST" },
+  ),
+  bootstrap: () => request<{ ok: true; vault: string; realms: Realm[]; files: string[] }>("/api/bootstrap"),
+  status: () => request<{ ok: boolean; port: number; vault: string; environment: "development" | "production"; uptimeSeconds: number; gitState: string; indexCount: number }>("/api/status"),
+  realms: () => request<{ realms: Realm[] }>("/api/realms"),
+  createRealm: (name: string) => request<Realm>("/api/realm", {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  }),
+  notes: (path: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`),
+  createNote: (realm: string, title: string, content = "") => request<Note>("/api/notes", {
+    method: "POST",
+    body: JSON.stringify({ realm, title, content }),
+  }),
+  saveNote: (path: string, content: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`, {
+    method: "PUT",
+    body: JSON.stringify({ content }),
+  }),
+  deleteNote: (path: string) => request<{ ok: true }>(`/api/notes/${encodeURIComponent(path)}`, { method: "DELETE" }),
+  tasks: (realm: string) => request<{ tasks: Task[] }>(withRealm("/api/tasks", realm)),
+  createTask: (path: string, text: string) => request<Task>("/api/tasks", {
+    method: "POST",
+    body: JSON.stringify({ path, text }),
+  }),
+  updateTask: (task: Task, done: boolean) => {
+    const body: { path: string; line: number; blockId?: string; done: boolean } = {
+      path: task.path,
+      line: task.line,
+      done,
+    };
+    if (task.blockId) body.blockId = task.blockId;
+    return request<Task | undefined>("/api/tasks", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+  removeTask: (task: Task) => {
+    const body: { path: string; line: number; blockId?: string } = {
+      path: task.path,
+      line: task.line,
+    };
+    if (task.blockId) body.blockId = task.blockId;
+    return request<{ ok: boolean }>("/api/tasks", {
+      method: "DELETE",
+      body: JSON.stringify(body),
+    });
+  },
+  daily: (date = new Date().toISOString().slice(0, 10)) => request<Note>(`/api/daily?date=${encodeURIComponent(date)}`),
+  commitTask: (task: Task, date = new Date().toISOString().slice(0, 10)) => {
+    const body: { path: string; line: number; blockId?: string; date: string } = {
+      path: task.path,
+      line: task.line,
+      date,
+    };
+    if (task.blockId) body.blockId = task.blockId;
+    return request<{ path: string }>("/api/daily/commit", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  projects: (realm: string) => request<{ projects: Project[] }>(withRealm("/api/projects", realm)),
+  createProject: (realm: string, name: string) => request<Project>("/api/projects", {
+    method: "POST",
+    body: JSON.stringify({ realm, name }),
+  }),
+  search: (query: string) => request<{ results: Note[] }>(`/api/search?q=${encodeURIComponent(query)}`),
+  backlinks: (path: string) => request<{ links: string[] }>(`/api/backlinks?path=${encodeURIComponent(path)}`),
+  logs: (lines = 80) => request<{ logs: string }>(`/api/logs.tail?lines=${encodeURIComponent(lines)}`),
+  reindex: () => request<{ ok: true; notes: number; tasks: number }>("/api/reindex"),
+  stop: () => request<{ ok: true }>("/api/stop", { method: "POST" }),
+};
