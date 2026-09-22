@@ -182,12 +182,18 @@ export function App() {
 
   const selectRealm = (next: string) => void guard(() => load(next, null), "Unable to switch Realm");
 
-  const persist = (path: string, content: string) => void guard(async () => {
-    const saved = await api.saveNote(path, content);
-    setNote(saved);
-    setDraft(saved.content);
-    await refreshTasks(selectedRealm);
-  }, "Unable to save note");
+  /**
+   * A checkbox ticked in the editor. The note is saved first so nothing typed
+   * alongside it is lost, then the completion goes through the task route —
+   * which is the only thing that cascades through subtasks and reaches the
+   * other copy of a committed task (ADR-0008).
+   */
+  const persistToggle = (path: string, change: { content: string; line: number; done: boolean }) =>
+    void guard(async () => {
+      await api.saveNote(path, change.content);
+      await api.completeLine(path, change.line, change.done);
+      await load(selectedRealm, path);
+    }, "Unable to save note");
 
   const createRealm = (event: FormEvent) => {
     event.preventDefault();
@@ -280,7 +286,7 @@ export function App() {
               onSelect={(path) => void openNote(path)}
               onClose={closeTab}
               onChange={setDraft}
-              onAction={(content) => selectedPath && persist(selectedPath, content)}
+              onAction={(change) => selectedPath && persistToggle(selectedPath, change)}
               emptyAction={createNote}
             />
           </Widget>
@@ -324,7 +330,25 @@ export function App() {
         if (yesterday.length === 0) return null;
         return (
           <Widget key={id} title="Yesterday's Review" span={span} defaultOpen={open}>
-            <YesterdayWidget tasks={yesterday} onOpen={(path) => void openNote(path)} />
+            <YesterdayWidget
+              tasks={yesterday}
+              onComplete={(task) => void guard(async () => {
+                await api.updateTask(task, true);
+                await refreshTasks(selectedRealm);
+              }, "Unable to complete task")}
+              onCarry={(task) => void guard(async () => {
+                await api.carryTask(task);
+                await load(selectedRealm, selectedPath);
+              }, "Unable to carry task")}
+              onDefer={(task) => void guard(async () => {
+                await api.deferTask(task);
+                await refreshTasks(selectedRealm);
+              }, "Unable to defer task")}
+              onRemove={(task) => void guard(async () => {
+                await api.removeTask(task);
+                await refreshTasks(selectedRealm);
+              }, "Unable to remove task")}
+            />
           </Widget>
         );
       default:

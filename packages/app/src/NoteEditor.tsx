@@ -7,7 +7,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
 import { tags } from "@lezer/highlight";
-import { livePreview } from "./decorations";
+import { livePreview, type TaskToggle } from "./decorations";
 
 /**
  * The note editor.
@@ -70,7 +70,7 @@ function baseExtensions(
   onChange: (value: string) => void,
   readOnly: boolean,
   decorations: Extension[],
-  onAction?: (content: string) => void,
+  onAction?: (change: TaskToggle) => void,
 ): Extension[] {
   return [
     history(),
@@ -102,7 +102,7 @@ interface Props {
   /** Further extensions a caller wants alongside the built-in live preview. */
   decorations?: Extension[];
   /** Fired when a decoration performs a discrete edit, such as ticking a box. */
-  onAction?: (content: string) => void;
+  onAction?: (change: TaskToggle) => void;
 }
 
 export function NoteEditor({ content, onChange, readOnly, scrollTarget, decorations, onAction }: Props) {
@@ -122,7 +122,7 @@ export function NoteEditor({ content, onChange, readOnly, scrollTarget, decorati
           (value) => onChangeRef.current(value),
           readOnly ?? false,
           decorations ?? [],
-          (value) => onActionRef.current?.(value),
+          (change) => onActionRef.current?.(change),
         ),
       }),
       parent: containerRef.current,

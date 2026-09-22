@@ -1,0 +1,244 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Database } from "bun:sqlite";
+import { migrateDatabase } from "../src/migrate.js";
+import { queryDailyTasks, rebuildIndex } from "../src/indexer.js";
+import { applyCompletion, carryTask, completeTask, deferTask, hasOpenChildren, isRepeating } from "../src/tasks.js";
+
+const SCHEMA_DIR = path.join(import.meta.dirname, "..", "src", "db", "schema");
+
+let vault: string;
+let database: Database;
+
+beforeEach(async () => {
+  vault = await mkdtemp(path.join(tmpdir(), "ascend-tasks-"));
+  database = new Database(":memory:");
+  await migrateDatabase(database, SCHEMA_DIR);
+  await write("Core/.realm.md", "---\nrealm: Core\nkind: core\n---\n");
+  await write("Coding/.realm.md", "---\nrealm: Coding\nkind: realm\n---\n");
+});
+
+afterEach(async () => {
+  database.close();
+  await rm(vault, { recursive: true, force: true });
+});
+
+async function write(relative: string, contents: string): Promise<void> {
+  const target = path.join(vault, relative);
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, contents, "utf8");
+}
+
+function read(relative: string): Promise<string> {
+  return readFile(path.join(vault, relative), "utf8");
+}
+
+describe("subtask cascade", () => {
+  const NESTED = [
+    "- [ ] Write the launch email ^t7f3a2",
+    "  - [ ] Draft the subject line ^a1b2c3",
+    "  - [ ] Get approval ^d4e5f6",
+    "  - [ ] Send ^g7h8i9",
+  ];
+
+  test("ticking the parent ticks every child", () => {
+    const result = applyCompletion(NESTED, 0, true);
+    expect(result.lines.every((line) => line.includes("[x]"))).toBe(true);
+    expect(result.changed).toBe(4);
+  });
+
+  test("un-ticking the parent frees the children again", () => {
+    const done = applyCompletion(NESTED, 0, true).lines;
+    const result = applyCompletion(done, 0, false);
+    expect(result.lines.every((line) => line.includes("[ ]"))).toBe(true);
+  });
+
+  test("ticking the last child ticks the parent", () => {
+    let lines = applyCompletion(NESTED, 1, true).lines;
+    lines = applyCompletion(lines, 2, true).lines;
+    expect(lines[0]).toContain("[ ]");
+
+    lines = applyCompletion(lines, 3, true).lines;
+    expect(lines[0]).toContain("[x]");
+  });
+
+  test("un-ticking one child reopens the parent", () => {
+    const all = applyCompletion(NESTED, 0, true).lines;
+    const result = applyCompletion(all, 2, false);
+    expect(result.lines[0]).toContain("[ ]");
+    expect(result.lines[1]).toContain("[x]");
+  });
+
+  test("cascades through three levels", () => {
+    const deep = [
+      "- [ ] Top ^aaa111",
+      "  - [ ] Middle ^bbb222",
+      "    - [ ] Leaf ^ccc333",
+    ];
+    const result = applyCompletion(deep, 2, true);
+    expect(result.lines[1]).toContain("[x]");
+    expect(result.lines[0]).toContain("[x]");
+  });
+
+  test("leaves a sibling task alone", () => {
+    const withSibling = [...NESTED, "- [ ] Unrelated ^zzz999"];
+    const result = applyCompletion(withSibling, 0, true);
+    expect(result.lines[4]).toContain("[ ] Unrelated");
+  });
+
+  test("keeps block ids and carry counts on every line it rewrites", () => {
+    const carried = ["- [ ] Parent %%carried:2%% ^t7f3a2", "  - [ ] Child ^a1b2c3"];
+    const result = applyCompletion(carried, 0, true);
+    expect(result.lines[0]).toBe("- [x] Parent %%carried:2%% ^t7f3a2");
+    expect(result.lines[1]).toBe("  - [x] Child ^a1b2c3");
+  });
+});
+
+describe("hasOpenChildren", () => {
+  test("blocks committing a parent whose children are unfinished", () => {
+    const lines = ["- [ ] Parent ^aaa111", "  - [ ] Child ^bbb222"];
+    expect(hasOpenChildren(lines, 0)).toBe(true);
+  });
+
+  test("allows it once they are all done", () => {
+    const lines = ["- [ ] Parent ^aaa111", "  - [x] Child ^bbb222"];
+    expect(hasOpenChildren(lines, 0)).toBe(false);
+  });
+
+  test("a task with no children never blocks", () => {
+    expect(hasOpenChildren(["- [ ] Alone ^aaa111"], 0)).toBe(false);
+  });
+});
+
+describe("completeTask across both copies", () => {
+  beforeEach(async () => {
+    await write("Coding/Tasks.md", "- [ ] Ship the thing ^t7f3a2\n");
+    await write("Core/Daily/2026-09-22.md", "# 2026-09-22\n\n## Plan\n- [ ] Ship the thing ^t7f3a2\n");
+    await rebuildIndex(database, vault);
+  });
+
+  test("ticking the source ticks the Daily copy", async () => {
+    const result = await completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "t7f3a2", done: true });
+
+    expect(result.written).toEqual(["Coding/Tasks.md", "Core/Daily/2026-09-22.md"]);
+    expect(await read("Coding/Tasks.md")).toContain("- [x] Ship the thing");
+    expect(await read("Core/Daily/2026-09-22.md")).toContain("- [x] Ship the thing");
+  });
+
+  test("ticking the Daily copy ticks the source", async () => {
+    await completeTask(database, vault, { path: "Core/Daily/2026-09-22.md", blockId: "t7f3a2", done: true });
+
+    expect(await read("Coding/Tasks.md")).toContain("- [x] Ship the thing");
+    expect(await read("Core/Daily/2026-09-22.md")).toContain("- [x] Ship the thing");
+  });
+
+  test("un-ticking propagates too", async () => {
+    await completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "t7f3a2", done: true });
+    await completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "t7f3a2", done: false });
+
+    expect(await read("Coding/Tasks.md")).toContain("- [ ] Ship the thing");
+    expect(await read("Core/Daily/2026-09-22.md")).toContain("- [ ] Ship the thing");
+  });
+
+  test("leaves the Daily Note's other lines untouched", async () => {
+    await completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "t7f3a2", done: true });
+
+    const daily = await read("Core/Daily/2026-09-22.md");
+    expect(daily).toContain("# 2026-09-22");
+    expect(daily).toContain("## Plan");
+  });
+
+  test("a task with no twin writes one file", async () => {
+    await write("Coding/solo.md", "- [ ] On its own ^zzz999\n");
+    await rebuildIndex(database, vault);
+
+    const result = await completeTask(database, vault, { path: "Coding/solo.md", blockId: "zzz999", done: true });
+
+    expect(result.written).toEqual(["Coding/solo.md"]);
+  });
+
+  test("restores the first file when the second write fails", async () => {
+    const before = await read("Coding/Tasks.md");
+    // The index still points at the Daily Note, but it is gone from disk, so
+    // reading it throws part-way through — the case the rollback exists for.
+    await rm(path.join(vault, "Core", "Daily", "2026-09-22.md"));
+
+    await expect(
+      completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "t7f3a2", done: true }),
+    ).rejects.toThrow();
+
+    expect(await read("Coding/Tasks.md")).toBe(before);
+  });
+
+  test("does nothing when the task cannot be found", async () => {
+    const result = await completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "nope11", done: true });
+    expect(result).toEqual({ written: [], changed: 0 });
+  });
+});
+
+describe("repeating tasks", () => {
+  test("recognises #daily and #weekly in the line", () => {
+    expect(isRepeating("- [ ] Stand-up #daily ^aaa111")).toBe(true);
+    expect(isRepeating("Review the week #weekly")).toBe(true);
+  });
+
+  test("is not fooled by a tag that merely starts the same way", () => {
+    expect(isRepeating("Write the #dailyplanner post")).toBe(false);
+    expect(isRepeating("Nothing repeating here")).toBe(false);
+  });
+});
+
+describe("defer and carry", () => {
+  beforeEach(async () => {
+    await write("Core/Daily/2026-09-21.md", "# 2026-09-21\n\n## Plan\n- [ ] 09:30 Call the landlord ^y1y1y1\n- [ ] Finish the deck %%carried:2%% ^y2y2y2\n");
+    await rebuildIndex(database, vault);
+  });
+
+  test("defer marks the line [>] rather than leaving it open", async () => {
+    expect(await deferTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y1y1y1" })).toBe(true);
+    expect(await read("Core/Daily/2026-09-21.md")).toContain("- [>] 09:30 Call the landlord ^y1y1y1");
+  });
+
+  test("carry copies the line into today and defers yesterday's", async () => {
+    const result = await carryTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y2y2y2" }, "2026-09-22");
+
+    expect(result.carried).toBe(3);
+    expect(await read("Core/Daily/2026-09-21.md")).toContain("- [>] Finish the deck");
+    const today = await read("Core/Daily/2026-09-22.md");
+    expect(today).toContain("- [ ] Finish the deck %%carried:3%% ^y2y2y2");
+  });
+
+  test("a carried line starts its count at one", async () => {
+    await carryTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y1y1y1" }, "2026-09-22");
+    expect(await read("Core/Daily/2026-09-22.md")).toContain("%%carried:1%%");
+  });
+
+  test("a carried line arrives untimed", async () => {
+    await carryTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y1y1y1" }, "2026-09-22");
+
+    const today = await read("Core/Daily/2026-09-22.md");
+    expect(today).toContain("Call the landlord");
+    expect(today).not.toContain("09:30");
+  });
+
+  test("the carried copy lands under ## Plan", async () => {
+    await carryTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y2y2y2" }, "2026-09-22");
+
+    const lines = (await read("Core/Daily/2026-09-22.md")).split("\n");
+    const plan = lines.indexOf("## Plan");
+    expect(lines[plan + 1]).toContain("Finish the deck");
+  });
+});
+
+describe("Yesterday's Review excludes repeating work", () => {
+  test("a #daily line is not offered as carry-over", async () => {
+    await write("Core/Daily/2026-09-21.md", "## Plan\n- [ ] Stand-up #daily ^r1r1r1\n- [ ] Real leftover ^r2r2r2\n");
+    await rebuildIndex(database, vault);
+
+    const texts = queryDailyTasks(database, "2026-09-21").map((task) => task.text);
+
+    expect(texts).toEqual(["Real leftover"]);
+  });
+});

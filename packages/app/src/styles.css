@@ -476,3 +476,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   .workspace, .app-shell.with-panel .workspace { grid-template-columns: minmax(0, 1fr); }
   .sidebar { display: none; }
 }
+
+.review-actions { display: flex; gap: 2px; opacity: 0; transition: opacity .12s; }
+.review-row:hover .review-actions, .review-row:focus-within .review-actions { opacity: 1; }
+.review-actions button {
+  border: none; background: none; color: var(--text-dim);
+  cursor: pointer; padding: 2px 7px; border-radius: 6px; font-size: 13px; line-height: 1;
+}
+.review-actions button:hover { background: var(--surface-2); color: var(--accent); }
+.review-actions button:last-child:hover { color: var(--danger); }
+.review-text { flex: 1; color: var(--text); }

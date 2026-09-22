@@ -185,7 +185,7 @@ function build(view: EditorView, toggle: (line: number) => void): DecorationSet 
  * becomes done; nothing here ever *sets* deferred, because that is carry-over's
  * decision and not a click's (DESIGN.md §5).
  */
-function toggleTaskLine(view: EditorView, lineNumber: number, onAction?: (content: string) => void): void {
+function toggleTaskLine(view: EditorView, lineNumber: number, onAction?: (change: TaskToggle) => void): void {
   const line = view.state.doc.line(lineNumber);
   const task = line.text.match(TASK_LINE);
   if (!task) return;
@@ -195,10 +195,19 @@ function toggleTaskLine(view: EditorView, lineNumber: number, onAction?: (conten
   view.dispatch({ changes: { from: at + 1, to: at + 2, insert: next } });
   // Ticking a box is a discrete act, not typing: it persists straight away
   // rather than waiting for an explicit save the user has no reason to expect.
-  onAction?.(view.state.doc.toString());
+  // Report the line, not just the text: completion has to cascade through
+  // subtasks and reach the other copy of a committed task, and only the
+  // Service can do that.
+  onAction?.({ content: view.state.doc.toString(), line: lineNumber, done: next === "x" });
 }
 
-export function livePreview(onAction?: (content: string) => void): Extension {
+export interface TaskToggle {
+  content: string;
+  line: number;
+  done: boolean;
+}
+
+export function livePreview(onAction?: (change: TaskToggle) => void): Extension {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;

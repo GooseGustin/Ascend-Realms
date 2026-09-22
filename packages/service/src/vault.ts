@@ -21,7 +21,7 @@ export interface TaskUpdate { path: string; line?: number; blockId?: string; don
 
 function toPosix(value: string): string { return value.split(path.sep).join("/"); }
 function relativePath(root: string, filePath: string): string { return toPosix(path.relative(root, filePath)); }
-function resolveInside(root: string, relativePathValue: string): string { const candidate = path.resolve(root, relativePathValue.replace(/\\/g, "/").replace(/^\/+/, "")); const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`; if (candidate !== root && !candidate.startsWith(prefix)) throw new Error(`Path is outside the vault: ${relativePathValue}`); return candidate; }
+export function resolveInside(root: string, relativePathValue: string): string { const candidate = path.resolve(root, relativePathValue.replace(/\\/g, "/").replace(/^\/+/, "")); const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`; if (candidate !== root && !candidate.startsWith(prefix)) throw new Error(`Path is outside the vault: ${relativePathValue}`); return candidate; }
 function sanitizeName(name: string): string { return name.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").replace(/\s+/g, " ").trim() || "Untitled"; }
 async function exists(directory: string, name: string): Promise<boolean> { try { await stat(path.join(directory, name)); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; } }
 async function uniquePath(directory: string, stem: string, extension: string): Promise<string> { await mkdir(directory, { recursive: true }); const base = `${stem}${extension}`; if (!(await exists(directory, base))) return path.join(directory, base); for (let index = 2; index < 1000; index += 1) { const candidate = `${stem} ${index}${extension}`; if (!(await exists(directory, candidate))) return path.join(directory, candidate); } throw new Error(`Unable to create a unique filename for ${stem}`); }
@@ -121,6 +121,14 @@ function findTaskIndex(lines: string[], update: TaskUpdate): number {
     if (parseTaskLine(lines[index] ?? "", index + 1)?.blockId === update.blockId) return index;
   }
   return -1;
+}
+
+/**
+ * A repeating task — `#daily` or `#weekly` in the line itself — stays in the
+ * Pool after being committed, and is never offered as abandoned carry-over.
+ */
+export function isRepeating(text: string): boolean {
+  return /(^|\s)#(daily|weekly)(\s|$)/.test(text);
 }
 
 export function renderTaskLine(parsed: ParsedTaskLine, done?: boolean): string {

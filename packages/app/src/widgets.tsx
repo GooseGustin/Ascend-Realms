@@ -1,6 +1,7 @@
 import { useMemo, type FormEvent } from "react";
 import type { Note as SharedNote, Project as SharedProject, Task as SharedTask } from "@ascend/shared";
 import { NoteEditor } from "./NoteEditor";
+import type { TaskToggle } from "./decorations";
 
 /**
  * The widgets a Stage 1 Realm page is made of. Each is a plain component: the
@@ -27,7 +28,7 @@ export function NotesWidget({
   onSelect: (path: string) => void;
   onClose: (path: string) => void;
   onChange: (value: string) => void;
-  onAction: (content: string) => void;
+  onAction: (change: TaskToggle) => void;
   emptyAction: () => void;
 }) {
   const crumb = selectedPath ? breadcrumb(selectedPath) : null;
@@ -153,20 +154,30 @@ export function ProjectsWidget({ projects, onOpen }: {
 // ------------------------------------------------------- yesterday's review
 
 /**
- * Lists yesterday's unfinished work. The four actions are 2.4's; this renders
- * the list and stays out of the page entirely when there is nothing pending,
- * which is the point of it — an empty review is worse than no review.
+ * Lists yesterday's unfinished work with the four things you can do about it:
+ * it is done, carry it into today, you moved on from it, or drop it. The
+ * widget leaves the page entirely when nothing is pending — an empty review is
+ * worse than no review.
  */
-export function YesterdayWidget({ tasks, onOpen }: {
+export function YesterdayWidget({ tasks, onComplete, onCarry, onDefer, onRemove }: {
   tasks: SharedTask[];
-  onOpen: (path: string) => void;
+  onComplete: (task: SharedTask) => void;
+  onCarry: (task: SharedTask) => void;
+  onDefer: (task: SharedTask) => void;
+  onRemove: (task: SharedTask) => void;
 }) {
   return (
     <div className="review">
       {tasks.map((task) => (
         <div key={`${task.path}:${task.line}`} className="review-row">
-          <button className="review-text" onClick={() => onOpen(task.path)} type="button">{task.text}</button>
+          <span className="review-text">{task.text}</span>
           {task.carried !== undefined && <span className="badge">×{task.carried}</span>}
+          <div className="review-actions">
+            <button onClick={() => onComplete(task)} title="It is done" aria-label="Complete" type="button">✓</button>
+            <button onClick={() => onCarry(task)} title="Carry into today" aria-label="Carry" type="button">↷</button>
+            <button onClick={() => onDefer(task)} title="Moved on from it" aria-label="Defer" type="button">›</button>
+            <button onClick={() => onRemove(task)} title="Drop it" aria-label="Remove" type="button">×</button>
+          </div>
         </div>
       ))}
     </div>

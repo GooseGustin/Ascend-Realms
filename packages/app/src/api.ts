@@ -102,6 +102,18 @@ export const api = {
   backlinks: (path: string) => request<{ links: string[] }>(`/api/backlinks?path=${encodeURIComponent(path)}`),
   logs: (lines = 80) => request<{ logs: string }>(`/api/logs.tail?lines=${encodeURIComponent(lines)}`),
   yesterday: () => request<{ date: string; tasks: Task[] }>("/api/yesterday"),
+  completeLine: (path: string, line: number, done: boolean) => request<{ ok: boolean; written: string[] }>("/api/tasks", {
+    method: "PATCH",
+    body: JSON.stringify({ path, line, done }),
+  }),
+  deferTask: (task: Task) => request<{ ok: boolean }>("/api/yesterday/defer", {
+    method: "POST",
+    body: JSON.stringify({ path: task.path, line: task.line, ...(task.blockId ? { blockId: task.blockId } : {}) }),
+  }),
+  carryTask: (task: Task) => request<{ written: string[]; carried: number }>("/api/yesterday/carry", {
+    method: "POST",
+    body: JSON.stringify({ path: task.path, line: task.line, ...(task.blockId ? { blockId: task.blockId } : {}) }),
+  }),
   pins: () => request<{ pins: string[] }>("/api/pins"),
   setPins: (pins: string[]) => request<{ pins: string[] }>("/api/pins", {
     method: "PUT",

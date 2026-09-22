@@ -262,9 +262,24 @@ count survive both.
 **Gap:** `packages/app` has no test harness, so everything app-side is verified by driving the
 browser rather than by tests. Worth fixing before the app grows much further.
 
-**2.4 — Tasks completed (Substage 1.4).** Subtask parsing to three levels with parent/child
-completion rules, the Yesterday's Review widget and its three actions, repeating-task handling,
-and transactional completion across both files.
+**2.4 — Tasks completed (Substage 1.4). — done, 22 September 2026**
+
+`tasks.ts` holds the rules completion actually has, which are more than a line edit.
+
+- **Subtasks cascade.** Ticking a parent ticks every child; ticking the last child ticks the parent; un-ticking one child reopens it. Three levels, flattened below that.
+- **A parent with unfinished children cannot be committed** to a Daily Note — `/api/daily/commit` refuses with a 409 and says to commit the leaves or finish them.
+- **Completion reaches both copies.** ADR-0008 says ticking either copy ticks the other; the twin is found by shared block id through the index. Either both files land or neither does: the first file is restored if the second write fails, because a half-applied completion is the one outcome the vault must never show.
+- **Yesterday's Review has its four actions** — done, carry, defer, drop. Carry marks yesterday `- [>]`, copies the line into today's Plan with its carry count raised, and **drops the leading time**, because re-arming it would fire a notification at an hour that already failed once.
+- **Repeating work is excluded from the Review.** A `#daily` line is unfinished every morning by design; offering it back as carry-over would bury the real leftovers.
+
+**One thing this exposed:** ticking a checkbox *in the editor* bypassed all of it. The editor
+saved raw content while the Pool went through the completion route, so a subtask ticked in the
+note cascaded to nothing and never reached the Daily copy. The editor now reports which line it
+toggled, and the completion goes through the same route as everything else — one path, not two.
+
+**Verified in Chrome as well as by 25 tests:** carrying a line wrote `- [>]` to yesterday and
+`%%carried:3%%` to today with the block id intact and the `09:30` dropped; ticking a parent in the
+editor ticked both children on disk; un-ticking one child reopened the parent.
 
 **2.5 — Local git (PRD §5).** Commit on a timer and on quit, pull-rebase before push, halt and
 notify on conflict per ADR-0014 — which at v1 can only fire on an external edit, since there is

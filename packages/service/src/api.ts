@@ -14,6 +14,7 @@ import {
   saveNote,
   updateTask,
 } from "./vault.js";
+import { carryTask, completeTask, deferTask, hasOpenChildren } from "./tasks.js";
 import {
   countIndexedNotes,
   forgetNote,
@@ -298,9 +299,16 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     if (url.pathname === "/api/tasks" && request.method === "PATCH") {
       const body = await readBody<{ path: string; line?: number; blockId?: string; done?: boolean }>(request);
-      const updated = await updateTask(context.vault, body);
-      await reindexNote(context.database, context.vault, body.path);
-      return sendJson(updated, {}, request, port);
+      // Completion cascades through subtasks and reaches both copies of a
+      // committed task, so it goes through completeTask rather than a line edit.
+      const result = await completeTask(context.database, context.vault, {
+        path: body.path,
+        done: body.done !== false,
+        ...(body.blockId === undefined ? {} : { blockId: body.blockId }),
+        ...(body.line === undefined ? {} : { line: body.line }),
+      });
+      for (const written of result.written) await reindexNote(context.database, context.vault, written);
+      return sendJson({ ok: result.changed > 0, ...result }, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "DELETE") {
       const body = await readBody<{ path: string; line?: number; blockId?: string }>(request);
@@ -315,6 +323,20 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(dailyNote, {}, request, port);
     }
     // Yesterday's unfinished work, for the review widget.
+    // Yesterday's Review: defer a line, or carry it into today. Completing and
+    // removing already have routes, so the review reuses those.
+    if (url.pathname === "/api/yesterday/defer" && request.method === "POST") {
+      const body = await readBody<{ path: string; line?: number; blockId?: string }>(request);
+      const deferred = await deferTask(context.vault, body);
+      await reindexNote(context.database, context.vault, body.path);
+      return sendJson({ ok: deferred }, {}, request, port);
+    }
+    if (url.pathname === "/api/yesterday/carry" && request.method === "POST") {
+      const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(request);
+      const result = await carryTask(context.vault, body, body.date);
+      for (const written of result.written) await reindexNote(context.database, context.vault, written);
+      return sendJson(result, {}, request, port);
+    }
     if (url.pathname === "/api/yesterday" && request.method === "GET") {
       const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
       const date = url.searchParams.get("date") ?? yesterday;
@@ -322,6 +344,15 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     if (url.pathname === "/api/daily/commit" && request.method === "POST") {
       const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(request);
+      // A parent with unfinished children cannot be committed: commit the
+      // leaves, or finish the parent (IMPLEMENTATION.md §5).
+      const sourceLines = (await readNote(context.vault, body.path)).content.split(/\r?\n/);
+      const at = body.line !== undefined
+        ? body.line - 1
+        : sourceLines.findIndex((line) => body.blockId !== undefined && line.includes(`^${body.blockId}`));
+      if (at >= 0 && hasOpenChildren(sourceLines, at)) {
+        return sendError("That task has unfinished subtasks. Commit those, or finish them first.", 409, undefined, request, port);
+      }
       const dailyPath = await commitTask(context.vault, body, body.date);
       await reindexNote(context.database, context.vault, dailyPath);
       return sendJson({ path: dailyPath }, {}, request, port);

@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Database } from "bun:sqlite";
 import type { Note, Project, Realm, Task } from "@ascend/shared";
 import {
+  isRepeating,
   listMarkdownFiles,
   listRealms,
   parseFrontmatter,
@@ -366,7 +367,10 @@ export function queryDailyTasks(database: Database, date: string): Task[] {
         ORDER BY t.line_no`,
     )
     .all(`Core/Daily/${date}.md`) as TaskRow[];
-  return rows.map(toTask);
+  // Repeating work is not abandoned carry-over: a #daily line is unfinished
+  // every morning by design, and offering it back would bury the real
+  // leftovers (stage1-review-and-recommendations.md R-6).
+  return rows.map(toTask).filter((task) => !isRepeating(task.text));
 }
 
 export function searchIndexedNotes(database: Database, query: string, limit = 50): Note[] {
