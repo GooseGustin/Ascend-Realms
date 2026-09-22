@@ -321,3 +321,49 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 .note-tab:hover .tab-close, .note-tab.active .tab-close { opacity: 1; }
 .tab-close:hover { color: var(--danger); }
 .ghost-button.active { border-color: var(--accent-dim); color: var(--accent); }
+
+/* Live preview decorations */
+.cm-task-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  border: 1.5px solid var(--line);
+  background: transparent;
+  color: var(--bg);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background .12s, border-color .12s;
+}
+.cm-task-box:hover { border-color: var(--accent); }
+.cm-task-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cm-task-done { background: var(--accent); border-color: var(--accent); }
+.cm-task-deferred {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 50%;
+  color: var(--text-dim);
+  background: transparent;
+}
+.cm-task-line-done { opacity: 0.55; text-decoration: line-through; }
+.cm-carried {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 10px;
+  color: var(--text-dim);
+  vertical-align: middle;
+}
+.cm-tag {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 4px;
+  padding: 1px 5px;
+}

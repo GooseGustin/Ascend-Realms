@@ -1,0 +1,218 @@
+import { RangeSetBuilder, type EditorState, type Extension, type Range } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { syntaxTree } from "@codemirror/language";
+import type { SyntaxNode } from "@lezer/common";
+
+/**
+ * Live-preview decorations, Obsidian's model rather than Notion's.
+ *
+ * The file on disk stays plain Markdown — that is the whole point — so instead
+ * of a separate display mode, ranges are *replaced* with rendered widgets while
+ * the cursor is elsewhere, and revert to raw syntax when the cursor lands on
+ * the line. One surface, no mode to be in the wrong one of.
+ *
+ * Anything that would write a *second* file belongs in a widget, not in here.
+ * Ticking a checkbox edits only the note being edited; propagating to the other
+ * copy of a committed task is the Service's job, which knows both from the
+ * shared block id.
+ */
+
+const TASK_LINE = /^(\s*)([-*+]|\d+[.)])\s+\[([ xX>])\]\s/;
+const BLOCK_ID = /\s+\^[A-Za-z0-9]{6}(?=\s|$)/g;
+const CARRIED = /\s+%%carried:(\d+)%%(?=\s|$)/g;
+const TAG = /(^|\s)(#[A-Za-z][\w/-]*)/g;
+
+type TaskState = "open" | "done" | "deferred";
+
+function stateOf(box: string): TaskState {
+  if (box.toLowerCase() === "x") return "done";
+  if (box === ">") return "deferred";
+  return "open";
+}
+
+/** True when any cursor or selection touches this range's line. */
+function nearCursor(state: EditorState, from: number, to: number): boolean {
+  const fromLine = state.doc.lineAt(from);
+  const toLine = state.doc.lineAt(to);
+  return state.selection.ranges.some(
+    (range) => range.from <= toLine.to && range.to >= fromLine.from,
+  );
+}
+
+class TaskBoxWidget extends WidgetType {
+  constructor(
+    readonly taskState: TaskState,
+    readonly line: number,
+    readonly toggle: (line: number) => void,
+  ) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return other instanceof TaskBoxWidget && other.taskState === this.taskState && other.line === this.line;
+  }
+
+  override toDOM(): HTMLElement {
+    const box = document.createElement("span");
+    box.className = `cm-task-box cm-task-${this.taskState}`;
+    box.setAttribute("role", "checkbox");
+    box.setAttribute("aria-checked", String(this.taskState === "done"));
+    box.tabIndex = 0;
+    box.title = this.taskState === "deferred" ? "Deferred — click to complete" : "Click to toggle";
+    if (this.taskState === "done") box.textContent = "✓";
+    if (this.taskState === "deferred") box.textContent = "›";
+
+    // The toggle is bound to the widget rather than to a view-level click
+    // handler on purpose. CodeMirror moves the selection on mousedown, which
+    // puts the cursor on this line, which removes this very widget — so by the
+    // time a click handler ran, its target would already be detached. That is
+    // why checkboxes in the predecessor look rendered but never respond.
+    const fire = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.toggle(this.line);
+    };
+    box.addEventListener("mousedown", fire);
+    box.addEventListener("keydown", (event) => {
+      if (event.key === " " || event.key === "Enter") fire(event);
+    });
+    return box;
+  }
+
+  /** Keep CodeMirror's own mouse handling away from the box. */
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class CarriedWidget extends WidgetType {
+  constructor(readonly count: number) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return other instanceof CarriedWidget && other.count === this.count;
+  }
+
+  override toDOM(): HTMLElement {
+    const badge = document.createElement("span");
+    badge.className = "cm-carried";
+    badge.textContent = `×${this.count}`;
+    badge.title = `Carried ${this.count} times`;
+    return badge;
+  }
+}
+
+function markNodeSyntax(node: SyntaxNode, state: EditorState, decorations: Range<Decoration>[]): void {
+  // Marks are the punctuation Markdown uses to mean something: #, **, _, ~~.
+  // Hidden while the cursor is elsewhere; shown the moment you go to edit.
+  const hides = ["HeaderMark", "EmphasisMark", "StrikethroughMark", "CodeMark", "QuoteMark"];
+  if (!hides.includes(node.name)) return;
+  if (nearCursor(state, node.from, node.to)) return;
+
+  const trailing = state.doc.sliceString(node.to, node.to + 1) === " " ? 1 : 0;
+  const to = node.name === "HeaderMark" || node.name === "QuoteMark" ? node.to + trailing : node.to;
+  if (to > node.from) decorations.push(Decoration.replace({}).range(node.from, to));
+}
+
+function lineDecorations(
+  state: EditorState,
+  decorations: Range<Decoration>[],
+  toggle: (line: number) => void,
+): void {
+  for (let number = 1; number <= state.doc.lines; number += 1) {
+    const line = state.doc.line(number);
+    const text = line.text;
+    const onCursor = nearCursor(state, line.from, line.to);
+
+    const task = text.match(TASK_LINE);
+    if (task) {
+      const taskState = stateOf(task[3] ?? " ");
+      if (taskState === "done") {
+        decorations.push(Decoration.line({ class: "cm-task-line-done" }).range(line.from));
+      }
+      if (!onCursor) {
+        const indent = (task[1] ?? "").length;
+        decorations.push(
+          Decoration.replace({ widget: new TaskBoxWidget(taskState, number, toggle) })
+            .range(line.from + indent, line.from + (task[0] ?? "").length),
+        );
+      }
+    }
+
+    if (onCursor) continue;
+
+    for (const match of text.matchAll(BLOCK_ID)) {
+      if (match.index === undefined) continue;
+      decorations.push(
+        Decoration.replace({}).range(line.from + match.index, line.from + match.index + match[0].length),
+      );
+    }
+    for (const match of text.matchAll(CARRIED)) {
+      if (match.index === undefined) continue;
+      decorations.push(
+        Decoration.replace({ widget: new CarriedWidget(Number(match[1])) })
+          .range(line.from + match.index, line.from + match.index + match[0].length),
+      );
+    }
+    for (const match of text.matchAll(TAG)) {
+      if (match.index === undefined || !match[2]) continue;
+      const start = line.from + match.index + (match[1] ?? "").length;
+      decorations.push(Decoration.mark({ class: "cm-tag" }).range(start, start + match[2].length));
+    }
+  }
+}
+
+function build(view: EditorView, toggle: (line: number) => void): DecorationSet {
+  const { state } = view;
+  const decorations: Range<Decoration>[] = [];
+
+  syntaxTree(state).iterate({
+    enter: (node) => {
+      markNodeSyntax(node.node, state, decorations);
+    },
+  });
+  lineDecorations(state, decorations, toggle);
+
+  decorations.sort((a, b) => a.from - b.from || a.to - b.to);
+  const builder = new RangeSetBuilder<Decoration>();
+  for (const decoration of decorations) builder.add(decoration.from, decoration.to, decoration.value);
+  return builder.finish();
+}
+
+/**
+ * Toggles the checkbox on one line, between done and not-done. A deferred task
+ * becomes done; nothing here ever *sets* deferred, because that is carry-over's
+ * decision and not a click's (DESIGN.md §5).
+ */
+function toggleTaskLine(view: EditorView, lineNumber: number, onAction?: (content: string) => void): void {
+  const line = view.state.doc.line(lineNumber);
+  const task = line.text.match(TASK_LINE);
+  if (!task) return;
+  const box = task[3] ?? " ";
+  const next = box.toLowerCase() === "x" ? " " : "x";
+  const at = line.from + (task[0] ?? "").indexOf(`[${box}]`);
+  view.dispatch({ changes: { from: at + 1, to: at + 2, insert: next } });
+  // Ticking a box is a discrete act, not typing: it persists straight away
+  // rather than waiting for an explicit save the user has no reason to expect.
+  onAction?.(view.state.doc.toString());
+}
+
+export function livePreview(onAction?: (content: string) => void): Extension {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+
+      constructor(readonly view: EditorView) {
+        this.decorations = build(view, (line) => toggleTaskLine(view, line, onAction));
+      }
+
+      update(update: ViewUpdate): void {
+        if (update.docChanged || update.selectionSet || update.viewportChanged) {
+          this.decorations = build(update.view, (line) => toggleTaskLine(update.view, line, onAction));
+        }
+      }
+    },
+    { decorations: (plugin) => plugin.decorations },
+  );
+}

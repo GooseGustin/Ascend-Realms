@@ -201,7 +201,12 @@ export function App() {
       const nextRealm = bootstrap.realms.some((item) => item.path === realm) ? realm : bootstrap.realms[0]?.path ?? "Core";
       setSelectedRealm(nextRealm);
       const realmFileList = bootstrap.files.filter((file) => file.startsWith(`${nextRealm}/`) || file === ".realm.md");
-      const preferredPath = realmFileList.find((file) => file !== `${nextRealm}/.realm.md`) ?? realmFileList[0] ?? null;
+      // Keep the note the user is in. loadWorkspace also runs on the focus
+      // rescan, and re-picking the first file there would throw them out of
+      // whatever they were editing every time they came back to the tab.
+      const keepCurrent = selectedPath && bootstrap.files.includes(selectedPath) ? selectedPath : null;
+      const preferredPath =
+        keepCurrent ?? realmFileList.find((file) => file !== `${nextRealm}/.realm.md`) ?? realmFileList[0] ?? null;
       if (preferredPath) {
         const nextNote = await api.notes(preferredPath);
         setNote(nextNote);
@@ -265,7 +270,10 @@ export function App() {
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [selectedRealm]);
+    // selectedPath is a dependency so the handler closes over the note that is
+    // open *now*; with a stale closure the rescan reloads the workspace with an
+    // old path and throws the user back to whatever was open before.
+  }, [selectedRealm, selectedPath]);
 
   useEffect(() => {
     if (searchQuery.trim().length < 2) {
@@ -327,6 +335,19 @@ export function App() {
     setView("notes");
     const links = await api.backlinks(path);
     setBacklinks(links.links);
+  };
+
+  /** Persists content the editor produced by itself, such as a ticked box. */
+  const persistNow = async (path: string, content: string) => {
+    setError(null);
+    try {
+      const saved = await api.saveNote(path, content);
+      setNote(saved);
+      setDraft(saved.content);
+      setTasks((await api.tasks(selectedRealm)).tasks);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save note");
+    }
   };
 
   const saveNote = async () => {
@@ -574,7 +595,11 @@ export function App() {
                   <button className="primary-button" onClick={() => void saveNote()} disabled={saving}>{saving ? "Saving…" : "Save note"}</button>
                 </div>
               </div>
-              <NoteEditor content={draft} onChange={setDraft} />
+              <NoteEditor
+                content={draft}
+                onChange={setDraft}
+                onAction={(content) => void persistNow(selectedPath, content)}
+              />
               <div className="editor-footer"><span>{draft.length.toLocaleString()} characters</span><span>Markdown</span></div>
             </section>
           ) : view === "notes" ? (
@@ -617,7 +642,13 @@ export function App() {
             <section className="panel-grid">
               <div className="card daily-card">
                 <SectionTitle action={<button className="ghost-button" onClick={() => void saveDaily()} disabled={saving} type="button">{saving ? "Saving…" : "Save Daily"}</button>}><span className="section-count">{daily.title}</span></SectionTitle>
-                <div className="daily-editor"><NoteEditor content={dailyDraft} onChange={setDailyDraft} /></div>
+                <div className="daily-editor">
+                  <NoteEditor
+                    content={dailyDraft}
+                    onChange={setDailyDraft}
+                    onAction={(content) => void persistNow(daily.path, content)}
+                  />
+                </div>
                 <div className="editor-footer"><span>{daily.path}</span><span>Updated {formatDateTime(daily.updated_at)}</span></div>
               </div>
               <div className="card tip-card"><span className="eyebrow">TODAY</span><h3>A calm place to plan</h3><p>Commit tasks from the Task Pool to this Daily Note. The note is plain Markdown, so it stays portable and easy to inspect.</p><div className="metric"><strong>{tasks.filter((task) => !task.done).length}</strong><span>open tasks</span></div></div>

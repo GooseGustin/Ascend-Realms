@@ -7,17 +7,15 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
 import { tags } from "@lezer/highlight";
+import { livePreview } from "./decorations";
 
 /**
  * The note editor.
  *
- * This is the base layer only: Markdown parsing, syntax highlighting, history
- * and search. The *decoration* layer from `ported/components/notes/NoteEditor.tsx`
- * — live preview, clickable checkboxes, image widgets — is deliberately not
- * here yet, because how far interactivity reaches into the note is still an
- * open decision (see docs/stage1-completion-plan.md §6). `decorations` is the
- * seam it plugs into; the props match the ported component's exactly so that
- * adopting it later changes no call site.
+ * Markdown parsing, syntax highlighting, history and search, plus the live
+ * preview decorations in `decorations.ts` — clickable checkboxes, hidden
+ * syntax marks, rendered tags. The props match the ported component's exactly,
+ * and `decorations` takes any further extensions a caller wants to add.
  *
  * Code blocks render as plain monospace for now. Per-language highlighting
  * means pulling in @codemirror/lang-* for each language, which the ported file
@@ -68,7 +66,12 @@ const editorTheme = EditorView.theme({
   ".cm-button": { background: "var(--surface-2)", border: "1px solid var(--line)", color: "var(--text)" },
 });
 
-function baseExtensions(onChange: (value: string) => void, readOnly: boolean, decorations: Extension[]): Extension[] {
+function baseExtensions(
+  onChange: (value: string) => void,
+  readOnly: boolean,
+  decorations: Extension[],
+  onAction?: (content: string) => void,
+): Extension[] {
   return [
     history(),
     drawSelection(),
@@ -81,6 +84,7 @@ function baseExtensions(onChange: (value: string) => void, readOnly: boolean, de
     search({ top: true }),
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
+    livePreview(onAction),
     EditorView.updateListener.of((update) => {
       if (update.docChanged && !update.transactions.some((tr) => tr.effects.some((e) => e.is(programmaticEdit)))) {
         onChange(update.state.doc.toString());
@@ -95,22 +99,31 @@ interface Props {
   onChange: (value: string) => void;
   readOnly?: boolean;
   scrollTarget?: number;
-  /** The seam for the live-preview decorations, once that decision is made. */
+  /** Further extensions a caller wants alongside the built-in live preview. */
   decorations?: Extension[];
+  /** Fired when a decoration performs a discrete edit, such as ticking a box. */
+  onAction?: (content: string) => void;
 }
 
-export function NoteEditor({ content, onChange, readOnly, scrollTarget, decorations }: Props) {
+export function NoteEditor({ content, onChange, readOnly, scrollTarget, decorations, onAction }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onActionRef = useRef(onAction);
+  onActionRef.current = onAction;
 
   useEffect(() => {
     if (!containerRef.current) return;
     const view = new EditorView({
       state: EditorState.create({
         doc: content,
-        extensions: baseExtensions((value) => onChangeRef.current(value), readOnly ?? false, decorations ?? []),
+        extensions: baseExtensions(
+          (value) => onChangeRef.current(value),
+          readOnly ?? false,
+          decorations ?? [],
+          (value) => onActionRef.current?.(value),
+        ),
       }),
       parent: containerRef.current,
     });

@@ -220,10 +220,47 @@ workspace from its own `.realm.md`.
 editor, because `---` is a valid Markdown rule and the base layer has no YAML awareness; and
 `scripts/dev.ts` does not always kill Vite when the Service stops, leaving port 5173 held.
 
-**2.3 — remaining: the decoration layer.** Approved: CodeMirror decorations over standard
-Markdown — clickable checkboxes, rendered tags, live preview — with anything that writes a second
-file living in a widget instead. The ported `NoteEditor.tsx` already implements most of this and
-is the source to adapt.
+**2.3 — the decoration layer. — done, 22 September 2026**
+
+`decorations.ts` is live preview on Obsidian's model, not Notion's: the file stays plain
+Markdown, and ranges are replaced with widgets only while the cursor is elsewhere. One surface,
+no mode to be in the wrong one of. Off-cursor it renders a checkbox for `- [ ]`, hides syntax
+marks, hides `^blockid`, turns `%%carried:N%%` into a ×N badge, and draws `#tags` as pills; put
+the cursor on the line and the raw text comes back.
+
+**Three task states, because Ascend has three.** `[ ]` a square, `[x]` filled with the line struck
+through, `[>]` a distinct round glyph. Clicking toggles done and not-done only — deferred is
+carry-over's decision, never a click's.
+
+**Why the predecessor's checkboxes never respond.** Its decoration is gated on the cursor not
+being on the line, and its toggle is a view-level `click` handler matching
+`event.target.closest('[data-task]')`. CodeMirror moves the selection on mousedown, the line
+becomes on-cursor, the widget is removed from the DOM, and only then does `click` fire against a
+detached target. The box vanishes, the cursor lands in raw text, nothing toggles. Here the
+handler is bound to the widget's own element on `mousedown`, with `ignoreEvent` keeping
+CodeMirror's mouse handling away from it.
+
+**Ticking a box saves immediately.** It is a discrete act, not typing, so it does not wait for
+the explicit Save that text editing uses — a checkbox that silently discards its own change is
+the predecessor's complaint in a new form. Text editing is unchanged.
+
+**On ADR-0008's two copies.** The editor only ever writes the file it is editing. Propagating a
+completion to the other copy of a committed task is the Service's job, since the index knows both
+from the shared block id. That keeps the rule intact — nothing in the editor writes a second file
+— and the write-back itself is 2.4.
+
+**Two bugs found while verifying, both in the rescan path:**
+
+- `loadWorkspace` always re-picked the first file in the Realm, so the focus rescan threw the user out of whatever note they had open. It keeps the current note when the file still exists.
+- The focus handler closed over a stale `selectedPath`, so even after that fix it reloaded with an old path. `selectedPath` is now a dependency of the effect.
+
+**Verified in Chrome with real pointer events**, since a synthetic click would not exercise the
+selection-then-click ordering that is the whole bug: clicking an unchecked box writes `- [x]` to
+disk and `done` to the index; clicking again writes `- [ ]` and `open`; the block id and carry
+count survive both.
+
+**Gap:** `packages/app` has no test harness, so everything app-side is verified by driving the
+browser rather than by tests. Worth fixing before the app grows much further.
 
 **2.4 — Tasks completed (Substage 1.4).** Subtask parsing to three levels with parent/child
 completion rules, the Yesterday's Review widget and its three actions, repeating-task handling,
