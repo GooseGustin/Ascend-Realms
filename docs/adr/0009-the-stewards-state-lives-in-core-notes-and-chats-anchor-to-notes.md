@@ -49,3 +49,8 @@ deliberately.
 
 **Renaming or moving a note must carry its chat**, because the key is the note path. That is
 index work the `MetadataIndexer` is already gaining for `removeForPath` and `moveMetadata`.
+
+*(The chat half is superseded by [ADR-0026](0026-chat-is-scoped-to-a-realm-and-docked-beside-the-page.md):
+a Chat is scoped to a Realm and docked beside the widget page, because a panel that covers the
+note it is about is useless, and a docked panel outlives any single note. The Core-notes half of
+this ADR — what the Steward believes about the user lives in files they can edit — still stands.)*
