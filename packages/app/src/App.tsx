@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Note as SharedNote, Project as SharedProject, Realm as SharedRealm, Task as SharedTask } from "@ascend/shared";
 import { api } from "./api";
+import { NoteEditor } from "./NoteEditor";
 
 type View = "notes" | "tasks" | "daily" | "projects" | "search" | "settings";
 
@@ -157,8 +158,32 @@ export function App() {
   const [taskText, setTaskText] = useState("");
   const [projectName, setProjectName] = useState("");
   const [view, setView] = useState<View>("notes");
+  // Open tabs are per Realm: switching Realm is meant to change the whole
+  // interface, not carry the last Realm's notes across. Pins are the explicit
+  // exception — global, at most three (DESIGN.md §5).
+  const [openTabs, setOpenTabs] = useState<Record<string, string[]>>({});
+  const [pins, setPins] = useState<string[]>([]);
 
   const realmFiles = useMemo(() => buildTree(files, selectedRealm), [files, selectedRealm]);
+
+  // Switching Realm changes the whole interface, deliberately (DESIGN.md §3).
+  // The palette comes from the Realm's own .realm.md `view:` block, so it is
+  // the user's file that decides, not a table in the app.
+  const realmStyle = useMemo<CSSProperties>(() => {
+    const view = realms.find((realm) => realm.path === selectedRealm)?.config.view;
+    if (!view || typeof view !== "object") return {};
+    const { background, accent, typography } = view as Record<string, unknown>;
+    const fonts: Record<string, string> = {
+      mono: "var(--mono)",
+      serif: "var(--serif)",
+      sans: "var(--sans)",
+    };
+    return {
+      ...(typeof background === "string" ? { "--bg": background } : {}),
+      ...(typeof accent === "string" ? { "--accent": accent } : {}),
+      ...(typeof typography === "string" && fonts[typography] ? { "--sans": fonts[typography] } : {}),
+    } as CSSProperties;
+  }, [realms, selectedRealm]);
 
   const loadWorkspace = async (realm = selectedRealm) => {
     setLoading(true);
@@ -182,6 +207,7 @@ export function App() {
         setNote(nextNote);
         setDraft(nextNote.content);
         setSelectedPath(preferredPath);
+        openTab(preferredPath, nextRealm);
         const links = await api.backlinks(preferredPath);
         setBacklinks(links.links);
       } else {
@@ -197,6 +223,7 @@ export function App() {
       ]);
       setTasks(taskData.tasks);
       setProjects(projectData.projects);
+      setPins((await api.pins().catch(() => ({ pins: [] }))).pins);
       setDaily(dailyData);
       setDailyDraft(dailyData.content);
     } catch (caught) {
@@ -256,8 +283,43 @@ export function App() {
     await loadWorkspace(realm);
   };
 
+  const openTab = (path: string, realm: string) => {
+    setOpenTabs((current) => {
+      const existing = current[realm] ?? [];
+      return existing.includes(path) ? current : { ...current, [realm]: [...existing, path] };
+    });
+  };
+
+  const closeTab = (path: string) => {
+    setOpenTabs((current) => ({
+      ...current,
+      [selectedRealm]: (current[selectedRealm] ?? []).filter((item) => item !== path),
+    }));
+    if (selectedPath === path) {
+      const remaining = (openTabs[selectedRealm] ?? []).filter((item) => item !== path);
+      const next = remaining.at(-1) ?? pins.at(-1) ?? null;
+      if (next) void selectNote(next);
+      else {
+        setSelectedPath(null);
+        setDraft("");
+      }
+    }
+  };
+
+  const togglePin = async (path: string) => {
+    const next = pins.includes(path)
+      ? pins.filter((pin) => pin !== path)
+      : [...pins, path].slice(-3);
+    setPins(next);
+    await api.setPins(next).catch((caught) =>
+      setError(caught instanceof Error ? caught.message : "Unable to save pins"),
+    );
+  };
+
   const selectNote = async (path: string, realm?: string) => {
+    const owningRealm = realm ?? path.split("/")[0] ?? selectedRealm;
     if (realm && realm !== selectedRealm) setSelectedRealm(realm);
+    openTab(path, owningRealm);
     setSelectedPath(path);
     const nextNote = await api.notes(path);
     setNote(nextNote);
@@ -426,7 +488,7 @@ export function App() {
   };
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" style={realmStyle}>
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark">A</div>
@@ -466,16 +528,53 @@ export function App() {
           </nav>
           {error && <div className="error-banner">{error}<button onClick={() => setError(null)} type="button">×</button></div>}
 
+          {view === "notes" && (pins.length > 0 || (openTabs[selectedRealm] ?? []).length > 0) && (
+            <div className="note-tabs" role="tablist">
+              {pins.map((pin) => (
+                <button
+                  key={`pin-${pin}`}
+                  className={`note-tab pinned ${selectedPath === pin ? "active" : ""}`}
+                  onClick={() => void selectNote(pin)}
+                  title={pin}
+                  role="tab"
+                  aria-selected={selectedPath === pin}
+                  type="button"
+                >
+                  <span className="pin-mark" aria-hidden="true">|</span>
+                  {pin.split("/").pop()?.replace(/\.md$/, "")}
+                </button>
+              ))}
+              {(openTabs[selectedRealm] ?? [])
+                .filter((path) => !pins.includes(path))
+                .map((path) => (
+                  <span key={path} className={`note-tab ${selectedPath === path ? "active" : ""}`}>
+                    <button onClick={() => void selectNote(path)} title={path} role="tab" aria-selected={selectedPath === path} type="button">
+                      {path.split("/").pop()?.replace(/\.md$/, "")}
+                    </button>
+                    <button className="tab-close" onClick={() => closeTab(path)} title="Close tab" aria-label={`Close ${path}`} type="button">×</button>
+                  </span>
+                ))}
+            </div>
+          )}
+
           {view === "notes" && selectedPath ? (
             <section className="editor-card">
               <div className="editor-toolbar">
                 <div><span className="eyebrow">NOTE</span><h1>{note.title || "Untitled note"}</h1></div>
                 <div className="toolbar-actions">
+                  <button
+                    className={`ghost-button ${pins.includes(selectedPath) ? "active" : ""}`}
+                    onClick={() => void togglePin(selectedPath)}
+                    title={pins.length >= 3 && !pins.includes(selectedPath) ? "Pinning this drops the oldest pin" : undefined}
+                    type="button"
+                  >
+                    {pins.includes(selectedPath) ? "Unpin" : "Pin"}
+                  </button>
                   <button className="ghost-button" onClick={() => void deleteNote()} type="button">Delete</button>
                   <button className="primary-button" onClick={() => void saveNote()} disabled={saving}>{saving ? "Saving…" : "Save note"}</button>
                 </div>
               </div>
-              <textarea className="markdown-editor" value={draft} onChange={(event) => setDraft(event.target.value)} spellCheck={true} aria-label="Markdown note editor" />
+              <NoteEditor content={draft} onChange={setDraft} />
               <div className="editor-footer"><span>{draft.length.toLocaleString()} characters</span><span>Markdown</span></div>
             </section>
           ) : view === "notes" ? (
@@ -518,7 +617,7 @@ export function App() {
             <section className="panel-grid">
               <div className="card daily-card">
                 <SectionTitle action={<button className="ghost-button" onClick={() => void saveDaily()} disabled={saving} type="button">{saving ? "Saving…" : "Save Daily"}</button>}><span className="section-count">{daily.title}</span></SectionTitle>
-                <textarea className="daily-editor" value={dailyDraft} onChange={(event) => setDailyDraft(event.target.value)} aria-label="Daily Note editor" />
+                <div className="daily-editor"><NoteEditor content={dailyDraft} onChange={setDailyDraft} /></div>
                 <div className="editor-footer"><span>{daily.path}</span><span>Updated {formatDateTime(daily.updated_at)}</span></div>
               </div>
               <div className="card tip-card"><span className="eyebrow">TODAY</span><h3>A calm place to plan</h3><p>Commit tasks from the Task Pool to this Daily Note. The note is plain Markdown, so it stays portable and easy to inspect.</p><div className="metric"><strong>{tasks.filter((task) => !task.done).length}</strong><span>open tasks</span></div></div>

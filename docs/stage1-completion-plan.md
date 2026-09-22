@@ -188,9 +188,42 @@ nothing about note identity would have mattered while it stood.
 migration added an id to 11 notes, kept a draft's `status: draft`, left the Daily Note alone,
 logged once, and changed nothing on the next start.
 
-**2.3 — The editor (Substage 1.3).** Replace the `<textarea>` with the ported CodeMirror
-`NoteEditor.tsx`; `PORTING.md` calls it "965 lines of CodeMirror configuration you don't want to
-write twice." Note tabs, global pins (max three) and per-Realm theming from `.realm.md` follow.
+**2.3 — The editor (Substage 1.3). — base layer done, 22 September 2026**
+
+The `<textarea>` is gone. `packages/app/src/NoteEditor.tsx` is CodeMirror 6 with Markdown and GFM,
+syntax highlighting, history and search, themed from the same CSS variables as the rest of the
+app. Its props match the ported component's exactly, and `decorations` is the seam the ported
+live-preview layer plugs into.
+
+- **Note tabs** are per Realm, because switching Realm is meant to change the whole interface rather than carry the last Realm's notes across.
+- **Pins are global and capped at three**, stored in SQLite via `/api/pins` — they are app state, and the browser is not somewhere the Service can reach.
+- **Per-Realm theming** reads the `view:` block from `.realm.md`. Only `--bg`, `--accent` and the font are set; surfaces, lines and text are derived with `color-mix`, so one override restyles the workspace coherently. A new Realm gets a palette picked from its name, because DESIGN.md §3 wants Realms to look drastically different and an identical-looking Realm is the failure being designed out.
+
+**The frontmatter parser had to be replaced to get there.** `.realm.md`'s documented `view:` map
+and `widgets:` list of maps could not be read at all: both the parser in `vault.ts` and the ported
+`FrontmatterService` are flat, one key-value pair per line, so `view` parsed as an empty list.
+`frontmatter.ts` is a small YAML subset — nested maps, sequences, sequences of maps, inline flow
+arrays, quoted scalars, typed scalars — covering `.realm.md` and `Core/Presets.md` as documented.
+It is deliberately not YAML; when the vault needs anchors or multi-line scalars, that is the moment
+to take a real parser as a dependency.
+
+**Two bugs found by running the app in a browser rather than trusting the build:**
+
+- **The app could not authenticate to its own Service.** A same-origin fetch sends no `Origin` header, and the app never called `/api/handshake`, so every request was a 401 — which Phase 1's tightening turned from "worked by accident" into a hard failure. Serving the app's document now sets the `HttpOnly`, `SameSite=Strict` session cookie, which is what `IMPLEMENTATION.md` §3 describes; in development Vite serves the document, so its proxy presents the dev origin instead.
+- The Realm template wrote `kind: workspace`, which is not one of the two values the schema's CHECK constraint or `IMPLEMENTATION.md` allow.
+
+**Verified in Chrome**, not just by typecheck: the editor renders with Markdown highlighting, a
+pinned note survives a Realm switch while unpinned tabs do not, and creating a Realm repaints the
+workspace from its own `.realm.md`.
+
+**Known gaps, both for the decoration pass:** frontmatter renders as a setext heading in the
+editor, because `---` is a valid Markdown rule and the base layer has no YAML awareness; and
+`scripts/dev.ts` does not always kill Vite when the Service stops, leaving port 5173 held.
+
+**2.3 — remaining: the decoration layer.** Approved: CodeMirror decorations over standard
+Markdown — clickable checkboxes, rendered tags, live preview — with anything that writes a second
+file living in a widget instead. The ported `NoteEditor.tsx` already implements most of this and
+is the source to adapt.
 
 **2.4 — Tasks completed (Substage 1.4).** Subtask parsing to three levels with parent/child
 completion rules, the Yesterday's Review widget and its three actions, repeating-task handling,

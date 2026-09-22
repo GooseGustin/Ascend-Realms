@@ -101,6 +101,11 @@ export const api = {
   search: (query: string) => request<{ results: Note[] }>(`/api/search?q=${encodeURIComponent(query)}`),
   backlinks: (path: string) => request<{ links: string[] }>(`/api/backlinks?path=${encodeURIComponent(path)}`),
   logs: (lines = 80) => request<{ logs: string }>(`/api/logs.tail?lines=${encodeURIComponent(lines)}`),
+  pins: () => request<{ pins: string[] }>("/api/pins"),
+  setPins: (pins: string[]) => request<{ pins: string[] }>("/api/pins", {
+    method: "PUT",
+    body: JSON.stringify({ pins }),
+  }),
   reindex: () => request<{ ok: true; notes: number; tasks: number; changed: number; removed: number }>("/api/reindex"),
   rescan: () => request<{ ok: true; notes: number; tasks: number; changed: number; removed: number }>("/api/rescan"),
   stop: () => request<{ ok: true }>("/api/stop", { method: "POST" }),

@@ -13,6 +13,11 @@ export default defineConfig({
       "/api": {
         target: `http://127.0.0.1:${servicePort}`,
         changeOrigin: true,
+        // A same-origin fetch sends no Origin header, and in development Vite
+        // serves the document so the Service never gets to set its session
+        // cookie. Presenting the dev server's own origin — which the Service
+        // allowlists — is what stands in for that here.
+        headers: { origin: "http://127.0.0.1:5173" },
       },
     },
   },

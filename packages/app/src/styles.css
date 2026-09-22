@@ -2,19 +2,26 @@
    Per-Realm theming (DESIGN.md section 3) will override these tokens from .realm.md. */
 
 :root {
+  /* A Realm overrides --bg, --accent and --sans from its .realm.md `view:`
+     block; everything else is derived so one override restyles the whole
+     workspace coherently. */
   --bg: #0b100e;
-  --surface: #101714;
-  --surface-2: #151e1a;
-  --line: #22302a;
-  --text: #e4ece7;
-  --text-dim: #8fa89c;
   --accent: #5fd39a;
-  --accent-dim: #2f6f53;
+  --surface: color-mix(in srgb, var(--bg) 92%, #ffffff);
+  --surface-2: color-mix(in srgb, var(--bg) 86%, #ffffff);
+  --line: color-mix(in srgb, var(--bg) 76%, #ffffff);
+  --text: color-mix(in srgb, var(--bg) 8%, #ffffff);
+  --text-dim: color-mix(in srgb, var(--bg) 42%, #ffffff);
+  --accent-dim: color-mix(in srgb, var(--accent) 45%, var(--bg));
   --danger: #e8705f;
   --radius: 10px;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --serif: ui-serif, Georgia, "Iowan Old Style", "Palatino Linotype", serif;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
+
+/* Set by the app from the current Realm's view. */
+.app-shell { --realm-transition: background .25s ease, color .25s ease; }
 
 * { box-sizing: border-box; }
 
@@ -250,3 +257,67 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .sidebar { display: none; }
 }
+
+/* CodeMirror note editor */
+.note-editor {
+  flex: 1;
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.note-editor .cm-editor { flex: 1; min-height: 0; }
+.daily-editor { display: flex; flex-direction: column; min-height: 320px; }
+.daily-editor .note-editor { min-height: 320px; }
+
+/* Note tabs */
+.note-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-bottom: 2px;
+}
+.note-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  max-width: 190px;
+  border: 1px solid transparent;
+  border-radius: 8px 8px 0 0;
+  background: none;
+}
+.note-tab > button, button.note-tab {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--text-dim);
+  padding: 6px 10px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.note-tab:hover { background: var(--surface-2); }
+.note-tab.active { background: var(--surface); border-color: var(--line); border-bottom-color: transparent; }
+.note-tab.active > button, button.note-tab.active { color: var(--text); }
+.note-tab.pinned { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.pin-mark { color: var(--accent); margin-right: 4px; }
+.tab-close {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--text-dim);
+  padding: 2px 8px 3px 2px;
+  font-size: 15px;
+  line-height: 1;
+  opacity: 0;
+}
+.note-tab:hover .tab-close, .note-tab.active .tab-close { opacity: 1; }
+.tab-close:hover { color: var(--danger); }
+.ghost-button.active { border-color: var(--accent-dim); color: var(--accent); }

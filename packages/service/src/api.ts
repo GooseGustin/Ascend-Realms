@@ -125,6 +125,17 @@ async function readBody<T>(request: Request): Promise<T> {
   }
 }
 
+function readPins(database: Database): string[] {
+  const row = database.query("SELECT value FROM meta WHERE key = 'pins'").get() as { value?: string } | null;
+  if (!row?.value) return [];
+  try {
+    const parsed = JSON.parse(row.value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((pin): pin is string => typeof pin === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function realmForRequest(url: URL, fallback: string): string {
   return url.searchParams.get("realm")?.trim() || fallback || "Core";
 }
@@ -140,14 +151,24 @@ async function serveStatic(request: Request, context: RequestContext): Promise<R
   }
   const file = Bun.file(filePath);
   if (!(await file.exists())) return null;
-  const contentType = filePath.endsWith(".html")
+  const isDocument = filePath.endsWith(".html");
+  const contentType = isDocument
     ? "text/html; charset=utf-8"
     : filePath.endsWith(".js")
       ? "text/javascript; charset=utf-8"
       : filePath.endsWith(".css")
         ? "text/css; charset=utf-8"
         : "application/octet-stream";
-  return new Response(await file.arrayBuffer(), { headers: { "content-type": contentType, ...corsHeaders(request, context.getPort()) } });
+  // Serving the app's own document is the handshake: the tab leaves with a
+  // loopback-bound, HttpOnly, SameSite=Strict session cookie, which its
+  // same-origin fetches then carry. Those fetches send no Origin header at all,
+  // so without this the app could not authenticate to its own Service.
+  const sessionCookie = isDocument
+    ? { "set-cookie": `ascend_session=${encodeURIComponent(context.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800` }
+    : {};
+  return new Response(await file.arrayBuffer(), {
+    headers: { "content-type": contentType, ...sessionCookie, ...corsHeaders(request, context.getPort()) },
+  });
 }
 
 export async function handleRequest(request: Request, context: RequestContext): Promise<Response> {
@@ -203,6 +224,20 @@ export async function handleRequest(request: Request, context: RequestContext): 
     if (url.pathname === "/api/vault") return sendJson({ ok: true, root: context.vault, realms: queryRealms(context.database), files: await listMarkdownFiles(context.vault) }, {}, request, port);
     if (url.pathname === "/api/realms") return sendJson({ realms: queryRealms(context.database) }, {}, request, port);
     if (url.pathname === "/api/config") return sendJson(context.config, {}, request, port);
+    // Pins are global and capped at three (DESIGN.md §5). They are app state, so
+    // they live in SQLite rather than in the browser, which the Service cannot
+    // reach and which would not survive a different browser.
+    if (url.pathname === "/api/pins" && request.method === "GET") {
+      return sendJson({ pins: readPins(context.database) }, {}, request, port);
+    }
+    if (url.pathname === "/api/pins" && request.method === "PUT") {
+      const body = await readBody<{ pins?: unknown }>(request);
+      const pins = Array.isArray(body.pins)
+        ? body.pins.filter((pin): pin is string => typeof pin === "string").slice(0, 3)
+        : [];
+      context.database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('pins', ?)", [JSON.stringify(pins)]);
+      return sendJson({ pins }, {}, request, port);
+    }
     if (url.pathname === "/api/logs.tail") {
       const count = Math.min(500, Math.max(1, Number(url.searchParams.get("lines") ?? "50")));
       return sendJson({ logs: await context.logger.tail(count) }, {}, request, port);
