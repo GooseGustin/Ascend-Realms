@@ -14,6 +14,7 @@ import { ServiceDatabase } from "./database.js";
 import { ServiceLogger } from "./logger.js";
 import { acquireLock, clearLock, writeLock } from "./lock.js";
 import { migrateDatabase } from "./migrate.js";
+import { rebuildIndex, scanVault } from "./indexer.js";
 import { bootstrapVault } from "./vault.js";
 
 export interface RunningService {
@@ -59,14 +60,30 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
 
   const logger = new ServiceLogger(configDir);
   const database = new ServiceDatabase(databasePath);
-  await migrateDatabase(database.database, path.resolve(import.meta.dirname, "db", "schema"));
+  const schemaChanged = await migrateDatabase(database.database, path.resolve(import.meta.dirname, "db", "schema"));
   await logger.log("info", `Starting Ascend Service for ${vault}`);
+
+  // The index is a cache, so a schema change just throws it away and rebuilds.
+  // Otherwise a scan catches whatever changed while the Service was not running.
+  const indexed = schemaChanged
+    ? await rebuildIndex(database.database, vault)
+    : await scanVault(database.database, vault);
+  await logger.log("info", `Indexed ${indexed.notes} notes and ${indexed.tasks} tasks`);
+
+  // CLAUDE.md: there are no filesystem change notifications. The app rescans on
+  // tab focus; this covers a long-open tab and anything a plugin writes.
+  const poll = setInterval(() => {
+    void scanVault(database.database, vault).catch((error: unknown) =>
+      logger.log("warn", `Vault scan failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
+  }, 30_000);
 
   let server: Bun.Server<undefined> | undefined;
   let stopped = false;
   const stop = async (): Promise<void> => {
     if (stopped) return;
     stopped = true;
+    clearInterval(poll);
     if (server) await server.stop(false);
     database.close();
     await clearLock(configDir, process.pid);
@@ -82,7 +99,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
         configDir,
         vault,
         cacheDirectory,
-        database,
+        database: database.database,
         logger,
         token,
         startedAt,
@@ -125,6 +142,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
       },
     });
   } catch (error) {
+    clearInterval(poll);
     database.close();
     await clearLock(configDir, process.pid);
     throw error;

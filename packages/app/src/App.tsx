@@ -226,6 +226,20 @@ export function App() {
     if (daily) setDailyDraft(daily.content);
   }, [daily?.path]);
 
+  // There are no filesystem change notifications, so the vault is rescanned
+  // whenever the tab comes back into focus — the user may have been editing in
+  // Obsidian in between. The Service also polls every 30 seconds for the case
+  // where this tab stays open and untouched.
+  useEffect(() => {
+    const onFocus = () => {
+      void api.rescan()
+        .then((result) => (result.changed > 0 || result.removed > 0 ? loadWorkspace(selectedRealm) : undefined))
+        .catch(() => undefined);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [selectedRealm]);
+
   useEffect(() => {
     if (searchQuery.trim().length < 2) {
       setSearchResults([]);

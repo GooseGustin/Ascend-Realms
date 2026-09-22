@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { Database } from "bun:sqlite";
 import type { ServiceConfig } from "@ascend/shared";
 import {
   commitTask,
@@ -7,22 +8,28 @@ import {
   createRealm,
   createTask,
   deleteNote,
-  getBacklinks,
   listMarkdownFiles,
-  listProjects,
-  listRealms,
-  listTasks,
   readNote,
   removeTask,
   saveNote,
-  searchNotes,
   updateTask,
 } from "./vault.js";
+import {
+  countIndexedNotes,
+  forgetNote,
+  queryBacklinks,
+  queryProjects,
+  queryRealms,
+  queryTasks,
+  reindexNote,
+  scanVault,
+  searchIndexedNotes,
+} from "./indexer.js";
 
 interface RequestContext {
   config: ServiceConfig;
   vault: string;
-  database: { getIndexCount?: () => number };
+  database: Database;
   cacheDirectory: string;
   configDir: string;
   logger: { tail: (lineCount: number) => Promise<string> };
@@ -185,16 +192,16 @@ export async function handleRequest(request: Request, context: RequestContext): 
       environment: context.config.environment,
       uptimeSeconds: Math.max(0, Math.floor((Date.now() - context.startedAt) / 1000)),
       gitState: "unavailable",
-      indexCount: context.database.getIndexCount?.() ?? 0,
+      indexCount: countIndexedNotes(context.database),
     }, {}, request, port);
     if (url.pathname === "/api/bootstrap") return sendJson({
       ok: true,
       vault: context.vault,
-      realms: await listRealms(context.vault),
+      realms: queryRealms(context.database),
       files: await listMarkdownFiles(context.vault),
     }, {}, request, port);
-    if (url.pathname === "/api/vault") return sendJson({ ok: true, root: context.vault, realms: await listRealms(context.vault), files: await listMarkdownFiles(context.vault) }, {}, request, port);
-    if (url.pathname === "/api/realms") return sendJson({ realms: await listRealms(context.vault) }, {}, request, port);
+    if (url.pathname === "/api/vault") return sendJson({ ok: true, root: context.vault, realms: queryRealms(context.database), files: await listMarkdownFiles(context.vault) }, {}, request, port);
+    if (url.pathname === "/api/realms") return sendJson({ realms: queryRealms(context.database) }, {}, request, port);
     if (url.pathname === "/api/config") return sendJson(context.config, {}, request, port);
     if (url.pathname === "/api/logs.tail") {
       const count = Math.min(500, Math.max(1, Number(url.searchParams.get("lines") ?? "50")));
@@ -207,44 +214,63 @@ export async function handleRequest(request: Request, context: RequestContext): 
       setTimeout(() => void context.stop(), 50);
       return response;
     }
-    if (url.pathname === "/api/reindex") {
-      const notes = await listMarkdownFiles(context.vault);
-      const tasks = await listTasks(context.vault);
-      context.database.getIndexCount?.();
-      return sendJson({ ok: true, notes: notes.length, tasks: tasks.length }, {}, request, port);
+    // Called on tab focus as well as on demand: CLAUDE.md's answer to having no
+    // filesystem change notifications.
+    if (url.pathname === "/api/reindex" || url.pathname === "/api/rescan") {
+      const result = await scanVault(context.database, context.vault);
+      return sendJson({ ok: true, ...result }, {}, request, port);
     }
 
     const noteMatch = url.pathname.match(/^\/api\/notes\/([^/]+)$/);
     if (noteMatch) {
       const notePath = decodePath(noteMatch[1]!);
       if (request.method === "GET") return sendJson(await readNote(context.vault, notePath), {}, request, port);
-      if (request.method === "PUT") return sendJson(await saveNote(context.vault, notePath, (await readBody<{ content: string }>(request)).content), {}, request, port);
-      if (request.method === "DELETE") { await deleteNote(context.vault, notePath); return sendJson({ ok: true }); }
+      if (request.method === "PUT") {
+        const saved = await saveNote(context.vault, notePath, (await readBody<{ content: string }>(request)).content);
+        await reindexNote(context.database, context.vault, saved.path);
+        return sendJson(saved, {}, request, port);
+      }
+      if (request.method === "DELETE") {
+        await deleteNote(context.vault, notePath);
+        forgetNote(context.database, notePath);
+        return sendJson({ ok: true }, {}, request, port);
+      }
     }
     if (url.pathname === "/api/realm" && request.method === "POST") {
       const body = await readBody<{ name: string }>(request);
-      return sendJson(await createRealm(context.vault, body.name), {}, request, port);
+      const realm = await createRealm(context.vault, body.name);
+      await scanVault(context.database, context.vault);
+      return sendJson(realm, {}, request, port);
     }
     if (url.pathname === "/api/notes" && request.method === "POST") {
       const body = await readBody<{ path?: string; title?: string; content: string; realm?: string }>(request);
       const realm = body.realm ?? "Core";
       const notePath = body.path ?? `${realm}/${(body.title ?? "Untitled").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled"}.md`;
-      return sendJson(await saveNote(context.vault, notePath, body.content), {}, request, port);
+      const created = await saveNote(context.vault, notePath, body.content);
+      await reindexNote(context.database, context.vault, created.path);
+      return sendJson(created, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "GET") {
-      const realm = realmForRequest(url, "Core");
-      return sendJson({ tasks: await listTasks(context.vault, realm) }, {}, request, port);
+      return sendJson({ tasks: queryTasks(context.database, realmForRequest(url, "Core")) }, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "POST") {
       const body = await readBody<{ path?: string; text: string }>(request);
       const destination = body.path ?? `${realmForRequest(url, "Core")}/Tasks.md`;
-      return sendJson(await createTask(context.vault, destination, body.text), {}, request, port);
+      const task = await createTask(context.vault, destination, body.text);
+      await reindexNote(context.database, context.vault, destination);
+      return sendJson(task, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "PATCH") {
-      return sendJson(await updateTask(context.vault, await readBody<{ path: string; line?: number; blockId?: string; done?: boolean }>(request)), {}, request, port);
+      const body = await readBody<{ path: string; line?: number; blockId?: string; done?: boolean }>(request);
+      const updated = await updateTask(context.vault, body);
+      await reindexNote(context.database, context.vault, body.path);
+      return sendJson(updated, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "DELETE") {
-      return sendJson({ ok: await removeTask(context.vault, await readBody<{ path: string; line?: number; blockId?: string }>(request)) }, {}, request, port);
+      const body = await readBody<{ path: string; line?: number; blockId?: string }>(request);
+      const removed = await removeTask(context.vault, body);
+      await reindexNote(context.database, context.vault, body.path);
+      return sendJson({ ok: removed }, {}, request, port);
     }
     if (url.pathname === "/api/daily" && request.method === "GET") {
       const date = url.searchParams.get("date") ?? new Date().toISOString().slice(0, 10);
@@ -254,17 +280,21 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     if (url.pathname === "/api/daily/commit" && request.method === "POST") {
       const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(request);
-      return sendJson({ path: await commitTask(context.vault, body, body.date) }, {}, request, port);
+      const dailyPath = await commitTask(context.vault, body, body.date);
+      await reindexNote(context.database, context.vault, dailyPath);
+      return sendJson({ path: dailyPath }, {}, request, port);
     }
     if (url.pathname === "/api/projects" && request.method === "GET") {
-      return sendJson({ projects: await listProjects(context.vault, realmForRequest(url, "Core")) }, {}, request, port);
+      return sendJson({ projects: queryProjects(context.database, realmForRequest(url, "Core")) }, {}, request, port);
     }
     if (url.pathname === "/api/projects" && request.method === "POST") {
       const body = await readBody<{ name: string; realm?: string }>(request);
-      return sendJson(await createProject(context.vault, body.realm ?? "Core", body.name), {}, request, port);
+      const project = await createProject(context.vault, body.realm ?? "Core", body.name);
+      await reindexNote(context.database, context.vault, project.index_path);
+      return sendJson(project, {}, request, port);
     }
-    if (url.pathname === "/api/search") return sendJson({ results: await searchNotes(context.vault, url.searchParams.get("q") ?? "") }, {}, request, port);
-    if (url.pathname === "/api/backlinks") return sendJson({ links: await getBacklinks(context.vault, decodePath(url.searchParams.get("path") ?? "")) }, {}, request, port);
+    if (url.pathname === "/api/search") return sendJson({ results: searchIndexedNotes(context.database, url.searchParams.get("q") ?? "") }, {}, request, port);
+    if (url.pathname === "/api/backlinks") return sendJson({ links: queryBacklinks(context.database, decodePath(url.searchParams.get("path") ?? "")) }, {}, request, port);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     return sendError(message, 400, error instanceof Error ? error.stack : undefined, request, port);

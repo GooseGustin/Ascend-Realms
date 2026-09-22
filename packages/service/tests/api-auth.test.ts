@@ -2,20 +2,28 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Database } from "bun:sqlite";
 import { handleRequest, isAllowedOrigin } from "../src/api.js";
+import { migrateDatabase } from "../src/migrate.js";
 
 const PORT = 45999;
 const TOKEN = "3f1c0b64-1f3e-4a2b-9a6f-2c3d4e5f6a7b";
 const APP_ORIGIN = `http://127.0.0.1:${PORT}`;
 const HOSTILE_ORIGIN = "https://evil.example";
 
+const SCHEMA_DIR = path.join(import.meta.dirname, "..", "src", "db", "schema");
+
 let vault: string;
+let database: Database;
 
 beforeEach(async () => {
   vault = await mkdtemp(path.join(tmpdir(), "ascend-api-"));
+  database = new Database(":memory:");
+  await migrateDatabase(database, SCHEMA_DIR);
 });
 
 afterEach(async () => {
+  database.close();
   await rm(vault, { recursive: true, force: true });
 });
 
@@ -23,7 +31,7 @@ function context() {
   return {
     config: { environment: "development" as const, vault, portPreferences: [] },
     vault,
-    database: { getIndexCount: () => 0 },
+    database,
     cacheDirectory: path.join(vault, ".ascend-dev"),
     configDir: path.join(vault, "config"),
     logger: { tail: async () => "" },

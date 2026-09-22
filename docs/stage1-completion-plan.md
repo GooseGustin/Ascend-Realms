@@ -133,13 +133,32 @@ one-time-use. Making it single-use means giving the CLI its own credential, sinc
 
 Ordered so each step is usable when it lands, consistent with `DESIGN.md` §15.
 
-**2.1 — The indexer (Substage 1.2).** The largest genuine gap. `CLAUDE.md` states the pattern:
-*the note is truth, an indexer makes it queryable, the UI reads the index.* Right now the UI
-triggers a full filesystem walk per request and the SQLite tables sit empty. Build the checklist
-and notes indexes, write on bootstrap and on change, and move `listTasks`, `searchNotes` and
-`getBacklinks` onto queries. Add rescan on tab focus plus the 30-second poll from
-`IMPLEMENTATION.md` §5. Apply the path-exclusion rule — `Core/Daily/`, `Core/Sessions/` and
-dotfile notes never contribute — with `tasks: false` in frontmatter as the escape hatch.
+**2.1 — The indexer (Substage 1.2). — done, 22 September 2026**
+
+The v1 schema from [`stage1-review-and-recommendations.md`](./stage1-review-and-recommendations.md)
+§4.2 is now `db/schema/001_initial.sql`, with its REBUILDABLE / NOT REBUILDABLE split written into
+the file so the property is visible where someone would add a table. `indexer.ts` fills it;
+`/api/tasks`, `/api/search`, `/api/backlinks`, `/api/projects` and `/api/realms` are queries
+against it, and every route that writes reindexes the note it touched.
+
+- **Rescan** runs on tab focus (the app reloads only when something actually moved) and on a 30-second Service poll, per `IMPLEMENTATION.md` §5.
+- **Exclusions** are by path: `Core/Sessions/` never yields tasks, `Core/Daily/` is indexed as `role = 'daily-copy'` so completion can find both sides but stays out of the pool, dotfile notes are configuration rather than notes, and `tasks: false` in frontmatter opts a note out.
+- **Search** is FTS5 over title and body (ADR-0015), and backlinks resolve `[[wiki links]]` by path or basename, keeping broken links with a null target rather than dropping them.
+- **A schema change drops the rebuildable tables and rebuilds from the vault**, which is the cheap correct move for a cache and exercises the rebuild path on every version bump.
+
+Three things came out of this that were not on the list:
+
+- **The vault root was being seeded as a Realm** — `.realm.md`, `Tasks.md`, `Inbox.md` and `Projects/` at the top level — but `listRealms` only ever returns subdirectories, so anything written there was invisible. Core now gets those three, and a new Realm gets an `Inbox.md` it was previously promised and not given.
+- **Core's own `.realm.md` was never read.** `listRealms` hardcoded `config: {}` for Core, so its widget list and theme were unreachable.
+- `listProjects`, `searchNotes` and `getBacklinks` are deleted from `vault.ts`. The index answers all three, and leaving a second implementation of a query is how the two drift apart.
+
+**Verified:** 47 tests pass, including twenty covering the indexer. Against a real vault: the Task
+Pool returns its tasks for the first time, a task committed to the Daily Note stays out of the
+pool while remaining findable by block id, an externally created note is picked up by `/api/rescan`
+(`changed: 1`), FTS finds it by body text, and a `[[Goals]]` link resolves to `Core/Goals.md`.
+
+**Note for 2.4:** completing a source task does not yet tick its Daily copy. That write-back is
+ADR-0008's, and it belongs with the rest of the task work.
 
 **2.2 — Note identity (Substage 1.2).** `ensureNoteIdentity` exists but is only called from the
 broken `saveNote` path; `createRealm`, `createProject` and `createDailyNote` never add an `id:`.
