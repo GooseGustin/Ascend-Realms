@@ -103,6 +103,21 @@ describe("rebuildIndex", () => {
     expect(countIndexedNotes(database)).toBe(1);
   });
 
+  test("indexes a copied note rather than failing on its duplicate id", async () => {
+    const shared = "---\nid: 3f1c0b64-1f3e-4a2b-9a6f-2c3d4e5f6a7b\n---\n\n# Shared\n";
+    await write("Coding/original.md", shared);
+    await write("Coding/copy.md", shared);
+
+    await rebuildIndex(database, vault);
+
+    const rows = database.query("SELECT path, id FROM notes ORDER BY path").all() as {
+      path: string;
+      id: string | null;
+    }[];
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((row) => row.id !== null)).toHaveLength(1);
+  });
+
   test("records subtask nesting", async () => {
     await write("Coding/Tasks.md", "- [ ] Parent ^aaa111\n  - [ ] Child ^bbb222\n    - [ ] Grandchild ^ccc333\n");
 

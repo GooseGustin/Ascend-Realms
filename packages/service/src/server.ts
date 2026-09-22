@@ -15,7 +15,7 @@ import { ServiceLogger } from "./logger.js";
 import { acquireLock, clearLock, writeLock } from "./lock.js";
 import { migrateDatabase } from "./migrate.js";
 import { rebuildIndex, scanVault } from "./indexer.js";
-import { bootstrapVault } from "./vault.js";
+import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
 
 export interface RunningService {
   server: Bun.Server<undefined>;
@@ -62,6 +62,20 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const database = new ServiceDatabase(databasePath);
   const schemaChanged = await migrateDatabase(database.database, path.resolve(import.meta.dirname, "db", "schema"));
   await logger.log("info", `Starting Ascend Service for ${vault}`);
+
+  // One-time, git-visible: every Note gains an `id:` in frontmatter. Guarded by
+  // a meta flag because it rewrites files, and it must happen before indexing so
+  // the ids land in the index on the first pass.
+  const identityDone = (
+    database.database.query("SELECT value FROM meta WHERE key = 'note_identity'").get() as
+      | { value?: string }
+      | null
+  )?.value;
+  if (identityDone !== "1") {
+    const rewritten = await ensureVaultIdentity(vault);
+    database.database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('note_identity', '1')");
+    if (rewritten.length) await logger.log("info", `Added an id to ${rewritten.length} notes`);
+  }
 
   // The index is a cache, so a schema change just throws it away and rebuilds.
   // Otherwise a scan catches whatever changed while the Service was not running.

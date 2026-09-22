@@ -160,10 +160,33 @@ pool while remaining findable by block id, an externally created note is picked 
 **Note for 2.4:** completing a source task does not yet tick its Daily copy. That write-back is
 ADR-0008's, and it belongs with the rest of the task work.
 
-**2.2 — Note identity (Substage 1.2).** `ensureNoteIdentity` exists but is only called from the
-broken `saveNote` path; `createRealm`, `createProject` and `createDailyNote` never add an `id:`.
-Per `IMPLEMENTATION.md`, every note gets a UUID at creation, written once, never rewritten —
-except Daily Notes, which carry no frontmatter.
+**2.2 — Note identity (Substage 1.2). — done, 22 September 2026**
+
+Every Note now gets a UUID at creation and keeps it. `seedNote` carries identity into the
+bootstrap seeds, a new Realm's `Tasks.md` and `Inbox.md`, a project's `index.md`, and a file
+created by writing the first task into it. `.realm.md` stays without one, being configuration
+rather than a Note, and Daily Notes stay without frontmatter by design.
+
+`ensureVaultIdentity` is the one-time, git-visible migration `IMPLEMENTATION.md` §5 asks for: it
+prepends `id:` and `created:` to notes that lack them, leaves every other key alone, leaves a note
+that already has an id byte-for-byte untouched, and is guarded by a `note_identity` flag in
+`meta` so it runs once. It writes through the same temp-file-and-rename path as any other note
+write.
+
+The indexer tolerates a duplicate id — two notes can share one if a file was copied on disk, and
+`notes.id` is UNIQUE — by indexing the copy without an id rather than failing the scan. Path
+stays authoritative, so nothing downstream depends on the difference.
+
+**One thing found on the way, worse than the item itself.** `writeIfMissing` did not do what its
+name says: `writeFile` defaults to flag `w`, so it overwrote, and its `EEXIST` catch was dead
+code. Since `bootstrapVault` runs on every Service start, **every restart reset `Goals.md`,
+`Profile.md`, `Schedule.md`, `Presets.md` and every `Tasks.md` and `Inbox.md` to their seed
+content.** It now opens with `wx`. This was the single most destructive bug in the codebase and
+nothing about note identity would have mattered while it stood.
+
+**Verified:** 60 tests pass. Against a real vault carrying notes written before ids existed, the
+migration added an id to 11 notes, kept a draft's `status: draft`, left the Daily Note alone,
+logged once, and changed nothing on the next start.
 
 **2.3 — The editor (Substage 1.3).** Replace the `<textarea>` with the ported CodeMirror
 `NoteEditor.tsx`; `PORTING.md` calls it "965 lines of CodeMirror configuration you don't want to

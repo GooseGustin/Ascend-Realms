@@ -159,6 +159,19 @@ async function indexRealms(database: Database, vault: string): Promise<Map<strin
   return ids;
 }
 
+/**
+ * Two notes can carry the same frontmatter id if one was copied on disk, and
+ * notes.id is UNIQUE. The copy is indexed without an id rather than failing the
+ * whole scan; path stays authoritative either way, so nothing downstream breaks.
+ */
+function uniqueIdFor(database: Database, notePath: string, candidate: unknown): string | null {
+  if (typeof candidate !== "string" || !candidate) return null;
+  const owner = database.query("SELECT path FROM notes WHERE id = ?").get(candidate) as
+    | { path: string }
+    | null;
+  return !owner || owner.path === notePath ? candidate : null;
+}
+
 async function indexOneNote(
   database: Database,
   vault: string,
@@ -177,7 +190,7 @@ async function indexOneNote(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       notePath,
-      typeof frontmatter.id === "string" ? frontmatter.id : null,
+      uniqueIdFor(database, notePath, frontmatter.id),
       realmIdForPath(notePath, realmIds),
       titleFor(content, notePath),
       JSON.stringify(frontmatter),
