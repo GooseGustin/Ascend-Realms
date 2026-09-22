@@ -18,6 +18,7 @@ import {
   countIndexedNotes,
   forgetNote,
   queryBacklinks,
+  queryDailyTasks,
   queryProjects,
   queryRealms,
   queryTasks,
@@ -312,6 +313,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
       const dailyPath = await createDailyNote(context.vault, date);
       const dailyNote = await readNote(context.vault, dailyPath);
       return sendJson(dailyNote, {}, request, port);
+    }
+    // Yesterday's unfinished work, for the review widget.
+    if (url.pathname === "/api/yesterday" && request.method === "GET") {
+      const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      const date = url.searchParams.get("date") ?? yesterday;
+      return sendJson({ date, tasks: queryDailyTasks(context.database, date) }, {}, request, port);
     }
     if (url.pathname === "/api/daily/commit" && request.method === "POST") {
       const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(request);

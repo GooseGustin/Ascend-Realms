@@ -353,6 +353,22 @@ export function queryTasksByBlockId(database: Database, blockId: string): Task[]
   return rows.map(toTask);
 }
 
+/**
+ * Open lines in one day's Daily Note. Yesterday's Review reads this, which is
+ * why Daily copies are indexed at all rather than skipped like Sessions.
+ */
+export function queryDailyTasks(database: Database, date: string): Task[] {
+  const rows = database
+    .query(
+      `SELECT ${TASK_COLUMNS}
+         FROM tasks t JOIN notes n ON n.path = t.note_path
+        WHERE t.note_path = ? AND t.state = 'open'
+        ORDER BY t.line_no`,
+    )
+    .all(`Core/Daily/${date}.md`) as TaskRow[];
+  return rows.map(toTask);
+}
+
 export function searchIndexedNotes(database: Database, query: string, limit = 50): Note[] {
   const needle = query.trim();
   if (needle.length < 2) return [];

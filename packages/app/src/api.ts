@@ -101,6 +101,7 @@ export const api = {
   search: (query: string) => request<{ results: Note[] }>(`/api/search?q=${encodeURIComponent(query)}`),
   backlinks: (path: string) => request<{ links: string[] }>(`/api/backlinks?path=${encodeURIComponent(path)}`),
   logs: (lines = 80) => request<{ logs: string }>(`/api/logs.tail?lines=${encodeURIComponent(lines)}`),
+  yesterday: () => request<{ date: string; tasks: Task[] }>("/api/yesterday"),
   pins: () => request<{ pins: string[] }>("/api/pins"),
   setPins: (pins: string[]) => request<{ pins: string[] }>("/api/pins", {
     method: "PUT",

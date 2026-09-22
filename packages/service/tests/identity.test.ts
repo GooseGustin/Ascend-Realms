@@ -51,7 +51,7 @@ describe("bootstrap", () => {
   test("gives every seeded note an id, and the Daily folder none", async () => {
     await bootstrapVault(vault, "development");
 
-    for (const note of ["Core/Tasks.md", "Core/Inbox.md", "Core/Goals.md", "Core/Profile.md", "Core/Schedule.md"]) {
+    for (const note of ["Core/Tasks.md", "Core/Inbox.md", "Core/Welcome.md", "Core/Goals.md", "Core/Profile.md"]) {
       expect(String((await frontmatterOf(note)).id)).toMatch(ID);
     }
   });
@@ -76,12 +76,25 @@ describe("bootstrap", () => {
 });
 
 describe("creation paths", () => {
-  test("a new Realm's Tasks.md and Inbox.md carry ids", async () => {
+  test("a new Realm's Tasks.md carries an id", async () => {
     await bootstrapVault(vault, "development");
     await createRealm(vault, "Coding");
 
     expect(String((await frontmatterOf("Coding/Tasks.md")).id)).toMatch(ID);
-    expect(String((await frontmatterOf("Coding/Inbox.md")).id)).toMatch(ID);
+  });
+
+  test("a new Realm has no Inbox.md — there is one inbox, in Core", async () => {
+    await bootstrapVault(vault, "development");
+    await createRealm(vault, "Coding");
+
+    expect(await read("Coding/Inbox.md").catch(() => null)).toBeNull();
+    expect(String((await frontmatterOf("Core/Inbox.md")).id)).toMatch(ID);
+  });
+
+  test("Core is seeded with a Welcome note", async () => {
+    await bootstrapVault(vault, "development");
+
+    expect(await read("Core/Welcome.md")).toContain("# Welcome to Ascend");
   });
 
   test("a project index keeps its own keys and gains an id", async () => {
