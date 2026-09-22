@@ -3,6 +3,7 @@ import type { Note as SharedNote, Project as SharedProject, Realm as SharedRealm
 import { api } from "./api";
 import {
   FileExplorer,
+  isDotfileNote,
   Rail,
   RealmTabs,
   RightPanel,
@@ -98,12 +99,16 @@ export function App() {
         : bootstrap.realms[0]?.path ?? "Core";
       setSelectedRealm(realmPath);
 
-      const [taskData, projectData, pinData, yesterdayData] = await Promise.all([
+      // Today's Daily Note is created on demand and is what the user lands on:
+      // DESIGN.md §5 makes the plan the first thing you see.
+      const [taskData, projectData, pinData, yesterdayData, dailyNote] = await Promise.all([
         api.tasks(realmPath),
         api.projects(realmPath),
         api.pins().catch(() => ({ pins: [] })),
         api.yesterday().catch(() => ({ tasks: [] as SharedTask[] })),
+        api.daily().catch(() => null),
       ]);
+      const daily = realmPath === "Core" ? dailyNote?.path ?? null : null;
       setTasks(taskData.tasks);
       setProjects(projectData.projects);
       setPins(pinData.pins);
@@ -112,8 +117,11 @@ export function App() {
       // Keep whatever is open. This also runs on the focus rescan, where
       // re-picking a file would throw the user out of the note they are in.
       const keep = keepPath && bootstrap.files.includes(keepPath) ? keepPath : null;
-      const fallback = bootstrap.files.find((file) => file.startsWith(`${realmPath}/`)) ?? null;
-      const target = keep ?? fallback;
+      // Never land the user in `.realm.md`: it is configuration, not a note.
+      const fallback = bootstrap.files.find(
+        (file) => file.startsWith(`${realmPath}/`) && !isDotfileNote(file),
+      ) ?? null;
+      const target = keep ?? daily ?? fallback;
       if (target) await openNote(target);
       else {
         setSelectedPath(null);
@@ -186,7 +194,7 @@ export function App() {
     const name = realmDraft.name.trim();
     if (!name) return;
     void guard(async () => {
-      const created = await api.createRealm(name);
+      const created = await api.createRealm(name, realmDraft.purpose.trim());
       setRealmDraft({ name: "", purpose: "" });
       setCreatingRealm(false);
       await load(created.path, null);

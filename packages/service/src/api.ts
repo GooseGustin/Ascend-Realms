@@ -273,8 +273,8 @@ export async function handleRequest(request: Request, context: RequestContext): 
       }
     }
     if (url.pathname === "/api/realm" && request.method === "POST") {
-      const body = await readBody<{ name: string }>(request);
-      const realm = await createRealm(context.vault, body.name);
+      const body = await readBody<{ name: string; purpose?: string }>(request);
+      const realm = await createRealm(context.vault, body.name, body.purpose ?? "");
       await scanVault(context.database, context.vault);
       return sendJson(realm, {}, request, port);
     }

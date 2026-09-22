@@ -15,13 +15,53 @@ const service = Bun.spawn(["bun", "run", "packages/service/src/cli.ts", "--dev",
 
 let vite: Bun.Subprocess | undefined;
 
+/**
+ * Killing the child is not enough on Windows: bun spawns through a shell, so
+ * the Vite process is a grandchild and survives, keeps port 5173, and goes on
+ * proxying to a Service that has already exited. The next run then fails with
+ * "port in use" and the stale tab shows 502s.
+ */
+function killTree(pid: number | undefined): void {
+  if (pid === undefined) return;
+  if (process.platform === "win32") {
+    try {
+      Bun.spawnSync(["taskkill", "/pid", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+    } catch {
+      // The process may already be gone; nothing to do.
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+let stopped = false;
 const shutdown = () => {
-  vite?.kill();
-  service.kill();
+  if (stopped) return;
+  stopped = true;
+  killTree(vite?.pid);
+  killTree(service.pid);
   process.exit(0);
 };
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
+
+// Fail loudly rather than starting a Service that Vite will not reach.
+const inUse = await fetch("http://127.0.0.1:5173/", { signal: AbortSignal.timeout(500) })
+  .then(() => true)
+  .catch(() => false);
+if (inUse) {
+  console.error("Port 5173 is already serving something. Stop it before running dev.");
+  killTree(service.pid);
+  process.exit(1);
+}
 
 const decoder = new TextDecoder();
 let buffered = "";

@@ -38,9 +38,9 @@ export const api = {
   bootstrap: () => request<{ ok: true; vault: string; realms: Realm[]; files: string[] }>("/api/bootstrap"),
   status: () => request<{ ok: boolean; port: number; vault: string; environment: "development" | "production"; uptimeSeconds: number; gitState: string; indexCount: number }>("/api/status"),
   realms: () => request<{ realms: Realm[] }>("/api/realms"),
-  createRealm: (name: string) => request<Realm>("/api/realm", {
+  createRealm: (name: string, purpose = "") => request<Realm>("/api/realm", {
     method: "POST",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, purpose }),
   }),
   notes: (path: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`),
   createNote: (realm: string, title: string, content = "") => request<Note>("/api/notes", {

@@ -79,9 +79,14 @@ export interface TreeItem {
   children: TreeItem[];
 }
 
+/** `.realm.md` and friends are configuration, not notes, and stay out of the tree. */
+export function isDotfileNote(path: string): boolean {
+  return path.split("/").some((segment) => segment.startsWith("."));
+}
+
 export function buildTree(files: string[], realm: string): TreeItem[] {
   const root: TreeItem = { name: realm, children: [] };
-  for (const file of files.filter((file) => file.startsWith(`${realm}/`)).sort()) {
+  for (const file of files.filter((file) => file.startsWith(`${realm}/`) && !isDotfileNote(file)).sort()) {
     let branch = root;
     const parts = file.slice(realm.length + 1).split("/");
     parts.forEach((part, index) => {

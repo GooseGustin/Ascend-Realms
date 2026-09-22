@@ -77,10 +77,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 
 /* CodeMirror note editor */
 .note-editor {
-  flex: 1;
-  min-height: 420px;
+  /* Grows with the note, but only so far: without a cap a long note buries
+     every widget beneath it and they stop existing in practice. Past the cap
+     the editor scrolls internally, which is the lesser of the two problems.
+     See docs/stage1-ui-design.md §4. */
   display: flex;
   flex-direction: column;
+  min-height: 220px;
+  max-height: min(62vh, 640px);
   overflow: hidden;
   background: var(--bg);
   border: 1px solid var(--line);
