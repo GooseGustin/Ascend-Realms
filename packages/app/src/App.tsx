@@ -4,14 +4,13 @@ import { api } from "./api";
 import {
   FileExplorer,
   isDotfileNote,
-  Rail,
   RealmTabs,
-  RightPanel,
   Widget,
   widgetsFor,
-  type PanelId,
   type Span,
 } from "./layout";
+import { Rail, type PanelId } from "./panels/Rail";
+import { RightPanel } from "./panels/RightPanel";
 import {
   NotesWidget,
   ProjectsWidget,
@@ -44,10 +43,7 @@ export function App() {
   const [pins, setPins] = useState<string[]>([]);
   const [openTabs, setOpenTabs] = useState<Record<string, string[]>>({});
   const [panel, setPanel] = useState<PanelId | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<SharedNote[]>([]);
   const [taskText, setTaskText] = useState("");
-  const [projectName, setProjectName] = useState("");
   const [realmDraft, setRealmDraft] = useState({ name: "", purpose: "" });
   const [creatingRealm, setCreatingRealm] = useState(false);
   const [status, setStatus] = useState({ ok: false, port: 0 });
@@ -151,17 +147,6 @@ export function App() {
     return () => window.removeEventListener("focus", onFocus);
   }, [load, selectedRealm, selectedPath]);
 
-  useEffect(() => {
-    if (searchQuery.trim().length < 2) {
-      setSearchResults([]);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void api.search(searchQuery).then((result) => setSearchResults(result.results)).catch(() => undefined);
-    }, 200);
-    return () => window.clearTimeout(timer);
-  }, [searchQuery]);
-
   const refreshTasks = useCallback(async (forRealm: string) => {
     const [taskData, yesterdayData] = await Promise.all([
       api.tasks(forRealm),
@@ -205,18 +190,6 @@ export function App() {
       setCreatingRealm(false);
       await load(created.path, null);
     }, "Unable to create Realm");
-  };
-
-  const createProject = (event: FormEvent) => {
-    event.preventDefault();
-    const name = projectName.trim();
-    if (!name) return;
-    void guard(async () => {
-      const created = await api.createProject(selectedRealm, name);
-      setProjectName("");
-      setPanel(null);
-      await load(selectedRealm, created.index_path);
-    }, "Unable to create project");
   };
 
   const createNote = () => void guard(async () => {
@@ -356,14 +329,6 @@ export function App() {
     }
   };
 
-  const panelTitle: Record<PanelId, string> = {
-    preview: "Preview",
-    search: "Search",
-    project: "New project",
-    chat: "Chat",
-    dungeon: "Dungeon",
-  };
-
   return (
     <div className={`app-shell ${panel ? "with-panel" : ""}`} style={realmStyle}>
       <RealmTabs realms={realms} selected={selectedRealm} onSelect={selectRealm} onCreate={() => setCreatingRealm(true)} />
@@ -388,50 +353,25 @@ export function App() {
         </main>
 
         {panel && (
-          <RightPanel title={panelTitle[panel]} onClose={() => setPanel(null)}>
-            {panel === "preview" && <PreviewPanel note={note} draft={draft} />}
-            {panel === "search" && (
-              <>
-                <input
-                  className="search-input"
-                  autoFocus
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="Search notes…"
-                  aria-label="Search notes"
-                />
-                <div className="search-results">
-                  {searchResults.map((result) => (
-                    <button key={result.path} className="search-row" onClick={() => void openNote(result.path)} type="button">
-                      <strong>{result.title}</strong><span>{result.path}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {panel === "project" && (
-              <form className="panel-form" onSubmit={createProject}>
-                <label htmlFor="project-name">Name</label>
-                <input
-                  id="project-name"
-                  autoFocus
-                  value={projectName}
-                  onChange={(event) => setProjectName(event.target.value)}
-                  placeholder="Project name"
-                />
-                <p className="muted small">Created in {selectedRealm}.</p>
-                <button className="primary-button" type="submit">Create project</button>
-              </form>
-            )}
-            {panel === "chat" && (
-              <div className="muted small">The Steward arrives in Stage 6. Its context will be {selectedRealm}'s notes.</div>
-            )}
-            {panel === "dungeon" && <div className="muted small">Presets and the timer arrive in Stage 2.</div>}
-          </RightPanel>
+          <RightPanel
+            panel={panel}
+            realm={selectedRealm}
+            note={note}
+            draft={draft}
+            onSelect={(path) => void openNote(path)}
+            onCreateProject={async (name) => {
+              const created = await api.createProject(selectedRealm, name);
+              await load(selectedRealm, created.index_path);
+            }}
+            onClose={() => setPanel(null)}
+          />
         )}
       </div>
 
-      <Rail open={panel} onToggle={(id) => setPanel((current) => (current === id ? null : id))} />
+      <Rail
+        open={panel}
+        onToggle={(id) => setPanel((current) => (current === id ? null : id))}
+      />
 
       <div
         className={`service-dot ${status.ok ? "ok" : ""}`}
@@ -469,28 +409,5 @@ export function App() {
         </div>
       )}
     </div>
-  );
-}
-
-function PreviewPanel({ note, draft }: { note: SharedNote; draft: string }) {
-  const [links, setLinks] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!note.path) return;
-    let active = true;
-    void api.backlinks(note.path).then((result) => active && setLinks(result.links)).catch(() => undefined);
-    return () => { active = false; };
-  }, [note.path]);
-
-  return (
-    <>
-      <pre className="preview-text">{draft}</pre>
-      <h3>Backlinks</h3>
-      {links.length === 0 ? (
-        <div className="muted small">Nothing links here yet.</div>
-      ) : (
-        <div className="backlink-list">{links.map((link) => <div key={link} className="backlink-row">{link}</div>)}</div>
-      )}
-    </>
   );
 }

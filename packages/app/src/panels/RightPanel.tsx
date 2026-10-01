@@ -1,0 +1,82 @@
+import { Bot, Inbox, Timer } from "lucide-react";
+import type { Note } from "@ascend/shared";
+import { PanelFrame } from "./PanelFrame";
+import { PreviewPanel } from "./PreviewPanel";
+import { SearchPanel } from "./SearchPanel";
+import { NewProjectPanel } from "./NewProjectPanel";
+import type { PanelId } from "./Rail";
+
+/**
+ * The docked Right Panel. It takes its own column and the page reflows beside
+ * it rather than being covered, because a panel that hides the note it is
+ * about defeats itself (docs/stage1-ui-design.md §2).
+ *
+ * Triage, Chat and Dungeon are stage-gated rather than absent: the prototype
+ * has all three built, and they are lifted when Stages 2 and 6 arrive. Saying
+ * so here is better than a rail button that silently does nothing.
+ */
+export function RightPanel({ panel, realm, note, draft, onSelect, onCreateProject, onClose }: {
+  panel: PanelId;
+  realm: string;
+  note: Note;
+  draft: string;
+  onSelect: (path: string) => void;
+  onCreateProject: (name: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  // `right-panel` is what the layout CSS keys on, including the narrow-window
+  // rule that floats the panel over the page instead of taking a column.
+  return (
+    <aside className="right-panel border-l border-[var(--ink-line)] bg-[var(--page)] flex flex-col min-h-0 overflow-hidden">
+      {panel === "preview" && (
+        <PreviewPanel note={note} draft={draft} onSelect={onSelect} onClose={onClose} />
+      )}
+      {panel === "search" && <SearchPanel onSelect={onSelect} onClose={onClose} />}
+      {panel === "project" && (
+        <NewProjectPanel realm={realm} onCreate={onCreateProject} onClose={onClose} />
+      )}
+
+      {panel === "triage" && (
+        <PanelFrame
+          title="Triage"
+          subtitle="Core/Inbox.md"
+          icon={<Inbox className="w-3.5 h-3.5" />}
+          onClose={onClose}
+        >
+          <p className="text-xs text-[var(--ink-dim)] leading-relaxed">
+            One inbox, above the Realms (ADR-0025). It is a note you can open and edit now; the
+            widget that files items into Realms is not scheduled yet.
+          </p>
+        </PanelFrame>
+      )}
+
+      {panel === "chat" && (
+        <PanelFrame
+          title="The Steward"
+          subtitle={`scoped to ${realm}`}
+          icon={<Bot className="w-3.5 h-3.5" />}
+          onClose={onClose}
+        >
+          <p className="text-xs text-[var(--ink-dim)] leading-relaxed">
+            Arrives at Stage 6. Its context will be {realm}&rsquo;s notes, and it proposes edits as
+            a diff you accept rather than writing into a note you authored.
+          </p>
+        </PanelFrame>
+      )}
+
+      {panel === "dungeon" && (
+        <PanelFrame
+          title="Dungeon"
+          subtitle={`${realm} Presets`}
+          icon={<Timer className="w-3.5 h-3.5" />}
+          onClose={onClose}
+        >
+          <p className="text-xs text-[var(--ink-dim)] leading-relaxed">
+            Arrives at Stage 2, with the extension. Presets and the timer are configured here; the
+            countdown itself lives in the browser&rsquo;s Side Panel so it survives leaving this tab.
+          </p>
+        </PanelFrame>
+      )}
+    </aside>
+  );
+}

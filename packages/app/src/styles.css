@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 /* Ascend Realms — Stage 1 shell.
    Per-Realm theming (DESIGN.md section 3) will override these tokens from .realm.md. */
 
@@ -486,3 +488,56 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .review-actions button:hover { background: var(--surface-2); color: var(--accent); }
 .review-actions button:last-child:hover { color: var(--danger); }
 .review-text { flex: 1; color: var(--text); }
+
+/* ── Preview panel rendering ───────────────────────────────────────────── */
+
+.asc-preview { line-height: 1.65; }
+.asc-preview p { margin: 0 0 10px; }
+.asc-h1, .asc-h2, .asc-h3, .asc-h4, .asc-h5, .asc-h6 {
+  margin: 16px 0 6px; font-weight: 700; line-height: 1.3; color: var(--ink);
+}
+.asc-h1 { font-size: 20px; color: var(--accent); }
+.asc-h2 { font-size: 17px; }
+.asc-h3 { font-size: 15px; }
+.asc-h4, .asc-h5, .asc-h6 { font-size: 13px; color: var(--ink-dim); }
+.asc-preview > :first-child { margin-top: 0; }
+.asc-ul { margin: 0 0 10px; padding-left: 20px; }
+.asc-ul li { margin: 2px 0; }
+.asc-code {
+  font-family: var(--mono); font-size: 12px; padding: 1px 5px;
+  border-radius: 4px; background: var(--page-2); border: 1px solid var(--ink-line);
+}
+.asc-pre {
+  margin: 0 0 10px; padding: 10px 12px; overflow-x: auto;
+  border-radius: 8px; background: var(--page-2); border: 1px solid var(--ink-line);
+}
+.asc-pre code { font-family: var(--mono); font-size: 12px; }
+.asc-quote {
+  margin: 0 0 10px; padding: 4px 0 4px 12px;
+  border-left: 3px solid var(--ink-line); color: var(--ink-dim); font-style: italic;
+}
+.asc-hr { border: none; border-top: 1px solid var(--ink-line); margin: 16px 0; }
+.asc-preview a { color: var(--accent); }
+.asc-wikilink {
+  color: var(--accent);
+  border-bottom: 1px dashed color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.asc-tag {
+  color: var(--accent); font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 4px; padding: 1px 5px;
+}
+.asc-task { display: flex; align-items: flex-start; gap: 8px; margin: 3px 0; }
+.asc-task .asc-box {
+  flex: none; width: 15px; height: 15px; margin-top: 2px;
+  border: 1.5px solid var(--ink-line); border-radius: 4px;
+  display: grid; place-items: center; font-size: 10px; color: var(--page);
+}
+.asc-task-done .asc-box { background: var(--accent); border-color: var(--accent); color: #fff; }
+.asc-task-done { opacity: .6; text-decoration: line-through; }
+.asc-task-deferred .asc-box { border-radius: 50%; color: var(--ink-dim); }
+.asc-carried {
+  font-size: 10px; color: var(--ink-dim);
+  border: 1px solid var(--ink-line); border-radius: 999px; padding: 0 5px;
+}
+.asc-math { margin: 12px 0; overflow-x: auto; }

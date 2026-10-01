@@ -18,10 +18,15 @@
     "@lezer/common": "^1.5.2",
     "@lezer/highlight": "^1.2.3",
     "@lezer/markdown": "^1.7.2",
+    "@tailwindcss/vite": "^4.3.3",
+    "katex": "^0.18.10",
+    "lucide-react": "^1.49.0",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "tailwindcss": "^4.3.3"
   },
   "devDependencies": {
+    "@types/katex": "^0.16.8",
     "@types/react": "latest",
     "@types/react-dom": "latest",
     "@vitejs/plugin-react": "latest",

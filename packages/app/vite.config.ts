@@ -1,10 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwind from "@tailwindcss/vite";
 
 const servicePort = Number(process.env.ASCEND_DEV_PORT || 5174);
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwind()],
   server: {
     host: "127.0.0.1",
     port: 5173,
