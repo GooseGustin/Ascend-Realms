@@ -115,13 +115,40 @@ function markNodeSyntax(node: SyntaxNode, state: EditorState, decorations: Range
   if (to > node.from) decorations.push(Decoration.replace({}).range(node.from, to));
 }
 
+/**
+ * Frontmatter is configuration, not prose, and Markdown reads `---` as a rule —
+ * which is why an unhidden block renders as a setext heading. It is hidden
+ * while the cursor is outside it and revealed the moment the cursor enters, the
+ * same bargain as every other mark here. The Notes widget shows the same keys
+ * as properties above the editor.
+ */
+function frontmatterRange(state: EditorState): { from: number; to: number } | null {
+  if (state.doc.lines < 2 || state.doc.line(1).text.trim() !== "---") return null;
+  for (let number = 2; number <= state.doc.lines; number += 1) {
+    const line = state.doc.line(number);
+    if (line.text.trim() === "---") return { from: state.doc.line(1).from, to: line.to };
+  }
+  return null;
+}
+
 function lineDecorations(
   state: EditorState,
   decorations: Range<Decoration>[],
   toggle: (line: number) => void,
 ): void {
+  const frontmatter = frontmatterRange(state);
+  if (frontmatter && !nearCursor(state, frontmatter.from, frontmatter.to)) {
+    const after = state.doc.lineAt(frontmatter.to).number;
+    const trailing = after < state.doc.lines && state.doc.line(after + 1).text.trim() === ""
+      ? state.doc.line(after + 1).to
+      : frontmatter.to;
+    decorations.push(Decoration.replace({}).range(frontmatter.from, trailing));
+  }
+
   for (let number = 1; number <= state.doc.lines; number += 1) {
     const line = state.doc.line(number);
+    if (frontmatter && line.from >= frontmatter.from && line.to <= frontmatter.to
+        && !nearCursor(state, frontmatter.from, frontmatter.to)) continue;
     const text = line.text;
     const onCursor = nearCursor(state, line.from, line.to);
 

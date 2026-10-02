@@ -9,6 +9,11 @@ import type { Realm as SharedRealm } from "@ascend/shared";
 
 export type Span = "full" | "half" | "third";
 
+/** `.realm.md` and friends are configuration, not notes. */
+export function isDotfileNote(path: string): boolean {
+  return path.split("/").some((segment) => segment.startsWith("."));
+}
+
 export interface WidgetConfig {
   id: string;
   open: boolean;
@@ -68,104 +73,6 @@ export function RealmTabs({ realms, selected, onSelect, onCreate }: {
         <button className="icon-button" title="Settings" aria-label="Settings" type="button">⚙</button>
       </div>
     </header>
-  );
-}
-
-// ------------------------------------------------------------ file explorer
-
-export interface TreeItem {
-  name: string;
-  path?: string;
-  children: TreeItem[];
-}
-
-/** `.realm.md` and friends are configuration, not notes, and stay out of the tree. */
-export function isDotfileNote(path: string): boolean {
-  return path.split("/").some((segment) => segment.startsWith("."));
-}
-
-export function buildTree(files: string[], realm: string): TreeItem[] {
-  const root: TreeItem = { name: realm, children: [] };
-  for (const file of files.filter((file) => file.startsWith(`${realm}/`) && !isDotfileNote(file)).sort()) {
-    let branch = root;
-    const parts = file.slice(realm.length + 1).split("/");
-    parts.forEach((part, index) => {
-      let item = branch.children.find((child) => child.name === part);
-      if (!item) {
-        item = { name: part, children: [], ...(index === parts.length - 1 ? { path: file } : {}) };
-        branch.children.push(item);
-      } else if (index === parts.length - 1) {
-        item.path = file;
-      }
-      branch = item;
-    });
-  }
-  return root.children;
-}
-
-/** `Inbox.md` reads as `Inbox`; the extension is noise in a tree of notes. */
-function label(name: string): string {
-  return name.replace(/\.md$/, "");
-}
-
-function Tree({ items, selectedPath, onSelect }: {
-  items: TreeItem[];
-  selectedPath: string | null;
-  onSelect: (path: string) => void;
-}) {
-  return (
-    <div className="tree">
-      {items.map((item) => (
-        <div key={item.name}>
-          {item.path ? (
-            <button
-              className={`tree-file ${selectedPath === item.path ? "active" : ""}`}
-              onClick={() => item.path && onSelect(item.path)}
-              type="button"
-            >
-              <span className="file-dot" aria-hidden="true" />{label(item.name)}
-            </button>
-          ) : (
-            <div className="tree-folder"><span className="folder-dot" aria-hidden="true" />{item.name}</div>
-          )}
-          {item.children.length > 0 && <Tree items={item.children} selectedPath={selectedPath} onSelect={onSelect} />}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-export function FileExplorer({ realm, files, selectedPath, onSelect, onNewNote, loading }: {
-  realm: string;
-  files: string[];
-  selectedPath: string | null;
-  onSelect: (path: string) => void;
-  onNewNote: () => void;
-  loading: boolean;
-}) {
-  // ADR-0025: one inbox, in Core, fixed at the top of Core's tree so it is
-  // never buried. Elsewhere the tree is the Realm's own files and nothing else.
-  const inbox = realm === "Core" ? files.find((file) => file === "Core/Inbox.md") : undefined;
-  const tree = buildTree(files, realm).filter((item) => item.path !== inbox);
-
-  return (
-    <aside className="sidebar">
-      {inbox && (
-        <button
-          className={`tree-file pinned-file ${selectedPath === inbox ? "active" : ""}`}
-          onClick={() => onSelect(inbox)}
-          type="button"
-        >
-          <span className="file-dot" aria-hidden="true" />Inbox
-        </button>
-      )}
-      {loading ? (
-        <div className="muted small">Loading…</div>
-      ) : (
-        <Tree items={tree} selectedPath={selectedPath} onSelect={onSelect} />
-      )}
-      <button className="sidebar-action" onClick={onNewNote} type="button">+ Note</button>
-    </aside>
   );
 }
 

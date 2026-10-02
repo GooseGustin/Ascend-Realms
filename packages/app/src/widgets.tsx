@@ -1,6 +1,8 @@
 import { useMemo, type FormEvent } from "react";
 import type { Note as SharedNote, Project as SharedProject, Task as SharedTask } from "@ascend/shared";
+import { X } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
+import { Properties } from "./notes/Properties";
 import type { TaskToggle } from "./decorations";
 
 /**
@@ -44,7 +46,7 @@ export function NotesWidget({
             aria-selected={selectedPath === pin}
             className={`note-tab pinned ${selectedPath === pin ? "active" : ""}`}
             onClick={() => onSelect(pin)}
-            title={pin}
+            title={`${pin} — pinned`}
             type="button"
           >
             {pin.split("/").pop()?.replace(/\.md$/, "")}
@@ -55,7 +57,9 @@ export function NotesWidget({
             <button role="tab" aria-selected={selectedPath === path} onClick={() => onSelect(path)} title={path} type="button">
               {path.split("/").pop()?.replace(/\.md$/, "")}
             </button>
-            <button className="tab-close" onClick={() => onClose(path)} aria-label={`Close ${path}`} type="button">×</button>
+            <button className="tab-close" onClick={() => onClose(path)} aria-label={`Close ${path}`} type="button">
+              <X className="w-3 h-3" />
+            </button>
           </span>
         ))}
       </div>
@@ -63,6 +67,7 @@ export function NotesWidget({
       {selectedPath ? (
         <>
           {crumb && <div className="crumb">{crumb} <strong>{note.title}</strong></div>}
+          <Properties content={draft} />
           <NoteEditor content={draft} onChange={onChange} onAction={onAction} />
         </>
       ) : (

@@ -43,9 +43,9 @@ export const api = {
     body: JSON.stringify({ name, purpose }),
   }),
   notes: (path: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`),
-  createNote: (realm: string, title: string, content = "") => request<Note>("/api/notes", {
+  createNote: (realm: string, title: string, path?: string, content = "") => request<Note>("/api/notes", {
     method: "POST",
-    body: JSON.stringify({ realm, title, content }),
+    body: JSON.stringify({ realm, title, content, ...(path ? { path } : {}) }),
   }),
   saveNote: (path: string, content: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`, {
     method: "PUT",

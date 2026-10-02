@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
 import type { Note as SharedNote, Project as SharedProject, Realm as SharedRealm, Task as SharedTask } from "@ascend/shared";
 import { api } from "./api";
-import {
-  FileExplorer,
-  isDotfileNote,
-  RealmTabs,
-  Widget,
-  widgetsFor,
-  type Span,
-} from "./layout";
+import { isDotfileNote, RealmTabs, Widget, widgetsFor, type Span } from "./layout";
+import { FileExplorer } from "./explorer/FileExplorer";
 import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
 import {
@@ -192,10 +186,14 @@ export function App() {
     }, "Unable to create Realm");
   };
 
-  const createNote = () => void guard(async () => {
-    const title = window.prompt("Note name");
-    if (!title?.trim()) return;
-    const created = await api.createNote(selectedRealm, title.trim());
+  const createNote = (folder: string = selectedRealm) => void guard(async () => {
+    const title = window.prompt(`New note in ${folder}/`);
+    const trimmed = title?.trim();
+    if (!trimmed) return;
+    // The folder a note lands in is the folder the user asked from, which is
+    // also how folders come into being: a Markdown vault has no empty ones.
+    const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled";
+    const created = await api.createNote(selectedRealm, trimmed, `${folder}/${slug}.md`);
     await load(selectedRealm, created.path);
   }, "Unable to create note");
 
@@ -337,10 +335,10 @@ export function App() {
         <FileExplorer
           realm={selectedRealm}
           files={files}
-          selectedPath={selectedPath}
+          selected={selectedPath}
+          loading={loading}
           onSelect={(path) => void openNote(path)}
           onNewNote={createNote}
-          loading={loading}
         />
 
         <main className="page">
