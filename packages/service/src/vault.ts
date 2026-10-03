@@ -8,7 +8,7 @@ import { parseFrontmatter } from "./frontmatter.js";
 export { parseFrontmatter } from "./frontmatter.js";
 
 const RESERVED_ROOT_FILES = new Set([".realm.md", "Tasks.md", "Inbox.md", ".git", ".ascend", ".ascend-dev"]);
-const realmConfiguration = `---\nrealm: Core\nkind: core\nview:\n  background: "#0b100e"\n  accent: "#5fd39a"\n  typography: sans\nwidgets:\n  - id: yesterday-review\n    open: true\n    span: full\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\npresets: []\ndefault-preset: Deep\nallowlist: []\n---\n\n# Core\n\nFree-form body. Nothing here is parsed.`;
+const realmConfiguration = `---\nrealm: Core\nkind: core\nview:\n  background: "#4d2d14"\n  accent: "#f59e0b"\n  typography: sans\nwidgets:\n  - id: yesterday-review\n    open: true\n    span: full\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\npresets: []\ndefault-preset: Deep\nallowlist: []\n---\n\n# Core\n\nFree-form body. Nothing here is parsed.`;
 const WELCOME_NOTE = `# Welcome to Ascend\n\nAscend is organised around **Realms** — areas of work, each with its own notes, its own\nlook and its own widgets. The tabs along the top switch between them; **Core** is the one\nabove them all, and holds the things that outlive any single Realm.\n\nA few things worth knowing:\n\n- Every note is a Markdown file you own. Open the vault in Obsidian and it all still works.\n- A task is an unchecked line like this one, anywhere in any note:\n  - [ ] Tick this box to see what happens\n- **Inbox** is where captures land. One inbox, above the Realms, so you never have to decide\n  where something goes at the moment you think of it.\n\nThis note is an ordinary note. Edit it, or delete it.`;
 
 const presets = `---\npresets:\n  - name: Deep\n    allowlist: []\n    blocklist:\n      - facebook.com\n      - instagram.com\n      - pinterest.com\n      - x.com\n      - reddit.com\n      - youtube.com\n    hard: [facebook.com, instagram.com, pinterest.com]\n    soft: [reddit.com, x.com]\n    phrase: "I am choosing distraction over my goal"\n    suggested-duration-minutes: 50\n---\n`;
@@ -54,11 +54,18 @@ export function ensureNoteIdentity(content: string): string {
 export async function listMarkdownFiles(directory: string, baseDirectory = directory): Promise<string[]> { const entries = await readdir(directory, { withFileTypes: true }); const files: string[] = []; for (const entry of entries) { if (entry.name.startsWith(".") && entry.name !== ".realm.md") continue; if (entry.name === ".git" || entry.name === ".ascend" || entry.name === ".ascend-dev") continue; const entryPath = path.join(directory, entry.name); if (entry.isDirectory()) files.push(...(await listMarkdownFiles(entryPath, baseDirectory))); else if (entry.isFile() && entry.name.endsWith(".md")) files.push(toPosix(path.relative(baseDirectory, entryPath))); } return files.sort(); }
 export async function listRealms(vault: string): Promise<Realm[]> { const entries = await readdir(vault, { withFileTypes: true }); const realms: Realm[] = []; for (const entry of entries) { if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "Core" || entry.name === "Projects") continue; const realmPath = path.join(vault, entry.name); const configPath = path.join(realmPath, ".realm.md"); try { realms.push({ path: relativePath(vault, realmPath), name: entry.name, config: parseFrontmatter(await readFile(configPath, "utf8")).frontmatter }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } } const coreConfig = await readFile(path.join(vault, "Core", ".realm.md"), "utf8").catch(() => ""); realms.unshift({ path: "Core", name: "Core", config: coreConfig ? parseFrontmatter(coreConfig).frontmatter : {} }); return realms; }
 const realmPalettes = [
-  { background: "#0f1115", accent: "#7aa2f7", typography: "mono" },
-  { background: "#140f14", accent: "#d18ad1", typography: "serif" },
-  { background: "#131208", accent: "#d8b44a", typography: "serif" },
-  { background: "#0b1416", accent: "#5fc9d3", typography: "sans" },
-  { background: "#160f0f", accent: "#e8845f", typography: "sans" },
+  { name: "Sapphire Blue", accent: "#3b82f6", background: "#1d4475", typography: "sans" },
+  { name: "Emerald Pine", accent: "#10b981", background: "#185c44", typography: "sans" },
+  { name: "Plum Violet", accent: "#a855f7", background: "#4a2162", typography: "serif" },
+  { name: "Amber Bronze", accent: "#f59e0b", background: "#4d2d14", typography: "serif" },
+  { name: "Crimson Rose", accent: "#f43f5e", background: "#5c1d30", typography: "sans" },
+  { name: "Sunset Orange", accent: "#f97316", background: "#572912", typography: "sans" },
+  { name: "Teal Lagoon", accent: "#14b8a6", background: "#144e4b", typography: "mono" },
+  { name: "Electric Indigo", accent: "#6366f1", background: "#2c3072", typography: "sans" },
+  { name: "Cyan Sky", accent: "#06b6d4", background: "#134e5e", typography: "sans" },
+  { name: "Fuchsia Orchid", accent: "#d946ef", background: "#591d63", typography: "serif" },
+  { name: "Lime Citrus", accent: "#84cc16", background: "#3e5114", typography: "mono" },
+  { name: "Ruby Wine", accent: "#e11d48", background: "#5a1728", typography: "serif" },
 ] as const;
 
 export function paletteFor(name: string): { background: string; accent: string; typography: string } {

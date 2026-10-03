@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import type { Realm as SharedRealm } from "@ascend/shared";
 
 /**
@@ -53,20 +53,35 @@ export function RealmTabs({ realms, selected, onSelect, onCreate }: {
 }) {
   return (
     <header className="topbar">
-      <div className="brand-mark" aria-hidden="true">A</div>
+      <div className="brand">
+        <div className="brand-mark" aria-hidden="true">A</div>
+        <span className="brand-name">Ascend</span>
+      </div>
       <nav className="realm-tabs" role="tablist" aria-label="Realms">
-        {realms.map((realm) => (
-          <button
-            key={realm.path}
-            role="tab"
-            aria-selected={realm.path === selected}
-            className={`realm-tab ${realm.path === selected ? "active" : ""} ${realm.name === "Core" ? "core" : ""}`}
-            onClick={() => onSelect(realm.path)}
-            type="button"
-          >
-            {realm.name}
-          </button>
-        ))}
+        {realms.map((realm, index) => {
+          const view = realm.config.view as { accent?: string } | undefined;
+          const accent = typeof view?.accent === "string" ? view.accent : undefined;
+          const active = realm.path === selected;
+          // Each tab wears its own Realm's accent, not the active one's, so the
+          // bar reads as a row of places rather than a row of buttons.
+          return (
+            <button
+              key={realm.path}
+              role="tab"
+              aria-selected={active}
+              className={`realm-tab ${active ? "active" : ""}`}
+              style={active && accent
+                ? { borderColor: accent, backgroundColor: `${accent}22`, ...({ "--accent": accent } as CSSProperties) }
+                : accent ? ({ "--accent": accent } as CSSProperties) : undefined}
+              onClick={() => onSelect(realm.path)}
+              type="button"
+            >
+              <span className="realm-dot" aria-hidden="true" />
+              <span>{realm.name}</span>
+              <span className="realm-number">{String(index + 1).padStart(2, "0")}</span>
+            </button>
+          );
+        })}
         <button className="realm-add" onClick={onCreate} title="New Realm" aria-label="New Realm" type="button">+</button>
       </nav>
       <div className="topbar-right">

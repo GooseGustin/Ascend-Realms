@@ -22,8 +22,6 @@ const EMPTY_NOTE: SharedNote = {
   updated_at: "",
 };
 
-const FONTS: Record<string, string> = { mono: "var(--mono)", serif: "var(--serif)", sans: "var(--sans)" };
-
 export function App() {
   const [realms, setRealms] = useState<SharedRealm[]>([]);
   const [files, setFiles] = useState<string[]>([]);
@@ -51,11 +49,13 @@ export function App() {
   const realmStyle = useMemo<CSSProperties>(() => {
     const view = realm?.config.view;
     if (!view || typeof view !== "object") return {};
-    const { background, accent, typography } = view as Record<string, unknown>;
+    const { background, accent } = view as Record<string, unknown>;
+    // `background` is the Realm's dark hue: the wash behind the whole canvas.
+    // Typography is deliberately not switched per Realm — the screenshots use
+    // one interface face throughout, and colour carries the identity.
     return {
-      ...(typeof background === "string" ? { "--bg": background } : {}),
+      ...(typeof background === "string" ? { "--wash": background } : {}),
       ...(typeof accent === "string" ? { "--accent": accent } : {}),
-      ...(typeof typography === "string" && FONTS[typography] ? { "--sans": FONTS[typography] } : {}),
     } as CSSProperties;
   }, [realm]);
 
@@ -345,7 +345,7 @@ export function App() {
           {error && (
             <div className="error-banner">{error}<button onClick={() => setError(null)} type="button">×</button></div>
           )}
-          <div className="widget-grid">
+          <div className="page-inner">
             {widgets.map((config) => renderWidget(config.id, config.span, config.open))}
           </div>
         </main>

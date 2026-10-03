@@ -1,42 +1,53 @@
 @import "tailwindcss";
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
 
-/* Ascend Realms — Stage 1 shell.
-   Per-Realm theming (DESIGN.md section 3) will override these tokens from .realm.md. */
+/* Ascend Realms — the interface described in docs/stage1-ui-design.md.
+   Three surfaces, in order of depth:
+     chrome   near-black furniture: top bar, file explorer, right panel, rail
+     wash     the Realm's own dark hue, behind the widget canvas
+     paper    pale cards that hold the work: notes, the pool, the review
+   A Realm sets --accent and --wash from its .realm.md `view:` block; nothing
+   else changes between Realms, which is what makes the switch read as a room
+   rather than a filter (DESIGN.md §3). */
 
 :root {
-  /* The chrome — tab bar, file explorer, page — is light; widget cards are dark.
-     A Realm overrides --bg (the card base), --accent and --sans from its
-     .realm.md `view:` block, and everything else derives from those, so one
-     override restyles the workspace coherently. */
-  --page: #ffffff;
-  --page-2: #faf9f7;
-  --ink: #1c1b19;
-  --ink-dim: #6b6862;
-  --ink-line: #e8e5e0;
-  --bg: #26251f;
-  --accent: #3b82f6;
-  --surface: color-mix(in srgb, var(--bg) 92%, #ffffff);
-  --surface-2: color-mix(in srgb, var(--bg) 86%, #ffffff);
-  --line: color-mix(in srgb, var(--bg) 76%, #ffffff);
-  --text: color-mix(in srgb, var(--bg) 8%, #ffffff);
-  --text-dim: color-mix(in srgb, var(--bg) 42%, #ffffff);
-  --accent-dim: color-mix(in srgb, var(--accent) 45%, var(--bg));
+  /* Chrome. These names are what every furniture component already uses, so
+     redefining them here is what turns the whole shell dark. */
+  --page: #16171d;
+  --page-2: #20222a;
+  --ink: #e8eaf0;
+  --ink-dim: #94a3b8;
+  --ink-line: #262b38;
+  --chrome: #121318;
+
+  /* Paper. Widgets and everything inside them. */
+  --surface: #fbfaf8;
+  --surface-2: #f1efe9;
+  --line: #e3dfd7;
+  --text: #1c1b19;
+  --text-dim: #6f6b64;
+  --bg: #ffffff;
+
+  /* Set per Realm by the app; these are the fallbacks before one loads. */
+  --accent: #f59e0b;
+  --wash: #4d2d14;
+
+  --accent-dim: color-mix(in srgb, var(--accent) 45%, var(--wash));
   --danger: #e8705f;
-  --radius: 10px;
+  --radius: 12px;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --serif: ui-serif, Georgia, "Iowan Old Style", "Palatino Linotype", serif;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-/* Set by the app from the current Realm's view. */
-.app-shell { --realm-transition: background .25s ease, color .25s ease; }
+
 
 * { box-sizing: border-box; }
 
 html, body, #root { height: 100%; margin: 0; }
 
 body {
-  background: var(--bg);
+  background: var(--chrome);
   color: var(--text);
   font-family: var(--sans);
   font-size: 14px;
@@ -193,25 +204,43 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 
 /* ── Shell ─────────────────────────────────────────────────────────────── */
 
-.app-shell { display: flex; flex-direction: column; height: 100%; background: var(--page); }
+.app-shell {
+  display: flex; flex-direction: column; height: 100%;
+  background: var(--chrome); color: var(--ink);
+  transition: background .3s ease;
+}
 
 .topbar {
-  display: flex; align-items: center; gap: 14px;
-  padding: 10px 16px; background: var(--page); border-bottom: 1px solid var(--ink-line);
+  display: flex; align-items: center; gap: 14px; height: 48px; flex: none;
+  padding: 0 16px; background: color-mix(in srgb, var(--chrome) 95%, transparent);
+  border-bottom: 1px solid var(--ink-line);
+  backdrop-filter: blur(8px);
 }
 .brand-mark {
-  width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
-  background: var(--accent); color: #fff; font-weight: 700; flex: none;
+  width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent); font-weight: 700; font-size: 13px; flex: none;
 }
+.brand { display: flex; align-items: center; gap: 8px; padding-right: 12px; border-right: 1px solid var(--ink-line); }
+.brand-name { font-size: 12px; font-weight: 600; color: #fff; letter-spacing: -.01em; }
 .realm-tabs { display: flex; align-items: center; gap: 2px; flex: 1; overflow-x: auto; }
 .realm-tab {
-  padding: 6px 14px; border-radius: 999px; border: 1px solid transparent;
-  background: none; color: var(--ink-dim); cursor: pointer; font-size: 14px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent;
+  background: none; color: var(--ink-dim); cursor: pointer; font-size: 12px; white-space: nowrap;
 }
 .realm-tab:hover { color: var(--ink); background: var(--page-2); }
+.realm-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--accent); }
+.realm-number {
+  padding: 1px 4px; border-radius: 4px; font-family: var(--mono);
+  font-size: 9px; line-height: 1.3; background: var(--page-2); color: var(--ink-dim);
+}
+.realm-tab.active .realm-number { background: rgb(255 255 255 / .2); color: #fff; font-weight: 700; }
 .realm-tab.active {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: #fff;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-color: var(--accent);
   font-weight: 600;
 }
 .realm-add {
@@ -232,7 +261,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 /* ── File explorer ─────────────────────────────────────────────────────── */
 
 .sidebar {
-  border-right: 1px solid var(--ink-line); background: var(--page);
+  border-right: 1px solid var(--ink-line); background: var(--page); color: var(--ink);
   padding: 14px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px;
 }
 .tree { display: flex; flex-direction: column; gap: 1px; }
@@ -260,21 +289,32 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 
 /* ── The widget page ───────────────────────────────────────────────────── */
 
-.page { overflow-y: auto; padding: 18px; background: var(--page); min-width: 0; }
-.widget-grid {
+/* The canvas carries the Realm's dark hue. Everything about which Realm you
+   are standing in is said here, before a word is read. */
+.page {
+  overflow-y: auto;
+  min-width: 0;
+  background: var(--wash);
+  transition: background .3s ease;
+}
+.page-inner {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 24px 24px 64px;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 14px;
+  gap: 24px;
   align-content: start;
 }
 
 .widget {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius);
   color: var(--text);
-  padding: 16px 18px;
+  padding: 14px 16px;
   min-width: 0;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .18), 0 8px 24px rgb(0 0 0 / .12);
 }
 .widget-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .widget-head h2 {
