@@ -3,14 +3,13 @@ import type { Note as SharedNote, Project as SharedProject, Realm as SharedRealm
 import { api } from "./api";
 import { isDotfileNote, RealmTabs, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs, type NoteView } from "./notes/NoteTabs";
+import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
 import { FileExplorer } from "./explorer/FileExplorer";
 import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
 import {
   NotesWidget,
   ProjectsWidget,
-  TaskPoolWidget,
-  TaskWidget,
   YesterdayWidget,
 } from "./widgets";
 
@@ -51,6 +50,8 @@ export function App() {
    * choice belongs to the note rather than to the widget.
    */
   const [noteViews, setNoteViews] = useState<Record<string, NoteView>>({});
+  /** DESIGN.md §5: the Pool shows top-level lines by default. */
+  const [flatPool, setFlatPool] = useState(false);
   /** What is on disk for the open note, so a draft can be told apart from it. */
   const savedContent = useRef<{ path: string | null; content: string }>({ path: null, content: "" });
   /** The latest keystroke, readable by the debounce without re-arming it. */
@@ -366,11 +367,24 @@ export function App() {
             title="Task Pool"
             span={span}
             defaultOpen={open}
-            action={<TaskWidget value={taskText} onChange={setTaskText} onSubmit={createTask} destination={`${selectedRealm}/Tasks`} />}
+            head={({ open: isOpen, toggle }) => (
+              <PoolHead
+                realm={selectedRealm}
+                count={tasks.filter((task) => !task.done).length}
+                open={isOpen}
+                flat={flatPool}
+                value={taskText}
+                onToggleOpen={toggle}
+                onToggleFlat={() => setFlatPool((value) => !value)}
+                onChange={setTaskText}
+                onSubmit={createTask}
+              />
+            )}
           >
             <TaskPoolWidget
               tasks={tasks}
               realm={selectedRealm}
+              flat={flatPool}
               onCommit={(task) => void guard(async () => {
                 await api.commitTask(task);
                 await refreshTasks(selectedRealm);
@@ -416,6 +430,13 @@ export function App() {
                 await api.removeTask(task);
                 await refreshTasks(selectedRealm);
               }, "Unable to remove task")}
+              onCarryAll={() => void guard(async () => {
+                // Sequentially: each carry rewrites the Daily Note, and the
+                // Service has one writer (ADR-0010). In parallel they would
+                // race on the same file.
+                for (const task of yesterday) await api.carryTask(task);
+                await load(selectedRealm, selectedPath);
+              }, "Unable to carry everything")}
             />
           </Widget>
         );

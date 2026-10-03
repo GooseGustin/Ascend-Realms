@@ -435,9 +435,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .primary-button {
   border: none; border-radius: 8px; padding: 7px 14px; cursor: pointer;
   background: var(--accent); color: #fff; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 5px;
 }
 .primary-button:hover { filter: brightness(1.08); }
 .primary-button.compact { padding: 5px 11px; }
+.ghost-button.compact { padding: 4px 10px; font-size: 11px; font-weight: 600; }
 .ghost-button {
   border: 1px solid var(--ink-line); border-radius: 8px; padding: 7px 14px;
   background: none; color: var(--ink); cursor: pointer;
@@ -454,34 +456,76 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 
 /* ── Task Pool ─────────────────────────────────────────────────────────── */
 
+/* The Pool's own header, which replaces the generic widget title row. */
+.pool-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  margin: -14px -16px 0; padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.pool-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pool-title h2 {
+  font-size: 13px; font-weight: 700; color: var(--text);
+  letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pool-count {
+  flex: none; font-family: var(--mono); font-size: 10px; font-weight: 600;
+  padding: 2px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+}
+.pool-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+
 .pool { display: flex; flex-direction: column; gap: 14px; }
 .pool-heading {
   font-family: var(--mono); font-size: 11px; letter-spacing: .08em;
   text-transform: uppercase; color: var(--accent); margin-bottom: 6px;
 }
-.pool-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 2px 24px; }
-.pool-task { display: flex; align-items: center; gap: 10px; padding: 4px 2px; border-radius: 6px; }
-.pool-task:hover { background: var(--surface-2); }
+.pool-heading-count { color: var(--text-dim); }
+.pool-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 14px; }
+.pool-task {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--bg);
+}
+.pool-task:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .pool-task.done .pool-text { text-decoration: line-through; color: var(--text-dim); }
 .pool-text {
-  flex: 1; text-align: left; border: none; background: none; color: var(--text);
-  cursor: pointer; padding: 2px 0; text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--text-dim) 50%, transparent);
-  text-underline-offset: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1; color: var(--text); font-size: 13px;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.pool-text:hover { text-decoration-color: var(--accent); }
+.pool-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.commit-button {
+  border: 1px solid transparent; background: none; cursor: pointer;
+  color: var(--text-dim); font-size: 11px; font-weight: 600;
+  padding: 3px 9px; border-radius: 6px; white-space: nowrap;
+  opacity: 0; transition: opacity .12s;
+}
+.pool-task:hover .commit-button, .pool-task:focus-within .commit-button { opacity: 1; }
+.commit-button:hover { color: var(--accent); border-color: var(--accent); }
+/* Committing writes to another file, so the row says so for a moment. */
+.commit-button.flashed {
+  opacity: 1; color: #15803d;
+  border-color: color-mix(in srgb, #15803d 40%, transparent);
+  background: color-mix(in srgb, #15803d 10%, transparent);
+}
 .pool-remove {
   border: none; background: none; color: var(--text-dim);
-  cursor: pointer; opacity: 0; padding: 0 4px; font-size: 15px;
+  cursor: pointer; opacity: 0; padding: 3px 4px; display: inline-flex;
+  transition: opacity .12s;
 }
-.pool-task:hover .pool-remove { opacity: 1; }
+.pool-task:hover .pool-remove, .pool-task:focus-within .pool-remove { opacity: 1; }
 .pool-remove:hover { color: var(--danger); }
+/* A circle, as the screenshots have it: a checklist line, not a form field. */
 .check-button {
-  flex: none; width: 16px; height: 16px; border-radius: 4px;
-  border: 1.5px solid var(--line); background: transparent; color: var(--bg);
-  cursor: pointer; display: grid; place-items: center; font-size: 10px; padding: 0;
+  flex: none; width: 15px; height: 15px; border-radius: 999px;
+  border: 1.5px solid var(--line); background: transparent;
+  cursor: pointer; padding: 0;
 }
-.check-button.checked { background: var(--accent); border-color: var(--accent); color: #fff; }
+.check-button:hover { border-color: var(--accent); }
+.check-button.checked {
+  background: var(--accent); border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--bg);
+}
 
 .task-form { display: flex; align-items: center; gap: 8px; }
 .task-form input {
@@ -492,6 +536,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 /* ── Yesterday's Review, Projects ──────────────────────────────────────── */
 
 .review { display: flex; flex-direction: column; gap: 2px; }
+.review-bulk { display: flex; justify-content: flex-end; margin-bottom: 6px; }
 .review-row { display: flex; align-items: center; gap: 10px; padding: 4px 2px; border-radius: 6px; }
 .review-row:hover { background: var(--surface-2); }
 .review-text {
