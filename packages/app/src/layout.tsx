@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
+import { GitBranch, Settings } from "lucide-react";
 import type { Realm as SharedRealm } from "@ascend/shared";
 
 /**
@@ -57,8 +58,9 @@ function GitIndicator({ state }: { state: string }) {
   const label = state === "clean" ? "Synced" : dirty ? `${pending} uncommitted` : "No git";
   return (
     <span className={`git-indicator ${state === "clean" ? "clean" : dirty ? "dirty" : "off"}`} title={`git: ${state}`}>
-      <span className="git-dot" aria-hidden="true" />
+      <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       {label}
+      <span className="git-dot" aria-hidden="true" />
     </span>
   );
 }
@@ -107,7 +109,9 @@ export function RealmTabs({ realms, selected, gitState, onSelect, onCreate }: {
       </nav>
       <div className="topbar-right">
         <GitIndicator state={gitState} />
-        <button className="icon-button" title="Settings" aria-label="Settings" type="button">⚙</button>
+        <button className="icon-button" title="Settings" aria-label="Settings" type="button">
+          <Settings className="w-4 h-4" />
+        </button>
       </div>
     </header>
   );

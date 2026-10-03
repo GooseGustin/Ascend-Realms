@@ -11,9 +11,9 @@ import {
   FolderPlus,
   Inbox,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Target,
-  Timer,
   User,
 } from "lucide-react";
 
@@ -38,11 +38,11 @@ import {
  * one of them simply shows fewer rows.
  */
 const STANDING_CONTEXT: Array<{ file: string; icon: React.ReactNode }> = [
-  { file: "Goals.md", icon: <Target className="w-3.5 h-3.5 shrink-0" /> },
-  { file: "Profile.md", icon: <User className="w-3.5 h-3.5 shrink-0" /> },
-  { file: "Schedule.md", icon: <Calendar className="w-3.5 h-3.5 shrink-0" /> },
-  { file: "Presets.md", icon: <Timer className="w-3.5 h-3.5 shrink-0" /> },
-  { file: "Welcome.md", icon: <Sparkles className="w-3.5 h-3.5 shrink-0" /> },
+  { file: "Presets.md", icon: <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-amber-500" /> },
+  { file: "Profile.md", icon: <User className="w-3.5 h-3.5 shrink-0 text-sky-400" /> },
+  { file: "Schedule.md", icon: <Calendar className="w-3.5 h-3.5 shrink-0 text-yellow-500" /> },
+  { file: "Goals.md", icon: <Target className="w-3.5 h-3.5 shrink-0 text-emerald-400" /> },
+  { file: "Welcome.md", icon: <Sparkles className="w-3.5 h-3.5 shrink-0 text-violet-400" /> },
 ];
 
 const STANDING_FILES = new Set(STANDING_CONTEXT.map((entry) => `Core/${entry.file}`));
@@ -244,14 +244,13 @@ function DatedGroup({ title, icon, paths, selected, onSelect, startOpen }: {
         }
         text={`${title}/`}
         onClick={() => setOpen((value) => !value)}
-        badge={<span className="text-[10px] font-mono text-[var(--ink-dim)] px-1.5">{paths.length}</span>}
       />
       {open && paths.map((path) => (
         <Row
           key={path}
-          depth={1}
+          depth={2}
           mono
-          icon={<FileText className="w-3 h-3 text-[var(--ink-dim)] shrink-0" />}
+          icon={null}
           text={label(path.split("/").pop() ?? path)}
           active={selected === path}
           onClick={() => onSelect(path)}
@@ -279,7 +278,7 @@ function WorkspaceHeader({ realm, purpose }: { realm: string; purpose: string | 
     <div className="px-3 py-3 border-b border-[var(--ink-line)] shrink-0">
       <div className="flex items-center gap-2">
         <span className="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0" aria-hidden="true" />
-        <h2 className="text-sm font-semibold text-[var(--ink)] truncate">{realm}</h2>
+        <h2 className="text-sm font-semibold text-[var(--ink)] truncate">{realm} Workspace</h2>
       </div>
       {purpose && (
         <p className="mt-1.5 text-[11px] leading-snug text-[var(--ink-dim)] line-clamp-2">{purpose}</p>
@@ -329,7 +328,7 @@ export function FileExplorer({ realm, purpose, files, selected, inboxCount, load
             <Row
               depth={0}
               icon={<Inbox className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />}
-              text="Inbox"
+              text="Inbox.md"
               active={selected === inbox}
               onClick={() => onSelect(inbox)}
               badge={inboxCount
@@ -368,13 +367,12 @@ export function FileExplorer({ realm, purpose, files, selected, inboxCount, load
               <Row
                 key={entry.file}
                 depth={0}
-                icon={<span className="text-[var(--ink-dim)] flex shrink-0">{entry.icon}</span>}
-                text={label(entry.file)}
+                icon={entry.icon}
+                text={entry.file}
                 active={selected === `Core/${entry.file}`}
                 onClick={() => onSelect(`Core/${entry.file}`)}
               />
             ))}
-            <SectionLabel>{realm}</SectionLabel>
           </>
         )}
 

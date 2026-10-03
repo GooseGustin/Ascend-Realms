@@ -275,6 +275,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   background: var(--accent); color: #10131a;
 }
 .icon-button {
+  display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; border: none; background: none;
   color: var(--ink-dim); cursor: pointer; border-radius: 7px;
 }
