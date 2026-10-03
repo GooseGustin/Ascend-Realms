@@ -8,7 +8,7 @@ import { Database } from "bun:sqlite";
  * safe for the cache half of the database — see the REBUILDABLE header in
  * db/schema/001_initial.sql.
  */
-export const REBUILDABLE_TABLES = ["notes_fts", "backlinks", "tasks", "notes", "realms"] as const;
+export const REBUILDABLE_TABLES = ["notes_fts", "backlinks", "blocks", "tasks", "notes", "realms"] as const;
 
 function readSchemaVersion(database: Database): string | undefined {
   try {

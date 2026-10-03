@@ -19,7 +19,9 @@ import {
  */
 
 const MAX_TASK_LEVEL = 2;
-const wikiLinkPattern = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
+const wikiLinkPattern = /\[\[([^\]|#]+)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g;
+/** `^abc123` at the end of a line, which is how Obsidian marks a block. */
+const blockIdPattern = /(?:^|\s)\^([A-Za-z0-9-]{1,64})\s*$/;
 
 export interface IndexStats {
   notes: number;
@@ -77,6 +79,7 @@ function hashContent(content: string): string {
 
 function deleteNoteRows(database: Database, notePath: string): void {
   database.run("DELETE FROM tasks WHERE note_path = ?", [notePath]);
+  database.run("DELETE FROM blocks WHERE note_path = ?", [notePath]);
   database.run("DELETE FROM backlinks WHERE source_path = ?", [notePath]);
   database.run("DELETE FROM notes_fts WHERE path = ?", [notePath]);
   database.run("DELETE FROM notes WHERE path = ?", [notePath]);
@@ -131,17 +134,54 @@ function indexTaskLines(database: Database, notePath: string, content: string): 
   return count;
 }
 
+/**
+ * Every line carrying a `^blockid`, which is what `[[note#^id]]` resolves
+ * against. A block id attaches to any line — paragraph, list item, heading,
+ * quote — so this cannot be read off the task index, which holds only some of
+ * them.
+ *
+ * The id is stripped from the stored text: it is an address, not content, and
+ * a preview that shows it is showing plumbing.
+ */
+function indexBlocks(database: Database, notePath: string, content: string): number {
+  // Line numbers count the whole file, frontmatter included, exactly as
+  // indexTaskLines counts them — the two must agree or a block id on a task
+  // line would resolve to a different line than the task it belongs to.
+  let count = 0;
+  const seen = new Set<string>();
+  content.split(/\r?\n/).forEach((line, index) => {
+    const match = line.match(blockIdPattern);
+    const id = match?.[1];
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    database.run(
+      "INSERT OR REPLACE INTO blocks (note_path, block_id, line_no, text) VALUES (?, ?, ?, ?)",
+      [notePath, id, index + 1, line.slice(0, line.length - match[0].length).trim()],
+    );
+    count += 1;
+  });
+  return count;
+}
+
 function indexBacklinks(database: Database, notePath: string, content: string, byBasename: Map<string, string>): void {
   const seen = new Set<string>();
   for (const match of content.matchAll(wikiLinkPattern)) {
     const raw = match[1]?.trim();
-    if (!raw || seen.has(raw)) continue;
-    seen.add(raw);
+    if (!raw) continue;
+    const fragment = match[2]?.trim() ?? "";
+    // One note may be linked twice, once plainly and once to a block. Those are
+    // different links, so the key has to include the fragment.
+    const key = `${raw}#${fragment}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const normalised = raw.endsWith(".md") ? raw : `${raw}.md`;
     const target = byBasename.get(normalised) ?? byBasename.get(path.basename(normalised)) ?? null;
+    // `#^id` addresses a block; `#Heading` addresses a heading and is not a
+    // block id, so only the former fills target_id.
+    const blockId = fragment.startsWith("^") ? fragment.slice(1) : null;
     database.run(
-      "INSERT INTO backlinks (source_path, target_path, target_id, raw_target) VALUES (?, ?, NULL, ?)",
-      [notePath, target, raw],
+      "INSERT INTO backlinks (source_path, target_path, target_id, raw_target) VALUES (?, ?, ?, ?)",
+      [notePath, target, blockId, fragment ? `${raw}#${fragment}` : raw],
     );
   }
 }
@@ -213,6 +253,7 @@ async function indexOneNote(
     titleFor(content, notePath),
     content,
   ]);
+  indexBlocks(database, notePath, content);
   indexBacklinks(database, notePath, content, byBasename);
   return enabled ? indexTaskLines(database, notePath, content) : 0;
 }
@@ -235,6 +276,7 @@ export async function rebuildIndex(database: Database, vault: string): Promise<I
   const files = (await listMarkdownFiles(vault)).filter((file) => !isDotfileNote(file));
 
   database.run("DELETE FROM tasks");
+  database.run("DELETE FROM blocks");
   database.run("DELETE FROM backlinks");
   database.run("DELETE FROM notes_fts");
   database.run("DELETE FROM notes");
@@ -335,6 +377,41 @@ function toTask(row: TaskRow): Task {
     carried: row.carried_count || undefined,
     indent: row.level * 2,
   };
+}
+
+export interface BlockRef {
+  path: string;
+  blockId: string;
+  line: number;
+  text: string;
+}
+
+/**
+ * Resolves `[[note#^id]]`.
+ *
+ * Obsidian scopes a block id to its note, so `notePath` identifies it exactly.
+ * Without one a bare id still resolves when a single note holds it — the common
+ * case, and what a link with no path means. When several notes hold the same id
+ * the answer is genuinely ambiguous, so this returns them all and lets the
+ * caller say so rather than guessing.
+ */
+export function resolveBlock(database: Database, blockId: string, notePath?: string): BlockRef[] {
+  const rows = (notePath
+    ? database
+      .query("SELECT note_path, block_id, line_no, text FROM blocks WHERE block_id = ? AND note_path = ?")
+      .all(blockId, notePath)
+    : database
+      .query("SELECT note_path, block_id, line_no, text FROM blocks WHERE block_id = ? ORDER BY note_path")
+      .all(blockId)) as { note_path: string; block_id: string; line_no: number; text: string }[];
+  return rows.map((row) => ({ path: row.note_path, blockId: row.block_id, line: row.line_no, text: row.text }));
+}
+
+/** Every block id in one note, for an editor that wants to offer them. */
+export function queryBlocks(database: Database, notePath: string): BlockRef[] {
+  const rows = database
+    .query("SELECT note_path, block_id, line_no, text FROM blocks WHERE note_path = ? ORDER BY line_no")
+    .all(notePath) as { note_path: string; block_id: string; line_no: number; text: string }[];
+  return rows.map((row) => ({ path: row.note_path, blockId: row.block_id, line: row.line_no, text: row.text }));
 }
 
 /** The Task Pool: source lines in one Realm, never Daily copies. */

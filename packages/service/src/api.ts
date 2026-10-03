@@ -26,7 +26,9 @@ import {
   queryRealms,
   queryTasks,
   reindexNote,
+  queryBlocks,
   rebuildIndex,
+  resolveBlock,
   scanVault,
   searchIndexedNotes,
 } from "./indexer.js";
@@ -284,6 +286,25 @@ export async function handleRequest(request: Request, context: RequestContext): 
      * Not one Markdown file is touched, which is the whole point: the cache is
      * derived, so throwing it away can only cost time.
      */
+    /**
+     * Resolving `[[note#^id]]`. `note` narrows it when the link carried a path;
+     * without one a bare id resolves only when a single note holds it, so the
+     * route answers with every match and says how many it found rather than
+     * picking one.
+     */
+    if (url.pathname === "/api/blocks" && request.method === "GET") {
+      const blockId = url.searchParams.get("id");
+      const notePath = url.searchParams.get("note") ?? undefined;
+      if (!blockId) return sendError("A block id is required", 400, undefined, request, port);
+      const matches = resolveBlock(context.database, blockId, notePath);
+      return sendJson({ ok: true, matches, ambiguous: matches.length > 1 }, {}, request, port);
+    }
+
+    const blocksMatch = url.pathname.match(/^\/api\/blocks\/([^/]+)$/);
+    if (blocksMatch && request.method === "GET") {
+      return sendJson({ ok: true, blocks: queryBlocks(context.database, decodePath(blocksMatch[1]!)) }, {}, request, port);
+    }
+
     if (url.pathname === "/api/reset-cache" && request.method === "POST") {
       const result = await rebuildIndex(context.database, context.vault);
       return sendJson({ ok: true, ...result }, {}, request, port);
