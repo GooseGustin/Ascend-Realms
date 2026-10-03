@@ -21,6 +21,7 @@ const TASK_LINE = /^(\s*)([-*+]|\d+[.)])\s+\[([ xX>])\]\s/;
 const BLOCK_ID = /\s+\^[A-Za-z0-9]{6}(?=\s|$)/g;
 const CARRIED = /\s+%%carried:(\d+)%%(?=\s|$)/g;
 const TAG = /(^|\s)(#[A-Za-z][\w/-]*)/g;
+const WIKILINK = /(!?)\[\[([^\]|#]+)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g;
 
 type TaskState = "open" | "done" | "deferred";
 
@@ -109,6 +110,56 @@ class CarriedWidget extends WidgetType {
   }
 }
 
+/** Where a `[[note#^id]]` points, as the app needs it to navigate. */
+export interface LinkTarget {
+  /** The note as written, without `.md`. Resolution is the Service's job. */
+  target: string;
+  /** The block id, when the link addressed one. */
+  blockId: string | undefined;
+}
+
+/**
+ * A wikilink, rendered as its alias or its target and clickable.
+ *
+ * The link text is replaced rather than marked so the brackets disappear the
+ * way every other Markdown mark here does — and reappear the moment the cursor
+ * enters the line, which is what makes this an editor rather than a viewer.
+ */
+class LinkWidget extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly link: LinkTarget,
+    readonly follow: (link: LinkTarget) => void,
+  ) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return other instanceof LinkWidget
+      && other.label === this.label
+      && other.link.target === this.link.target
+      && other.link.blockId === this.link.blockId;
+  }
+
+  override toDOM(): HTMLElement {
+    const anchor = document.createElement("a");
+    anchor.className = this.link.blockId ? "cm-wikilink cm-wikilink-block" : "cm-wikilink";
+    anchor.textContent = this.label;
+    anchor.title = this.link.blockId
+      ? `${this.link.target} — block ^${this.link.blockId}`
+      : this.link.target;
+    anchor.onmousedown = (event) => {
+      event.preventDefault();
+      this.follow(this.link);
+    };
+    return anchor;
+  }
+
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
 function markNodeSyntax(node: SyntaxNode, state: EditorState, decorations: Range<Decoration>[], focused: boolean): void {
   // Marks are the punctuation Markdown uses to mean something: #, **, _, ~~.
   // Hidden while the cursor is elsewhere; shown the moment you go to edit.
@@ -141,6 +192,7 @@ function lineDecorations(
   state: EditorState,
   decorations: Range<Decoration>[],
   toggle: (line: number) => void,
+  follow: (link: LinkTarget) => void,
   focused: boolean,
 ): void {
   const frontmatter = frontmatterRange(state);
@@ -194,10 +246,30 @@ function lineDecorations(
       const start = line.from + match.index + (match[1] ?? "").length;
       decorations.push(Decoration.mark({ class: "cm-tag" }).range(start, start + match[2].length));
     }
+    for (const match of text.matchAll(WIKILINK)) {
+      const target = match[2]?.trim();
+      if (match.index === undefined || !target) continue;
+      // `![[...]]` is an embed. Ascend does not transclude — ADR-0008 already
+      // chose copy-and-sync for the one case that needed it — so an embed is
+      // left as plain text rather than rendered as a link it is not.
+      if (match[1] === "!") continue;
+      const fragment = match[3]?.trim() ?? "";
+      const alias = match[4]?.trim();
+      const blockId = fragment.startsWith("^") ? fragment.slice(1) : undefined;
+      const label = alias || (fragment && !blockId ? `${target} › ${fragment}` : target);
+      decorations.push(
+        Decoration.replace({ widget: new LinkWidget(label, { target, blockId }, follow) })
+          .range(line.from + match.index, line.from + match.index + match[0].length),
+      );
+    }
   }
 }
 
-function build(view: EditorView, toggle: (line: number) => void): DecorationSet {
+function build(
+  view: EditorView,
+  toggle: (line: number) => void,
+  follow: (link: LinkTarget) => void,
+): DecorationSet {
   const { state } = view;
   const focused = view.hasFocus;
   const decorations: Range<Decoration>[] = [];
@@ -207,7 +279,7 @@ function build(view: EditorView, toggle: (line: number) => void): DecorationSet 
       markNodeSyntax(node.node, state, decorations, focused);
     },
   });
-  lineDecorations(state, decorations, toggle, focused);
+  lineDecorations(state, decorations, toggle, follow, focused);
 
   decorations.sort((a, b) => a.from - b.from || a.to - b.to);
   const builder = new RangeSetBuilder<Decoration>();
@@ -242,18 +314,22 @@ export interface TaskToggle {
   done: boolean;
 }
 
-export function livePreview(onAction?: (change: TaskToggle) => void): Extension {
+export function livePreview(
+  onAction?: (change: TaskToggle) => void,
+  onFollow?: (link: LinkTarget) => void,
+): Extension {
+  const follow = (link: LinkTarget) => onFollow?.(link);
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
 
       constructor(readonly view: EditorView) {
-        this.decorations = build(view, (line) => toggleTaskLine(view, line, onAction));
+        this.decorations = build(view, (line) => toggleTaskLine(view, line, onAction), follow);
       }
 
       update(update: ViewUpdate): void {
         if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged) {
-          this.decorations = build(update.view, (line) => toggleTaskLine(update.view, line, onAction));
+          this.decorations = build(update.view, (line) => toggleTaskLine(update.view, line, onAction), follow);
         }
       }
     },

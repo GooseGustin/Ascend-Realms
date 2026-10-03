@@ -26,6 +26,7 @@ import {
   queryRealms,
   queryTasks,
   reindexNote,
+  queryBacklinkDetail,
   queryBlocks,
   rebuildIndex,
   resolveBlock,
@@ -419,7 +420,13 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(project, {}, request, port);
     }
     if (url.pathname === "/api/search") return sendJson({ results: searchIndexedNotes(context.database, url.searchParams.get("q") ?? "") }, {}, request, port);
-    if (url.pathname === "/api/backlinks") return sendJson({ links: queryBacklinks(context.database, decodePath(url.searchParams.get("path") ?? "")) }, {}, request, port);
+    if (url.pathname === "/api/backlinks") {
+      const target = decodePath(url.searchParams.get("path") ?? "");
+      return sendJson({
+        links: queryBacklinks(context.database, target),
+        backlinks: queryBacklinkDetail(context.database, target),
+      }, {}, request, port);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     return sendError(message, 400, error instanceof Error ? error.stack : undefined, request, port);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { migrateDatabase } from "../src/migrate.js";
-import { queryBlocks, rebuildIndex, resolveBlock } from "../src/indexer.js";
+import { queryBacklinkDetail, queryBlocks, rebuildIndex, resolveBlock } from "../src/indexer.js";
 
 /**
  * Block referencing, the index half: `^abc123` marks a line, `[[note#^abc123]]`
@@ -158,5 +158,32 @@ describe("backlinks carry the fragment", () => {
 
     expect(link?.target_path).toBe("Core/Target.md");
     expect(link?.target_id).toBe("cite01");
+  });
+});
+
+describe("backlinks with block context", () => {
+  it("carries the cited line, not just the citing note", async () => {
+    await write("Core/Target.md", "# Target\n\nThe cited line ^cite01\n");
+    await write("Core/Source.md", "---\ntitle: Source\n---\n\nSee [[Target#^cite01]].\n");
+    await rebuildIndex(database, vault);
+
+    const detail = queryBacklinkDetail(database, "Core/Target.md");
+
+    expect(detail).toHaveLength(1);
+    expect(detail[0]?.path).toBe("Core/Source.md");
+    expect(detail[0]?.blockId).toBe("cite01");
+    // The point of resolving a block id: show what was actually cited.
+    expect(detail[0]?.blockText).toBe("The cited line");
+  });
+
+  it("leaves blockText empty for a note-level link", async () => {
+    await write("Core/Target.md", "# Target\n");
+    await write("Core/Source.md", "See [[Target]].\n");
+    await rebuildIndex(database, vault);
+
+    const detail = queryBacklinkDetail(database, "Core/Target.md");
+
+    expect(detail[0]?.blockId).toBeUndefined();
+    expect(detail[0]?.blockText).toBeUndefined();
   });
 });

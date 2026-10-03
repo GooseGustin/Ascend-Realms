@@ -3,12 +3,14 @@ import type { Note as SharedNote, Project as SharedProject, Realm as SharedRealm
 import { api } from "./api";
 import { isDotfileNote, RealmTabs, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs, type NoteView } from "./notes/NoteTabs";
+import type { LinkTarget } from "./decorations";
 import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
 import { FileExplorer } from "./explorer/FileExplorer";
 import { DestinationPicker, type RelocateMode, type RelocateRequest } from "./explorer/DestinationPicker";
 import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
 import {
+  BacklinksWidget,
   NotesWidget,
   ProjectsWidget,
   YesterdayWidget,
@@ -54,6 +56,11 @@ export function App() {
   /** DESIGN.md §5: the Pool shows top-level lines by default. */
   const [flatPool, setFlatPool] = useState(false);
   const [relocating, setRelocating] = useState<RelocateRequest | null>(null);
+  /** The line to mark after following a link into a note. */
+  const [highlightLine, setHighlightLine] = useState<number | undefined>(undefined);
+  const [backlinks, setBacklinks] = useState<
+    { path: string; title: string; blockId?: string; blockText?: string; raw: string }[]
+  >([]);
   /** What is on disk for the open note, so a draft can be told apart from it. */
   const savedContent = useRef<{ path: string | null; content: string }>({ path: null, content: "" });
   /** The latest keystroke, readable by the debounce without re-arming it. */
@@ -180,6 +187,15 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (selectedPath === null) { setBacklinks([]); return; }
+    let current = true;
+    void api.backlinks(selectedPath)
+      .then((result) => { if (current) setBacklinks(result.backlinks ?? []); })
+      .catch(() => { if (current) setBacklinks([]); });
+    return () => { current = false; };
+  }, [selectedPath]);
+
+  useEffect(() => {
     pendingDraft.current = draft;
     if (selectedPath === null || draft === savedContent.current.content) return;
     setSaveState("unsaved");
@@ -296,6 +312,44 @@ export function App() {
       await load(selectedRealm, following);
     }, mode === "move" ? "Unable to move that" : "Unable to copy that");
 
+  /**
+   * Following `[[note#^id]]`.
+   *
+   * A block id is resolved through the Service, which answers with every match
+   * rather than guessing: Obsidian scopes an id to its note, so a bare id is
+   * only unambiguous when one note holds it. When several do, the first is
+   * opened and the ambiguity is reported rather than hidden — picking silently
+   * would send the reader somewhere they cannot tell is wrong.
+   *
+   * A link with no block id resolves by name against the files already loaded,
+   * which is what a wikilink means and needs no round trip.
+   */
+  const followLink = (link: LinkTarget) => void guard(async () => {
+    if (link.blockId) {
+      const { matches, ambiguous } = await api.resolveBlock(link.blockId);
+      const match = matches[0];
+      if (!match) {
+        setError(`Nothing in the vault carries the block id ^${link.blockId}.`);
+        return;
+      }
+      await openNote(match.path);
+      setHighlightLine(match.line);
+      if (ambiguous) {
+        setError(`^${link.blockId} is in ${matches.length} notes. Opened ${match.path}.`);
+      }
+      return;
+    }
+    const wanted = link.target.endsWith(".md") ? link.target : `${link.target}.md`;
+    const resolved = files.find((file) => file === wanted)
+      ?? files.find((file) => file.split("/").pop() === wanted.split("/").pop());
+    if (!resolved) {
+      setError(`No note called ${link.target} yet.`);
+      return;
+    }
+    setHighlightLine(undefined);
+    await openNote(resolved);
+  }, "Unable to follow that link");
+
   const createTask = (event: FormEvent) => {
     event.preventDefault();
     const text = taskText.trim();
@@ -371,6 +425,8 @@ export function App() {
               pinned={selectedPath ? pins.includes(selectedPath) : false}
               onChange={setDraft}
               onAction={(change) => selectedPath && persistToggle(selectedPath, change)}
+              onFollow={followLink}
+              highlightLine={highlightLine}
               onView={(next) => selectedPath && setNoteViews((current) => ({ ...current, [selectedPath]: next }))}
               onPin={togglePin}
               emptyAction={createNote}
@@ -416,6 +472,12 @@ export function App() {
                 await refreshTasks(selectedRealm);
               }, "Unable to remove task")}
             />
+          </Widget>
+        );
+      case "backlinks":
+        return (
+          <Widget key={id} title="Backlinks" span={span} defaultOpen={open}>
+            <BacklinksWidget backlinks={backlinks} onSelect={(path) => void openNote(path)} />
           </Widget>
         );
       case "projects":

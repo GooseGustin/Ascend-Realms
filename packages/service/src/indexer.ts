@@ -495,6 +495,46 @@ export function queryBacklinks(database: Database, notePath: string): string[] {
   return rows.map((row) => row.source_path);
 }
 
+export interface Backlink {
+  path: string;
+  title: string;
+  /** The block this link addressed, when it addressed one. */
+  blockId: string | undefined;
+  /** The text of that block, so the panel can show what was cited. */
+  blockText: string | undefined;
+  raw: string;
+}
+
+/**
+ * Backlinks with their block context — what `DESIGN.md`'s Backlinks widget
+ * needs. A link that addressed a block says which, and carries that block's
+ * text: "three notes link here" is far less useful than seeing the line each
+ * one was pointing at.
+ */
+export function queryBacklinkDetail(database: Database, notePath: string): Backlink[] {
+  const rows = database
+    .query(
+      `SELECT b.source_path AS path, b.target_id AS block_id, b.raw_target AS raw,
+              COALESCE(n.title, b.source_path) AS title,
+              k.text AS block_text
+         FROM backlinks b
+         LEFT JOIN notes n ON n.path = b.source_path
+         LEFT JOIN blocks k ON k.note_path = b.target_path AND k.block_id = b.target_id
+        WHERE b.target_path = ?
+        ORDER BY b.source_path, b.target_id`,
+    )
+    .all(notePath) as {
+      path: string; block_id: string | null; raw: string; title: string; block_text: string | null;
+    }[];
+  return rows.map((row) => ({
+    path: row.path,
+    title: row.title,
+    blockId: row.block_id ?? undefined,
+    blockText: row.block_text ?? undefined,
+    raw: row.raw,
+  }));
+}
+
 export function queryRealms(database: Database): Realm[] {
   const rows = database
     .query("SELECT path, name, config_json FROM realms ORDER BY (name = 'Core') DESC, name")

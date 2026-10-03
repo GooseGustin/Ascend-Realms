@@ -785,3 +785,47 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 }
 .picker-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .primary-button:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+
+/* ── Wikilinks, block references, backlinks ────────────────────────────── */
+
+.cm-wikilink {
+  color: var(--accent); cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-underline-offset: 3px;
+}
+.cm-wikilink:hover { text-decoration-color: var(--accent); }
+/* A block reference points at a line, not a note, and says so. */
+.cm-wikilink-block::before {
+  content: "¶"; margin-right: 3px; opacity: .6; font-size: .9em;
+}
+/* Where a followed reference landed. Fades on the next edit. */
+.cm-flash {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-radius: 4px;
+  transition: background 1.2s ease-out;
+}
+
+.backlinks { display: flex; flex-direction: column; gap: 6px; }
+.backlink {
+  display: flex; flex-direction: column; gap: 3px; width: 100%;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--bg);
+  padding: 8px 10px; cursor: pointer; text-align: left;
+}
+.backlink:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.backlink-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.backlink-title {
+  font-size: 13px; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.backlink-block {
+  font-family: var(--mono); font-size: 10px; flex: none;
+  background: var(--surface-2); color: var(--text-dim);
+  padding: 1px 5px; border-radius: 4px;
+}
+.backlink-quote {
+  font-size: 12px; color: var(--text-dim); font-style: italic;
+  border-left: 2px solid var(--line); padding-left: 8px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.backlink-path { font-family: var(--mono); font-size: 10px; color: var(--text-dim); }

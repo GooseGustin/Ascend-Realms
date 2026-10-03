@@ -1,13 +1,13 @@
 import { useEffect, useRef } from "react";
-import { EditorState, StateEffect, type Extension } from "@codemirror/state";
-import { EditorView, keymap, highlightActiveLine, drawSelection } from "@codemirror/view";
+import { EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, keymap, highlightActiveLine, drawSelection, type DecorationSet } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
 import { tags } from "@lezer/highlight";
-import { livePreview, type TaskToggle } from "./decorations";
+import { livePreview, type LinkTarget, type TaskToggle } from "./decorations";
 
 /**
  * The note editor.
@@ -24,6 +24,30 @@ import { livePreview, type TaskToggle } from "./decorations";
 
 /** Marks a doc change the app made, so it can be told apart from a user edit. */
 const programmaticEdit = StateEffect.define<null>();
+
+/**
+ * Arriving at a referenced line. Following `[[note#^id]]` scrolls the line into
+ * view, which on its own leaves the reader hunting for which line they were
+ * sent to — so it is briefly marked, then the mark fades on the next edit or
+ * when the timer clears it.
+ */
+const flashLine = StateEffect.define<number | null>();
+
+const flashedLine = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (!effect.is(flashLine)) continue;
+      if (effect.value === null) return Decoration.none;
+      const line = transaction.state.doc.line(
+        Math.max(1, Math.min(effect.value, transaction.state.doc.lines)),
+      );
+      return Decoration.set([Decoration.line({ class: "cm-flash" }).range(line.from)]);
+    }
+    return transaction.docChanged ? Decoration.none : value.map(transaction.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 const markdownHighlighting = HighlightStyle.define([
   { tag: tags.heading1, fontSize: "1.6em", fontWeight: "700", color: "var(--accent)", lineHeight: "1.5" },
@@ -71,6 +95,7 @@ function baseExtensions(
   readOnly: boolean,
   decorations: Extension[],
   onAction?: (change: TaskToggle) => void,
+  onFollow?: (link: LinkTarget) => void,
 ): Extension[] {
   return [
     history(),
@@ -84,7 +109,8 @@ function baseExtensions(
     search({ top: true }),
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
-    livePreview(onAction),
+    flashedLine,
+    livePreview(onAction, onFollow),
     EditorView.updateListener.of((update) => {
       if (update.docChanged && !update.transactions.some((tr) => tr.effects.some((e) => e.is(programmaticEdit)))) {
         onChange(update.state.doc.toString());
@@ -103,15 +129,21 @@ interface Props {
   decorations?: Extension[];
   /** Fired when a decoration performs a discrete edit, such as ticking a box. */
   onAction?: (change: TaskToggle) => void;
+  /** Following a `[[note#^id]]` link out of this note. */
+  onFollow?: (link: LinkTarget) => void;
+  /** A 1-based line to scroll to and briefly mark, after a link is followed. */
+  highlightLine?: number | undefined;
 }
 
-export function NoteEditor({ content, onChange, readOnly, scrollTarget, decorations, onAction }: Props) {
+export function NoteEditor({ content, onChange, readOnly, scrollTarget, decorations, onAction, onFollow, highlightLine }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onActionRef = useRef(onAction);
   onActionRef.current = onAction;
+  const onFollowRef = useRef(onFollow);
+  onFollowRef.current = onFollow;
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -123,6 +155,7 @@ export function NoteEditor({ content, onChange, readOnly, scrollTarget, decorati
           readOnly ?? false,
           decorations ?? [],
           (change) => onActionRef.current?.(change),
+          (link) => onFollowRef.current?.(link),
         ),
       }),
       parent: containerRef.current,
@@ -158,6 +191,20 @@ export function NoteEditor({ content, onChange, readOnly, scrollTarget, decorati
       effects: EditorView.scrollIntoView(position, { y: "start", yMargin: 24 }),
     });
   }, [scrollTarget]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || highlightLine === undefined) return;
+    const line = view.state.doc.line(Math.max(1, Math.min(highlightLine, view.state.doc.lines)));
+    view.dispatch({
+      effects: [EditorView.scrollIntoView(line.from, { y: "center" }), flashLine.of(highlightLine)],
+    });
+    const timer = window.setTimeout(
+      () => viewRef.current?.dispatch({ effects: flashLine.of(null) }),
+      1600,
+    );
+    return () => window.clearTimeout(timer);
+  }, [highlightLine]);
 
   return <div className="note-editor" ref={containerRef} />;
 }

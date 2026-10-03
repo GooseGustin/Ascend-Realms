@@ -103,6 +103,12 @@ export const api = {
     method: "POST",
     body: JSON.stringify({ source, destination }),
   }),
+  /** Resolves `[[note#^id]]`. Answers with every match; the caller decides. */
+  resolveBlock: (blockId: string, note?: string) => request<{
+    ok: true;
+    matches: { path: string; blockId: string; line: number; text: string }[];
+    ambiguous: boolean;
+  }>(`/api/blocks?id=${encodeURIComponent(blockId)}${note ? `&note=${encodeURIComponent(note)}` : ""}`),
   /** Throws away the SQLite cache and rebuilds it from the notes. */
   resetCache: () => request<{ ok: true; notes: number; tasks: number }>("/api/reset-cache", { method: "POST" }),
   createProject: (realm: string, name: string) => request<Project>("/api/projects", {
@@ -110,7 +116,10 @@ export const api = {
     body: JSON.stringify({ realm, name }),
   }),
   search: (query: string) => request<{ results: Note[] }>(`/api/search?q=${encodeURIComponent(query)}`),
-  backlinks: (path: string) => request<{ links: string[] }>(`/api/backlinks?path=${encodeURIComponent(path)}`),
+  backlinks: (path: string) => request<{
+    links: string[];
+    backlinks: { path: string; title: string; blockId?: string; blockText?: string; raw: string }[];
+  }>(`/api/backlinks?path=${encodeURIComponent(path)}`),
   logs: (lines = 80) => request<{ logs: string }>(`/api/logs.tail?lines=${encodeURIComponent(lines)}`),
   yesterday: () => request<{ date: string; tasks: Task[] }>("/api/yesterday"),
   completeLine: (path: string, line: number, done: boolean) => request<{ ok: boolean; written: string[] }>("/api/tasks", {

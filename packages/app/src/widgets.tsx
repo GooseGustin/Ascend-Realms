@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import type { Note as SharedNote, Project as SharedProject, Task as SharedTask } from "@ascend/shared";
-import { Check, Clock, CornerDownRight, Trash2 } from "lucide-react";
+import { Check, Clock, CornerDownRight, Link as LinkIcon, Trash2 } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
 import { Properties } from "./notes/Properties";
 import { NoteStatus, type NoteView } from "./notes/NoteTabs";
 import { renderMarkdown } from "./panels/markdown";
-import type { TaskToggle } from "./decorations";
+import type { LinkTarget, TaskToggle } from "./decorations";
 import type { SaveState } from "./App";
 
 /**
@@ -18,7 +18,7 @@ import type { SaveState } from "./App";
 
 export function NotesWidget({
   selectedPath, note, draft, saveState, view, pinned,
-  onChange, onAction, onView, onPin, emptyAction,
+  onChange, onAction, onFollow, highlightLine, onView, onPin, emptyAction,
 }: {
   selectedPath: string | null;
   note: SharedNote;
@@ -28,6 +28,8 @@ export function NotesWidget({
   pinned: boolean;
   onChange: (value: string) => void;
   onAction: (change: TaskToggle) => void;
+  onFollow: (link: LinkTarget) => void;
+  highlightLine: number | undefined;
   onView: (next: NoteView) => void;
   onPin: () => void;
   emptyAction: () => void;
@@ -62,7 +64,13 @@ export function NotesWidget({
         {view === "raw" ? (
           <>
             <Properties content={draft} />
-            <NoteEditor content={draft} onChange={onChange} onAction={onAction} />
+            <NoteEditor
+              content={draft}
+              onChange={onChange}
+              onAction={onAction}
+              onFollow={onFollow}
+              highlightLine={highlightLine}
+            />
           </>
         ) : (
           // The preview is read-only, and `renderMarkdown` escapes everything
@@ -139,6 +147,44 @@ export function YesterdayWidget({ tasks, onComplete, onCarry, onDefer, onRemove,
             </button>
           </div>
         </div>
+      ))}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- the backlinks
+
+/**
+ * Backlinks, the Universal widget DESIGN.md §(widgets) promises.
+ *
+ * A link that addressed a block says which, and shows the line it pointed at.
+ * "Three notes link here" is far less useful than seeing what each one cited,
+ * and it is the whole reason block ids are worth resolving.
+ */
+export function BacklinksWidget({ backlinks, onSelect }: {
+  backlinks: { path: string; title: string; blockId?: string; blockText?: string; raw: string }[];
+  onSelect: (path: string) => void;
+}) {
+  if (backlinks.length === 0) {
+    return <div className="muted small">Nothing links here yet.</div>;
+  }
+  return (
+    <div className="backlinks">
+      {backlinks.map((link) => (
+        <button
+          key={`${link.path}:${link.raw}`}
+          className="backlink"
+          onClick={() => onSelect(link.path)}
+          type="button"
+        >
+          <span className="backlink-head">
+            <LinkIcon className="w-3 h-3 shrink-0 text-[var(--text-dim)]" />
+            <span className="backlink-title">{link.title}</span>
+            {link.blockId && <code className="backlink-block">^{link.blockId}</code>}
+          </span>
+          {link.blockText && <span className="backlink-quote">{link.blockText}</span>}
+          <span className="backlink-path">{link.path}</span>
+        </button>
       ))}
     </div>
   );
