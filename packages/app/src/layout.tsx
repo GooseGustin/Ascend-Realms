@@ -119,31 +119,40 @@ export function RealmTabs({ realms, selected, gitState, onSelect, onCreate }: {
 
 // -------------------------------------------------------------- widget frame
 
-export function Widget({ title, span, children, defaultOpen = true, action }: {
+export function Widget({ title, span, children, defaultOpen = true, action, head }: {
   title: string;
   span: Span;
   children: ReactNode;
   defaultOpen?: boolean;
   action?: ReactNode;
+  /**
+   * Replaces the title row entirely. The Notes widget uses it: its tab bar *is*
+   * its header in the screenshots, so a "NOTES" heading above the tabs would be
+   * a second title for the same thing.
+   */
+  head?: (state: { open: boolean; toggle: () => void }) => ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const toggle = () => setOpen((value) => !value);
   return (
-    <section className={`widget ${open ? "" : "collapsed"}`} style={{ gridColumn: SPANS[span] }}>
-      <div className="widget-head">
-        <h2>{title}</h2>
-        <div className="widget-head-actions">
-          {action}
-          <button
-            className="collapse"
-            onClick={() => setOpen((value) => !value)}
-            aria-expanded={open}
-            title={open ? "Collapse" : "Expand"}
-            type="button"
-          >
-            {open ? "⌄" : "›"}
-          </button>
+    <section className={`widget ${open ? "" : "collapsed"} ${head ? "headless" : ""}`} style={{ gridColumn: SPANS[span] }}>
+      {head ? head({ open, toggle }) : (
+        <div className="widget-head">
+          <h2>{title}</h2>
+          <div className="widget-head-actions">
+            {action}
+            <button
+              className="collapse"
+              onClick={toggle}
+              aria-expanded={open}
+              title={open ? "Collapse" : "Expand"}
+              type="button"
+            >
+              {open ? "⌄" : "›"}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
       {open && <div className="widget-body">{children}</div>}
     </section>
   );

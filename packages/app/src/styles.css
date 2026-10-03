@@ -111,14 +111,31 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .daily-editor .note-editor { min-height: 320px; }
 
 /* Note tabs */
+/* The tab bar is the Notes widget's header, so it sits flush in the card's
+   padding box and the body below it starts at the status row. */
+.note-tabbar {
+  display: flex; align-items: center; gap: 8px;
+  margin: -14px -16px 0;
+  padding: 6px 10px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
 .note-tabs {
   display: flex;
   align-items: center;
   gap: 2px;
   overflow-x: auto;
   scrollbar-width: thin;
-  padding-bottom: 2px;
+  flex: 1;
+  min-width: 0;
 }
+.note-tab-main { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.note-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-tab-add {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  border: none; background: none; cursor: pointer;
+  color: var(--text-dim); padding: 6px; border-radius: 6px;
+}
+.note-tab-add:hover { background: var(--surface-2); color: var(--text); }
 .note-tab {
   display: inline-flex;
   align-items: center;
@@ -144,6 +161,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .note-tab.active { background: var(--surface); border-color: var(--line); border-bottom-color: transparent; }
 .note-tab.active > button, button.note-tab.active { color: var(--text); }
 .note-tab.pinned { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.note-tab.pinned > svg { margin-right: 8px; }
 .pin-mark { color: var(--accent); margin-right: 4px; }
 .tab-close {
   border: none;
@@ -350,6 +368,58 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .widget-head-actions { display: flex; align-items: center; gap: 10px; }
 .widget.collapsed .widget-head { align-items: center; }
 .widget-body { margin-top: 12px; }
+/* A headless widget's own header already carries the spacing. */
+.widget.headless > .widget-body { margin-top: 0; }
+
+/* The status row: path on the left, measurements and the view toggle right. */
+.note-status {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0 -16px; padding: 7px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px; color: var(--text-dim);
+}
+.note-path {
+  font-family: var(--mono); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.note-status-right { display: flex; align-items: center; gap: 12px; flex: none; }
+.note-count { font-family: var(--mono); }
+.note-save { font-weight: 600; }
+.note-save.saved { color: #15803d; }
+.note-save.saving { color: var(--text-dim); }
+.note-save.unsaved { color: #b45309; }
+
+.view-toggle {
+  display: inline-flex; gap: 2px; padding: 2px;
+  background: var(--surface-2); border-radius: 7px;
+}
+.view-toggle button {
+  border: none; background: none; cursor: pointer;
+  color: var(--text-dim); padding: 3px 10px; border-radius: 5px;
+  font-size: 11px; font-weight: 600;
+}
+.view-toggle button.active { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+
+.note-paper { background: var(--bg); margin: 0 -16px -14px; padding: 0 16px 14px; }
+.note-preview { padding: 18px 6px; font-size: 14px; line-height: 1.7; color: var(--text); }
+.note-preview h1 { font-size: 1.6em; font-weight: 700; color: var(--accent); margin: .6em 0 .4em; }
+.note-preview h2 { font-size: 1.3em; font-weight: 700; margin: .9em 0 .35em; }
+.note-preview h3 { font-size: 1.12em; font-weight: 600; margin: .9em 0 .3em; }
+.note-preview p { margin: .55em 0; }
+.note-preview ul, .note-preview ol { margin: .5em 0 .5em 1.35em; }
+.note-preview li { margin: .2em 0; }
+.note-preview a { color: var(--accent); text-decoration: underline; }
+.note-preview code { font-family: var(--mono); font-size: .9em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+.note-preview pre { background: var(--surface-2); padding: 12px 14px; border-radius: 8px; overflow-x: auto; margin: .7em 0; }
+.note-preview pre code { background: none; padding: 0; }
+.note-preview blockquote {
+  border-left: 3px solid var(--line); padding-left: 12px; margin: .7em 0;
+  color: var(--text-dim); font-style: italic;
+}
+.note-preview table { border-collapse: collapse; margin: .7em 0; }
+.note-preview th, .note-preview td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; }
+.note-preview hr { border: none; border-top: 1px solid var(--line); margin: 1.1em 0; }
+.note-preview img { max-width: 100%; }
 .collapse {
   border: none; background: none; color: var(--text-dim);
   cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px;
@@ -360,6 +430,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   cursor: pointer; font-size: 12px; padding: 2px 4px;
 }
 .text-button:hover { color: var(--accent); }
+.text-button.on { color: var(--accent); }
 
 .primary-button {
   border: none; border-radius: 8px; padding: 7px 14px; cursor: pointer;

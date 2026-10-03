@@ -1,9 +1,11 @@
 import { useMemo, type FormEvent } from "react";
 import type { Note as SharedNote, Project as SharedProject, Task as SharedTask } from "@ascend/shared";
-import { X } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
 import { Properties } from "./notes/Properties";
+import { NoteStatus, type NoteView } from "./notes/NoteTabs";
+import { renderMarkdown } from "./panels/markdown";
 import type { TaskToggle } from "./decorations";
+import type { SaveState } from "./App";
 
 /**
  * The widgets a Stage 1 Realm page is made of. Each is a plain component: the
@@ -13,69 +15,60 @@ import type { TaskToggle } from "./decorations";
 
 // ---------------------------------------------------------------- the note
 
-function breadcrumb(path: string): string | null {
-  const parts = path.split("/");
-  if (parts.length < 3) return null;
-  return parts.slice(1, -1).map((part) => part.replace(/\.md$/, "")).join(" / ");
-}
-
 export function NotesWidget({
-  tabs, pins, selectedPath, note, draft, onSelect, onClose, onChange, onAction, emptyAction,
+  selectedPath, note, draft, saveState, view, pinned,
+  onChange, onAction, onView, onPin, emptyAction,
 }: {
-  tabs: string[];
-  pins: string[];
   selectedPath: string | null;
   note: SharedNote;
   draft: string;
-  onSelect: (path: string) => void;
-  onClose: (path: string) => void;
+  saveState: SaveState;
+  view: NoteView;
+  pinned: boolean;
   onChange: (value: string) => void;
   onAction: (change: TaskToggle) => void;
+  onView: (next: NoteView) => void;
+  onPin: () => void;
   emptyAction: () => void;
 }) {
-  const crumb = selectedPath ? breadcrumb(selectedPath) : null;
-  const unpinned = tabs.filter((path) => !pins.includes(path));
+  // Preview is a read, so it is rebuilt only when the text or the mode changes.
+  const preview = useMemo(
+    () => (view === "preview" ? renderMarkdown(draft) : ""),
+    [draft, view],
+  );
+
+  if (!selectedPath) {
+    return (
+      <div className="empty-state">
+        <p>Nothing open. Pick a note on the left, or start a new one.</p>
+        <button className="primary-button" onClick={emptyAction} type="button">New note</button>
+      </div>
+    );
+  }
 
   return (
     <>
-      <div className="note-tabs" role="tablist">
-        {pins.map((pin) => (
-          <button
-            key={`pin-${pin}`}
-            role="tab"
-            aria-selected={selectedPath === pin}
-            className={`note-tab pinned ${selectedPath === pin ? "active" : ""}`}
-            onClick={() => onSelect(pin)}
-            title={`${pin} — pinned`}
-            type="button"
-          >
-            {pin.split("/").pop()?.replace(/\.md$/, "")}
-          </button>
-        ))}
-        {unpinned.map((path) => (
-          <span key={path} className={`note-tab ${selectedPath === path ? "active" : ""}`}>
-            <button role="tab" aria-selected={selectedPath === path} onClick={() => onSelect(path)} title={path} type="button">
-              {path.split("/").pop()?.replace(/\.md$/, "")}
-            </button>
-            <button className="tab-close" onClick={() => onClose(path)} aria-label={`Close ${path}`} type="button">
-              <X className="w-3 h-3" />
-            </button>
-          </span>
-        ))}
+      <NoteStatus
+        path={selectedPath}
+        content={draft}
+        saveState={saveState}
+        view={view}
+        onView={onView}
+        onPin={onPin}
+        pinned={pinned}
+      />
+      <div className="note-paper">
+        {view === "raw" ? (
+          <>
+            <Properties content={draft} />
+            <NoteEditor content={draft} onChange={onChange} onAction={onAction} />
+          </>
+        ) : (
+          // The preview is read-only, and `renderMarkdown` escapes everything
+          // before adding any markup — the vault holds captured web content too.
+          <div className="note-preview" dangerouslySetInnerHTML={{ __html: preview }} />
+        )}
       </div>
-
-      {selectedPath ? (
-        <>
-          {crumb && <div className="crumb">{crumb} <strong>{note.title}</strong></div>}
-          <Properties content={draft} />
-          <NoteEditor content={draft} onChange={onChange} onAction={onAction} />
-        </>
-      ) : (
-        <div className="empty-state">
-          <p>Nothing open. Pick a note on the left, or start a new one.</p>
-          <button className="primary-button" onClick={emptyAction} type="button">New note</button>
-        </div>
-      )}
     </>
   );
 }

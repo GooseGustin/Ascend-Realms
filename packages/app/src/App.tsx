@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import type { Note as SharedNote, Project as SharedProject, Realm as SharedRealm, Task as SharedTask } from "@ascend/shared";
 import { api } from "./api";
 import { isDotfileNote, RealmTabs, Widget, widgetsFor, type Span } from "./layout";
+import { NoteTabs, type NoteView } from "./notes/NoteTabs";
 import { FileExplorer } from "./explorer/FileExplorer";
 import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
@@ -22,6 +23,9 @@ const EMPTY_NOTE: SharedNote = {
   updated_at: "",
 };
 
+/** What the status row reports about the open note. */
+export type SaveState = "saved" | "saving" | "unsaved";
+
 export function App() {
   const [realms, setRealms] = useState<SharedRealm[]>([]);
   const [files, setFiles] = useState<string[]>([]);
@@ -40,6 +44,17 @@ export function App() {
   const [creatingRealm, setCreatingRealm] = useState(false);
   const [status, setStatus] = useState({ ok: false, port: 0, gitState: "unavailable" });
   const [inboxCount, setInboxCount] = useState(0);
+  const [saveState, setSaveState] = useState<SaveState>("saved");
+  /**
+   * Preview or Raw, remembered per note. A reference note wants to stay
+   * rendered and a note being written wants to stay in the editor, and the
+   * choice belongs to the note rather than to the widget.
+   */
+  const [noteViews, setNoteViews] = useState<Record<string, NoteView>>({});
+  /** What is on disk for the open note, so a draft can be told apart from it. */
+  const savedContent = useRef<{ path: string | null; content: string }>({ path: null, content: "" });
+  /** The latest keystroke, readable by the debounce without re-arming it. */
+  const pendingDraft = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,14 +82,42 @@ export function App() {
     });
   }, []);
 
+  /**
+   * Typing was never written anywhere: `saveNote` was reached only by ticking a
+   * checkbox, so a note could be typed into at length and lost on the next
+   * navigation. The draft is flushed on a short idle, and again whenever the
+   * user leaves — switching note, switching Realm, closing a tab, or leaving
+   * the tab entirely. The status row reports which of the three states it is in.
+   */
+  const flushDraft = useCallback(async () => {
+    const { path, content } = savedContent.current;
+    if (path === null || pendingDraft.current === null || pendingDraft.current === content) return;
+    const next = pendingDraft.current;
+    setSaveState("saving");
+    try {
+      await api.saveNote(path, next);
+      // Only the text that was actually written becomes the new baseline; the
+      // user may have typed on while the request was in flight.
+      savedContent.current = { path, content: next };
+      setSaveState(pendingDraft.current === next ? "saved" : "unsaved");
+    } catch {
+      setSaveState("unsaved");
+      setError("Unable to save note");
+    }
+  }, []);
+
   const openNote = useCallback(async (path: string) => {
+    await flushDraft();
     const owner = path.split("/")[0] ?? "Core";
     openTab(path, owner);
     setSelectedPath(path);
     const next = await api.notes(path);
     setNote(next);
     setDraft(next.content);
-  }, [openTab]);
+    pendingDraft.current = next.content;
+    savedContent.current = { path, content: next.content };
+    setSaveState("saved");
+  }, [openTab, flushDraft]);
 
   const load = useCallback(async (nextRealm: string, keepPath: string | null) => {
     setLoading(true);
@@ -134,14 +177,35 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    pendingDraft.current = draft;
+    if (selectedPath === null || draft === savedContent.current.content) return;
+    setSaveState("unsaved");
+    const timer = window.setTimeout(() => void flushDraft(), 700);
+    return () => window.clearTimeout(timer);
+  }, [draft, selectedPath, flushDraft]);
+
+  // Leaving the tab is the last chance to write; the Service may not see this
+  // window again for hours.
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") void flushDraft(); };
+    window.addEventListener("blur", onHide);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("blur", onHide);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, [flushDraft]);
+
+  useEffect(() => {
     const onFocus = () => {
-      void api.rescan()
+      void flushDraft()
+        .then(() => api.rescan())
         .then((result) => (result.changed > 0 || result.removed > 0 ? load(selectedRealm, selectedPath) : undefined))
         .catch(() => undefined);
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [load, selectedRealm, selectedPath]);
+  }, [load, selectedRealm, selectedPath, flushDraft]);
 
   const refreshTasks = useCallback(async (forRealm: string) => {
     const [taskData, yesterdayData] = await Promise.all([
@@ -172,6 +236,9 @@ export function App() {
   const persistToggle = (path: string, change: { content: string; line: number; done: boolean }) =>
     void guard(async () => {
       await api.saveNote(path, change.content);
+      pendingDraft.current = change.content;
+      savedContent.current = { path, content: change.content };
+      setSaveState("saved");
       await api.completeLine(path, change.line, change.done);
       await load(selectedRealm, path);
     }, "Unable to save note");
@@ -230,11 +297,14 @@ export function App() {
     const remaining = (openTabs[selectedRealm] ?? []).filter((item) => item !== path);
     const next = remaining.at(-1) ?? pins.at(-1);
     if (next) void openNote(next);
-    else {
+    else void flushDraft().then(() => {
       setSelectedPath(null);
       setNote(EMPTY_NOTE);
       setDraft("");
-    }
+      pendingDraft.current = null;
+      savedContent.current = { path: null, content: "" };
+      setSaveState("saved");
+    });
   };
 
   const togglePin = () => {
@@ -248,33 +318,47 @@ export function App() {
 
   const renderWidget = (id: string, span: Span, open: boolean) => {
     switch (id) {
-      case "notes":
+      case "notes": {
+        // A Daily Note opens rendered: it is read far more often than edited.
+        // Anything else opens in the editor, which is where work happens.
+        const view: NoteView = (selectedPath ? noteViews[selectedPath] : undefined)
+          ?? (selectedPath?.startsWith("Core/Daily/") ? "preview" : "raw");
         return (
           <Widget
             key={id}
             title="Notes"
             span={span}
             defaultOpen={open}
-            action={selectedPath ? (
-              <button className="text-button" onClick={togglePin} type="button">
-                {pins.includes(selectedPath) ? "Unpin" : "Pin"}
-              </button>
-            ) : undefined}
+            head={({ open: isOpen, toggle }) => (
+              <NoteTabs
+                tabs={openTabs[selectedRealm] ?? []}
+                pins={pins}
+                selectedPath={selectedPath}
+                title={note.title}
+                open={isOpen}
+                onSelect={(path) => void openNote(path)}
+                onClose={closeTab}
+                onToggle={toggle}
+                onNew={() => createNote()}
+              />
+            )}
           >
             <NotesWidget
-              tabs={openTabs[selectedRealm] ?? []}
-              pins={pins}
               selectedPath={selectedPath}
               note={note}
               draft={draft}
-              onSelect={(path) => void openNote(path)}
-              onClose={closeTab}
+              saveState={saveState}
+              view={view}
+              pinned={selectedPath ? pins.includes(selectedPath) : false}
               onChange={setDraft}
               onAction={(change) => selectedPath && persistToggle(selectedPath, change)}
+              onView={(next) => selectedPath && setNoteViews((current) => ({ ...current, [selectedPath]: next }))}
+              onPin={togglePin}
               emptyAction={createNote}
             />
           </Widget>
         );
+      }
       case "task-pool":
         return (
           <Widget
