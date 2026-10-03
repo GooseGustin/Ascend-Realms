@@ -30,8 +30,14 @@ function stateOf(box: string): TaskState {
   return "open";
 }
 
-/** True when any cursor or selection touches this range's line. */
-function nearCursor(state: EditorState, from: number, to: number): boolean {
+/**
+ * True when any cursor or selection touches this range's line — and only while
+ * the editor has focus. Without the focus test the cursor sits at position 0 on
+ * load, which is inside the frontmatter, so a note opened and not yet clicked
+ * would show its raw `---` block. An unfocused editor is a rendered document.
+ */
+function nearCursor(state: EditorState, from: number, to: number, focused: boolean): boolean {
+  if (!focused) return false;
   const fromLine = state.doc.lineAt(from);
   const toLine = state.doc.lineAt(to);
   return state.selection.ranges.some(
@@ -103,12 +109,12 @@ class CarriedWidget extends WidgetType {
   }
 }
 
-function markNodeSyntax(node: SyntaxNode, state: EditorState, decorations: Range<Decoration>[]): void {
+function markNodeSyntax(node: SyntaxNode, state: EditorState, decorations: Range<Decoration>[], focused: boolean): void {
   // Marks are the punctuation Markdown uses to mean something: #, **, _, ~~.
   // Hidden while the cursor is elsewhere; shown the moment you go to edit.
   const hides = ["HeaderMark", "EmphasisMark", "StrikethroughMark", "CodeMark", "QuoteMark"];
   if (!hides.includes(node.name)) return;
-  if (nearCursor(state, node.from, node.to)) return;
+  if (nearCursor(state, node.from, node.to, focused)) return;
 
   const trailing = state.doc.sliceString(node.to, node.to + 1) === " " ? 1 : 0;
   const to = node.name === "HeaderMark" || node.name === "QuoteMark" ? node.to + trailing : node.to;
@@ -135,9 +141,10 @@ function lineDecorations(
   state: EditorState,
   decorations: Range<Decoration>[],
   toggle: (line: number) => void,
+  focused: boolean,
 ): void {
   const frontmatter = frontmatterRange(state);
-  if (frontmatter && !nearCursor(state, frontmatter.from, frontmatter.to)) {
+  if (frontmatter && !nearCursor(state, frontmatter.from, frontmatter.to, focused)) {
     const after = state.doc.lineAt(frontmatter.to).number;
     const trailing = after < state.doc.lines && state.doc.line(after + 1).text.trim() === ""
       ? state.doc.line(after + 1).to
@@ -148,9 +155,9 @@ function lineDecorations(
   for (let number = 1; number <= state.doc.lines; number += 1) {
     const line = state.doc.line(number);
     if (frontmatter && line.from >= frontmatter.from && line.to <= frontmatter.to
-        && !nearCursor(state, frontmatter.from, frontmatter.to)) continue;
+        && !nearCursor(state, frontmatter.from, frontmatter.to, focused)) continue;
     const text = line.text;
-    const onCursor = nearCursor(state, line.from, line.to);
+    const onCursor = nearCursor(state, line.from, line.to, focused);
 
     const task = text.match(TASK_LINE);
     if (task) {
@@ -192,14 +199,15 @@ function lineDecorations(
 
 function build(view: EditorView, toggle: (line: number) => void): DecorationSet {
   const { state } = view;
+  const focused = view.hasFocus;
   const decorations: Range<Decoration>[] = [];
 
   syntaxTree(state).iterate({
     enter: (node) => {
-      markNodeSyntax(node.node, state, decorations);
+      markNodeSyntax(node.node, state, decorations, focused);
     },
   });
-  lineDecorations(state, decorations, toggle);
+  lineDecorations(state, decorations, toggle, focused);
 
   decorations.sort((a, b) => a.from - b.from || a.to - b.to);
   const builder = new RangeSetBuilder<Decoration>();
@@ -244,7 +252,7 @@ export function livePreview(onAction?: (change: TaskToggle) => void): Extension 
       }
 
       update(update: ViewUpdate): void {
-        if (update.docChanged || update.selectionSet || update.viewportChanged) {
+        if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged) {
           this.decorations = build(update.view, (line) => toggleTaskLine(update.view, line, onAction));
         }
       }

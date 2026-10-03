@@ -7,8 +7,11 @@ import { ChevronDown, ChevronRight, Hash } from "lucide-react";
  * is the part of its notes widget worth having: the raw block is machine
  * configuration, and reading it as prose is what made it render as a heading.
  *
- * Editing still happens in the note — put the cursor in the block and the
- * frontmatter reappears. This is a read of it, not a second way to write it.
+ * This is a read of frontmatter, not a second way to write it. The block is
+ * still editable in the note, but only by navigating into the collapsed range
+ * with the keyboard — there is nothing to click, because the decoration hides
+ * it. Making this strip focus the editor inside the block is the obvious next
+ * step and is not done.
  */
 
 interface Property {
@@ -66,8 +69,10 @@ export function Properties({ content }: { content: string }) {
         <Hash className="w-3 h-3" />
         <span className="font-mono">
           {open
-            ? `${properties.length} propert${properties.length === 1 ? "y" : "ies"}`
-            : headline.map((property) => property.key).join(" · ") || `${properties.length} properties`}
+            ? `${properties.length} ${properties.length === 1 ? "property" : "properties"}`
+            : headline.length > 0
+              ? headline.map((property) => property.key).join(" · ")
+              : shown.map((property) => property.key).join(" · ")}
         </span>
       </button>
 
