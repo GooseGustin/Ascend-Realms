@@ -109,10 +109,16 @@ Steward's knowledge base made visible. Then the Realm's own folder tree — nest
 bottom. Folders reveal file-plus, folder-plus and overflow buttons on hover.
 
 *For us:* the tree is already ported. Add the workspace header, the standing-context section, the
-Inbox count and the hover actions. **The overflow menu is dropped**, not deferred: with Move absent
-its only entries would be New note and New folder, which are already the two visible buttons beside
-it. An overflow that repeats the row above it is worse than no overflow. It comes back the day the
-Service has a move route.
+Inbox count and the hover actions. The overflow menu was dropped in P3 — with Move absent its only
+entries would have been New note and New folder, already the two buttons beside it — and **came
+back** once the Service grew `/api/move` and `/api/copy`. It carries **Move to…** and **Copy to…**,
+which share one destination picker, since the only difference between them is the verb and whether
+the original stays.
+
+Neither rewrites links in other notes. A relative link that breaks is visible and fixable; a silent
+rewrite of twenty notes is neither, and belongs to its own decision with its own undo story. A copy
+does get a fresh frontmatter `id`, because two notes answering to one id is the ambiguity the id
+exists to prevent.
 
 Folder-plus creates the folder by creating its `index.md`, because a Markdown vault has no empty
 folders — the same shape ADR-0021 gives a project.

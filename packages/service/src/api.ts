@@ -16,6 +16,7 @@ import {
   updateTask,
 } from "./vault.js";
 import { carryTask, completeTask, deferTask, hasOpenChildren } from "./tasks.js";
+import { copyEntry, moveEntry } from "./relocate.js";
 import {
   countIndexedNotes,
   forgetNote,
@@ -25,6 +26,7 @@ import {
   queryRealms,
   queryTasks,
   reindexNote,
+  rebuildIndex,
   scanVault,
   searchIndexedNotes,
 } from "./indexer.js";
@@ -257,6 +259,33 @@ export async function handleRequest(request: Request, context: RequestContext): 
     // filesystem change notifications.
     if (url.pathname === "/api/reindex" || url.pathname === "/api/rescan") {
       const result = await scanVault(context.database, context.vault);
+      return sendJson({ ok: true, ...result }, {}, request, port);
+    }
+
+    /**
+     * Moving and copying. The index is keyed by path, so both rebuild it rather
+     * than patching rows — the cache is derived and cheap to rebuild, and a
+     * half-updated index is worse than a slow one.
+     */
+    if ((url.pathname === "/api/move" || url.pathname === "/api/copy") && request.method === "POST") {
+      const body = await readBody<{ source?: string; destination?: string }>(request);
+      if (!body.source || typeof body.destination !== "string") {
+        return sendError("A source and a destination folder are required", 400, undefined, request, port);
+      }
+      const relocate = url.pathname === "/api/move" ? moveEntry : copyEntry;
+      const result = await relocate(context.vault, body.source, body.destination);
+      await rebuildIndex(context.database, context.vault);
+      return sendJson({ ok: true, ...result }, {}, request, port);
+    }
+
+    /**
+     * The cache reset. It deletes only what `.ascend/` holds — SQLite, the FTS
+     * index, the checklist index, the Tab Log — and rebuilds it from the notes.
+     * Not one Markdown file is touched, which is the whole point: the cache is
+     * derived, so throwing it away can only cost time.
+     */
+    if (url.pathname === "/api/reset-cache" && request.method === "POST") {
+      const result = await rebuildIndex(context.database, context.vault);
       return sendJson({ ok: true, ...result }, {}, request, port);
     }
 

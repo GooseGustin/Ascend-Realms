@@ -94,6 +94,17 @@ export const api = {
     });
   },
   projects: (realm: string) => request<{ projects: Project[] }>(withRealm("/api/projects", realm)),
+  /** Move and copy take the same shape; only the verb and the original differ. */
+  move: (source: string, destination: string) => request<{ ok: true; from: string; to: string }>("/api/move", {
+    method: "POST",
+    body: JSON.stringify({ source, destination }),
+  }),
+  copy: (source: string, destination: string) => request<{ ok: true; from: string; to: string }>("/api/copy", {
+    method: "POST",
+    body: JSON.stringify({ source, destination }),
+  }),
+  /** Throws away the SQLite cache and rebuilds it from the notes. */
+  resetCache: () => request<{ ok: true; notes: number; tasks: number }>("/api/reset-cache", { method: "POST" }),
   createProject: (realm: string, name: string) => request<Project>("/api/projects", {
     method: "POST",
     body: JSON.stringify({ realm, name }),

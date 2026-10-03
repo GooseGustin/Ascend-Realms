@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { copyEntry, moveEntry } from "../src/relocate.js";
+
+/**
+ * Moving and copying touch the user's own notes, so the cases that matter here
+ * are the ones where getting it wrong loses work: escaping the vault, moving a
+ * folder into itself, overwriting a note that is already there, and duplicating
+ * the identity two notes must not share.
+ */
+
+let vault: string;
+
+async function write(relative: string, contents: string): Promise<void> {
+  const target = path.join(vault, relative);
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, contents, "utf8");
+}
+
+const exists = (relative: string) =>
+  stat(path.join(vault, relative)).then(() => true, () => false);
+
+const read = (relative: string) => readFile(path.join(vault, relative), "utf8");
+
+beforeEach(async () => {
+  vault = await mkdtemp(path.join(tmpdir(), "ascend-relocate-"));
+  await write("Coding/Tasks.md", "---\nid: aaa\ncreated: 2026-01-01T00:00:00.000Z\n---\n\n- [ ] One\n");
+  await write("Coding/Projects/alpha/index.md", "---\nid: bbb\ncreated: 2026-01-01T00:00:00.000Z\n---\n\n# Alpha\n");
+  await write("Coding/Projects/alpha/notes.md", "---\nid: ccc\ncreated: 2026-01-01T00:00:00.000Z\n---\n\nNotes\n");
+  await mkdir(path.join(vault, "Writing"), { recursive: true });
+});
+
+afterEach(async () => {
+  await rm(vault, { recursive: true, force: true });
+});
+
+describe("moving", () => {
+  it("moves a note into another folder", async () => {
+    const result = await moveEntry(vault, "Coding/Tasks.md", "Writing");
+
+    expect(result.to).toBe("Writing/Tasks.md");
+    expect(await exists("Coding/Tasks.md")).toBe(false);
+    expect(await read("Writing/Tasks.md")).toContain("- [ ] One");
+  });
+
+  it("moves a whole folder", async () => {
+    await moveEntry(vault, "Coding/Projects/alpha", "Writing");
+
+    expect(await exists("Coding/Projects/alpha")).toBe(false);
+    expect(await read("Writing/alpha/notes.md")).toContain("Notes");
+  });
+
+  it("never overwrites a note already at the destination", async () => {
+    await write("Writing/Tasks.md", "Do not lose me");
+
+    const result = await moveEntry(vault, "Coding/Tasks.md", "Writing");
+
+    expect(result.to).toBe("Writing/Tasks 2.md");
+    expect(await read("Writing/Tasks.md")).toBe("Do not lose me");
+  });
+
+  it("refuses to move a folder inside itself", async () => {
+    await expect(moveEntry(vault, "Coding/Projects", "Coding/Projects/alpha"))
+      .rejects.toThrow(/inside itself/);
+    expect(await exists("Coding/Projects/alpha/index.md")).toBe(true);
+  });
+
+  it("refuses to leave the vault", async () => {
+    await expect(moveEntry(vault, "Coding/Tasks.md", "../elsewhere"))
+      .rejects.toThrow(/outside the vault/);
+  });
+
+  it("refuses to move a Realm or its configuration", async () => {
+    await expect(moveEntry(vault, "Coding", "Writing")).rejects.toThrow(/Realm/);
+    await write("Coding/.realm.md", "---\nrealm: Coding\n---\n");
+    await expect(moveEntry(vault, "Coding/.realm.md", "Writing")).rejects.toThrow(/configuration/);
+  });
+
+  it("reports a source that is gone rather than creating one", async () => {
+    await expect(moveEntry(vault, "Coding/Missing.md", "Writing")).rejects.toThrow(/no longer exists/);
+  });
+});
+
+describe("copying", () => {
+  it("leaves the original where it was", async () => {
+    const result = await copyEntry(vault, "Coding/Tasks.md", "Writing");
+
+    expect(result.to).toBe("Writing/Tasks.md");
+    expect(await exists("Coding/Tasks.md")).toBe(true);
+    expect(await read("Writing/Tasks.md")).toContain("- [ ] One");
+  });
+
+  it("gives the copy its own identity", async () => {
+    await copyEntry(vault, "Coding/Tasks.md", "Writing");
+
+    const original = await read("Coding/Tasks.md");
+    const copy = await read("Writing/Tasks.md");
+    expect(original).toContain("id: aaa");
+    // Two notes answering to one id is the ambiguity the id exists to prevent.
+    expect(copy).not.toContain("id: aaa");
+    expect(copy).toMatch(/^id: [0-9a-f-]{36}$/m);
+    expect(copy).toContain("- [ ] One");
+  });
+
+  it("re-identifies every note in a copied folder", async () => {
+    await copyEntry(vault, "Coding/Projects/alpha", "Writing");
+
+    const index = await read("Writing/alpha/index.md");
+    const notes = await read("Writing/alpha/notes.md");
+    expect(index).not.toContain("id: bbb");
+    expect(notes).not.toContain("id: ccc");
+    expect(await read("Coding/Projects/alpha/index.md")).toContain("id: bbb");
+  });
+
+  it("copies alongside rather than over an existing name", async () => {
+    await write("Writing/Tasks.md", "Do not lose me");
+
+    const result = await copyEntry(vault, "Coding/Tasks.md", "Writing");
+
+    expect(result.to).toBe("Writing/Tasks 2.md");
+    expect(await read("Writing/Tasks.md")).toBe("Do not lose me");
+  });
+});

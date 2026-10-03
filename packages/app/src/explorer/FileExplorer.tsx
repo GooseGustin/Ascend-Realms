@@ -1,21 +1,25 @@
-import { useMemo, useState } from "react";
 import {
   Calendar,
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   FilePlus,
   FileText,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   Inbox,
+  MoreHorizontal,
   Plus,
   SlidersHorizontal,
   Sparkles,
   Target,
   User,
 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { RelocateMode } from "./DestinationPicker";
 
 /**
  * The file explorer, ported from the AI Studio prototype (ADR-0027).
@@ -46,6 +50,64 @@ const STANDING_CONTEXT: Array<{ file: string; icon: React.ReactNode }> = [
 ];
 
 const STANDING_FILES = new Set(STANDING_CONTEXT.map((entry) => `Core/${entry.file}`));
+
+/**
+ * Move and Copy, behind a ⋯. The menu was dropped in P3 because without a move
+ * route its only entries duplicated the two buttons beside it; now that the
+ * Service has one, it carries what cannot be a button on every row.
+ */
+function Overflow({ target, onRelocate }: {
+  target: string;
+  onRelocate: (mode: RelocateMode, source: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const holder = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: MouseEvent) => {
+      if (!holder.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    window.addEventListener("mousedown", dismiss);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", dismiss);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const choose = (mode: RelocateMode) => {
+    setOpen(false);
+    onRelocate(mode, target);
+  };
+
+  return (
+    <span className="overflow" ref={holder}>
+      <button
+        onClick={(event) => { event.stopPropagation(); setOpen((value) => !value); }}
+        title={`More for ${target.split("/").pop()}`}
+        aria-label="More actions"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        type="button"
+        className="p-1 rounded text-[var(--ink-dim)] hover:text-[var(--accent)] cursor-pointer"
+      >
+        <MoreHorizontal className="w-3 h-3" />
+      </button>
+      {open && (
+        <div className="overflow-menu" role="menu">
+          <button role="menuitem" onClick={() => choose("move")} type="button">
+            <FolderInput className="w-3.5 h-3.5" /> Move to…
+          </button>
+          <button role="menuitem" onClick={() => choose("copy")} type="button">
+            <Copy className="w-3.5 h-3.5" /> Copy to…
+          </button>
+        </div>
+      )}
+    </span>
+  );
+}
 
 export interface ExplorerNode {
   name: string;
@@ -140,13 +202,14 @@ function Row({ icon, text, active, depth, onClick, action, badge, mono }: {
   );
 }
 
-function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder }: {
+function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder, onRelocate }: {
   node: ExplorerNode;
   depth: number;
   selected: string | null;
   onSelect: (path: string) => void;
   onNewNote: (folder: string) => void;
   onNewFolder: (folder: string) => void;
+  onRelocate: (mode: RelocateMode, source: string) => void;
 }) {
   const [open, setOpen] = useState(true);
   const isFolder = node.children.length > 0;
@@ -159,6 +222,7 @@ function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder }: {
         text={label(node.name)}
         active={selected === node.path}
         onClick={() => onSelect(node.path)}
+        action={<Overflow target={node.path} onRelocate={onRelocate} />}
       />
     );
   }
@@ -200,6 +264,7 @@ function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder }: {
             >
               <FolderPlus className="w-3 h-3" />
             </button>
+            <Overflow target={node.path} onRelocate={onRelocate} />
           </>
         }
       />
@@ -212,6 +277,7 @@ function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder }: {
           onSelect={onSelect}
           onNewNote={onNewNote}
           onNewFolder={onNewFolder}
+          onRelocate={onRelocate}
         />
       ))}
     </div>
@@ -287,7 +353,7 @@ function WorkspaceHeader({ realm, purpose }: { realm: string; purpose: string | 
   );
 }
 
-export function FileExplorer({ realm, purpose, files, selected, inboxCount, loading, onSelect, onNewNote, onNewFolder }: {
+export function FileExplorer({ realm, purpose, files, selected, inboxCount, loading, onSelect, onNewNote, onNewFolder, onRelocate }: {
   realm: string;
   purpose?: string | undefined;
   files: string[];
@@ -297,6 +363,7 @@ export function FileExplorer({ realm, purpose, files, selected, inboxCount, load
   onSelect: (path: string) => void;
   onNewNote: (folder: string) => void;
   onNewFolder: (folder: string) => void;
+  onRelocate: (mode: RelocateMode, source: string) => void;
 }) {
   const tree = useMemo(() => buildTree(files, realm), [files, realm]);
   const isCore = realm === "Core";
@@ -388,6 +455,7 @@ export function FileExplorer({ realm, purpose, files, selected, inboxCount, load
               onSelect={onSelect}
               onNewNote={onNewNote}
               onNewFolder={onNewFolder}
+              onRelocate={onRelocate}
             />
           ))
         )}

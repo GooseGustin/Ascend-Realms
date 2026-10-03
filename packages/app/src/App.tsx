@@ -5,6 +5,7 @@ import { isDotfileNote, RealmTabs, Widget, widgetsFor, type Span } from "./layou
 import { NoteTabs, type NoteView } from "./notes/NoteTabs";
 import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
 import { FileExplorer } from "./explorer/FileExplorer";
+import { DestinationPicker, type RelocateMode, type RelocateRequest } from "./explorer/DestinationPicker";
 import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
 import {
@@ -52,6 +53,7 @@ export function App() {
   const [noteViews, setNoteViews] = useState<Record<string, NoteView>>({});
   /** DESIGN.md §5: the Pool shows top-level lines by default. */
   const [flatPool, setFlatPool] = useState(false);
+  const [relocating, setRelocating] = useState<RelocateRequest | null>(null);
   /** What is on disk for the open note, so a draft can be told apart from it. */
   const savedContent = useRef<{ path: string | null; content: string }>({ path: null, content: "" });
   /** The latest keystroke, readable by the debounce without re-arming it. */
@@ -278,6 +280,22 @@ export function App() {
     await load(selectedRealm, created.path);
   }, "Unable to create folder");
 
+  /**
+   * Moving rewrites where a note lives, and `path` is authoritative (ADR-0021),
+   * so the whole workspace reloads afterwards rather than the row being patched
+   * in place. A moved note that was open follows the move; a copy does not steal
+   * focus from the original.
+   */
+  const relocate = (mode: RelocateMode, source: string, destination: string) =>
+    void guard(async () => {
+      const result = mode === "move"
+        ? await api.move(source, destination)
+        : await api.copy(source, destination);
+      setRelocating(null);
+      const following = mode === "move" && selectedPath === source ? result.to : selectedPath;
+      await load(selectedRealm, following);
+    }, mode === "move" ? "Unable to move that" : "Unable to copy that");
+
   const createTask = (event: FormEvent) => {
     event.preventDefault();
     const text = taskText.trim();
@@ -455,6 +473,16 @@ export function App() {
         onCreate={() => setCreatingRealm(true)}
       />
 
+      {relocating && (
+        <DestinationPicker
+          request={relocating}
+          files={files}
+          realms={realms.map((item) => item.path)}
+          onCancel={() => setRelocating(null)}
+          onConfirm={(destination) => relocate(relocating.mode, relocating.source, destination)}
+        />
+      )}
+
       <div className="workspace">
         <FileExplorer
           realm={selectedRealm}
@@ -466,6 +494,7 @@ export function App() {
           onSelect={(path) => void openNote(path)}
           onNewNote={createNote}
           onNewFolder={createFolder}
+          onRelocate={(mode, source) => setRelocating({ mode, source })}
         />
 
         <main className="page">
