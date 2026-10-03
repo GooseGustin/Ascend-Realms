@@ -104,8 +104,9 @@ A **workspace header** carrying the Realm's name and, beneath it, its `purpose` 
 Then `Inbox.md` with a **count badge** of untriaged items. Then `Daily/` and `Sessions/` as
 collapsible dated groups, newest first. Then a **STANDING CONTEXT** section — `Presets.md`,
 `Profile.md`, `Schedule.md`, `Goals.md`, `Welcome.md`, each with its own icon — which is the
-Steward's knowledge base made visible. Then the Realm's own folder tree, and `+ New Note` pinned at
-the bottom. Folders reveal file-plus, folder-plus and overflow buttons on hover.
+Steward's knowledge base made visible. Then the Realm's own folder tree — nesting to arbitrary depth,
+`Projects/local-first-architecture/folder-1/folder-1-1/index` — and `+ New Note` pinned at the
+bottom. Folders reveal file-plus, folder-plus and overflow buttons on hover.
 
 *For us:* the tree is already ported. Add the workspace header, the standing-context section, the
 Inbox count and the hover actions. The overflow menu stays without Move until the Service has a
@@ -116,6 +117,10 @@ route for it.
 Tabs with per-type icons, a pin, `+` for a new tab, and a collapse chevron. Under them a **status
 row**: the note's path on the left; on the right `19 lines`, `151 words`, `Saved`, and the
 **Preview / Raw** toggle, remembered per note. Below that, the note on pale paper.
+
+The status row shows the note's **full vault path**, not its filename —
+`Writing/Projects/local-first-architecture/file-1.md` — which is what makes a note called `index`
+or `file-1` legible at a glance.
 
 *For us:* **the Preview/Raw toggle is adopted**, reversing the "one editing surface, no modes" rule
 this file used to carry — see §4. `Raw` is the CodeMirror editor we already have, live-preview
@@ -144,6 +149,14 @@ carry, defer, drop — plus a **carry-all**.
 Triage, Preview, Search, New Project, Dungeon, Steward. The rail collapses to a tab on the edge and
 expands on hover; the Triage button carries a count badge. **Steward** shows an *Assembled Prompt
 Context* expander above the conversation, naming the files it read.
+
+The **Dungeon panel** is specified further than §6 implies, and is worth recording now so Stage 2
+builds the right thing. It carries: a **SELECT FOCUS PRESET** row of named durations — `Deep (50m)`,
+`Mild (25m)`, `Hardcore (90m)`; a large mono countdown with a minutes field and `+5m` / `-5m`
+steppers; **Start Session** and **Done**; a red **Hard Blocked Sites** list; an **Soft Blocked
+Sites** list of removable chips with an add field, labelled *friction challenge*; and a **Penalty
+Phrase Deterrent**. That is `CONTEXT.md`'s Preset — allowlist, blocklist, hard and soft, and the
+phrase required to leave early — given a surface, and it matches ADR-0018's user-level Presets.
 
 *For us:* the panels are ported and need re-dressing in dark chrome. Steward is Stage 6 and Dungeon
 Stage 2, so those two keep their stage-gated placeholders.
