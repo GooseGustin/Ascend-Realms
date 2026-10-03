@@ -235,8 +235,8 @@ async function indexOneNote(
 
   deleteNoteRows(database, notePath);
   database.run(
-    `INSERT INTO notes (path, id, realm_id, title, frontmatter_json, tasks_enabled, mtime, hash)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO notes (path, id, realm_id, title, frontmatter_json, tasks_enabled, mtime, size, hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       notePath,
       uniqueIdFor(database, notePath, frontmatter.id),
@@ -245,6 +245,7 @@ async function indexOneNote(
       JSON.stringify(frontmatter),
       enabled ? 1 : 0,
       Math.floor(stats.mtimeMs),
+      stats.size,
       hashContent(content),
     ],
   );
@@ -309,9 +310,10 @@ export async function reindexNote(database: Database, vault: string, notePath: s
  */
 export async function scanVault(database: Database, vault: string): Promise<ScanResult> {
   const files = (await listMarkdownFiles(vault)).filter((file) => !isDotfileNote(file));
-  const known = new Map<string, number>();
-  for (const row of database.query("SELECT path, mtime FROM notes").all() as { path: string; mtime: number }[]) {
-    known.set(row.path, row.mtime);
+  const known = new Map<string, { mtime: number; size: number }>();
+  for (const row of database.query("SELECT path, mtime, size FROM notes").all() as
+      { path: string; mtime: number; size: number }[]) {
+    known.set(row.path, { mtime: row.mtime, size: row.size });
   }
 
   const realmIds = await indexRealms(database, vault);
@@ -324,7 +326,12 @@ export async function scanVault(database: Database, vault: string): Promise<Scan
     const stats = await stat(absolute).catch(() => undefined);
     if (!stats) continue;
     const mtime = Math.floor(stats.mtimeMs);
-    if (known.get(file) === mtime) {
+    // mtime alone was not enough. Two writes inside one filesystem tick share a
+    // timestamp, so an edit could be missed and the index left stale with
+    // nothing to notice it — and with no filesystem change notifications
+    // (CLAUDE.md) this scan is the only thing that would have caught it.
+    const seen = known.get(file);
+    if (seen !== undefined && seen.mtime === mtime && seen.size === stats.size) {
       const row = database
         .query("SELECT COUNT(*) AS count FROM tasks WHERE note_path = ?")
         .get(file) as { count?: number } | null;

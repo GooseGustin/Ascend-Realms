@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS notes (
   frontmatter_json TEXT,
   tasks_enabled    INTEGER NOT NULL DEFAULT 1,-- 0 when frontmatter says `tasks: false`
   mtime            INTEGER NOT NULL,          -- ms, for the rescan comparison
+  size             INTEGER NOT NULL DEFAULT 0,-- bytes; mtime alone is too coarse
   hash             TEXT NOT NULL              -- content hash, stale vs changed
 );
 CREATE INDEX IF NOT EXISTS idx_notes_realm ON notes(realm_id);
