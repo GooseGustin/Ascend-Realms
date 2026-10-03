@@ -109,8 +109,16 @@ Steward's knowledge base made visible. Then the Realm's own folder tree — nest
 bottom. Folders reveal file-plus, folder-plus and overflow buttons on hover.
 
 *For us:* the tree is already ported. Add the workspace header, the standing-context section, the
-Inbox count and the hover actions. The overflow menu stays without Move until the Service has a
-route for it.
+Inbox count and the hover actions. **The overflow menu is dropped**, not deferred: with Move absent
+its only entries would be New note and New folder, which are already the two visible buttons beside
+it. An overflow that repeats the row above it is worse than no overflow. It comes back the day the
+Service has a move route.
+
+Folder-plus creates the folder by creating its `index.md`, because a Markdown vault has no empty
+folders — the same shape ADR-0021 gives a project.
+
+The Inbox badge counts bullet lines in `Core/Inbox.md`: one capture is one bullet, and draining it
+into a Realm removes the line. The badge is absent at zero rather than showing a 0.
 
 ### Notes widget — `NotesWidget.tsx`
 

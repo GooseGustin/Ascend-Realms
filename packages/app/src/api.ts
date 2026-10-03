@@ -35,7 +35,7 @@ export const api = {
     "/api/handshake",
     { method: "POST" },
   ),
-  bootstrap: () => request<{ ok: true; vault: string; realms: Realm[]; files: string[] }>("/api/bootstrap"),
+  bootstrap: () => request<{ ok: true; vault: string; realms: Realm[]; files: string[]; inboxCount: number }>("/api/bootstrap"),
   status: () => request<{ ok: boolean; port: number; vault: string; environment: "development" | "production"; uptimeSeconds: number; gitState: string; indexCount: number }>("/api/status"),
   realms: () => request<{ realms: Realm[] }>("/api/realms"),
   createRealm: (name: string, purpose = "") => request<Realm>("/api/realm", {

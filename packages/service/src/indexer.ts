@@ -100,6 +100,14 @@ function indexTaskLines(database: Database, notePath: string, content: string): 
       ancestors.pop();
     }
     const parent = ancestors[ancestors.length - 1];
+    // `parent_block_id` holds the parent's *identity*, which is its block id when
+    // it has one and `path:line` when it does not — the same string `toTask`
+    // gives that parent as its `id`. Storing only the block id dropped the link
+    // for every task the user had not yet given a `^blockid`, which is most of
+    // them, and left the UI unable to draw the nesting it had just parsed.
+    const parentIdentity = parent
+      ? parent.blockId ?? `${notePath}:${parent.line}`
+      : null;
     const state = parsed.done ? "done" : parsed.deferred ? "deferred" : "open";
     database.run(
       `INSERT INTO tasks (block_id, note_path, parent_block_id, level, role, text, state, reminder_time, carried_count, line_no)
@@ -107,7 +115,7 @@ function indexTaskLines(database: Database, notePath: string, content: string): 
       [
         parsed.blockId ?? null,
         notePath,
-        parent?.blockId ?? null,
+        parentIdentity,
         Math.min(ancestors.length, MAX_TASK_LEVEL),
         role,
         parsed.text,

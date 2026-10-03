@@ -45,9 +45,28 @@ export function widgetsFor(realm: SharedRealm | undefined): WidgetConfig[] {
 
 // ------------------------------------------------------------------ tab bar
 
-export function RealmTabs({ realms, selected, onSelect, onCreate }: {
+/**
+ * The git indicator. It reports what the Service reports and nothing more:
+ * until the git layer lands, `/api/status` answers `unavailable` and the badge
+ * says so rather than claiming a clean tree. A sync button appears only once
+ * there is something it could do.
+ */
+function GitIndicator({ state }: { state: string }) {
+  const pending = Number.parseInt(state, 10);
+  const dirty = Number.isFinite(pending) && pending > 0;
+  const label = state === "clean" ? "Synced" : dirty ? `${pending} uncommitted` : "No git";
+  return (
+    <span className={`git-indicator ${state === "clean" ? "clean" : dirty ? "dirty" : "off"}`} title={`git: ${state}`}>
+      <span className="git-dot" aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
+
+export function RealmTabs({ realms, selected, gitState, onSelect, onCreate }: {
   realms: SharedRealm[];
   selected: string;
+  gitState: string;
   onSelect: (realm: string) => void;
   onCreate: () => void;
 }) {
@@ -61,6 +80,8 @@ export function RealmTabs({ realms, selected, onSelect, onCreate }: {
         {realms.map((realm, index) => {
           const view = realm.config.view as { accent?: string } | undefined;
           const accent = typeof view?.accent === "string" ? view.accent : undefined;
+          const declared = realm.config.number;
+          const number = typeof declared === "number" ? declared : index + 1;
           const active = realm.path === selected;
           // Each tab wears its own Realm's accent, not the active one's, so the
           // bar reads as a row of places rather than a row of buttons.
@@ -78,13 +99,14 @@ export function RealmTabs({ realms, selected, onSelect, onCreate }: {
             >
               <span className="realm-dot" aria-hidden="true" />
               <span>{realm.name}</span>
-              <span className="realm-number">{String(index + 1).padStart(2, "0")}</span>
+              <span className="realm-number">{String(number).padStart(2, "0")}</span>
             </button>
           );
         })}
         <button className="realm-add" onClick={onCreate} title="New Realm" aria-label="New Realm" type="button">+</button>
       </nav>
       <div className="topbar-right">
+        <GitIndicator state={gitState} />
         <button className="icon-button" title="Settings" aria-label="Settings" type="button">⚙</button>
       </div>
     </header>

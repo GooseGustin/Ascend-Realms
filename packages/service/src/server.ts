@@ -42,10 +42,11 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const config = await readConfig(configDir);
   const vault = (options.vault ?? config.vault ? path.resolve(options.vault ?? config.vault) : "");
   if (!vault) throw new Error("No vault selected. Run `ascend --vault <path>` to establish one.");
-  if (options.bootstrap !== false) await bootstrapVault(vault, environment);
+  if (options.bootstrap !== false) await bootstrapVault(vault);
 
   const cacheDirectory = getCacheDirectory(vault, environment);
   const databasePath = getDatabasePath(vault, environment);
+   await ensureDirectory(cacheDirectory);
   const token = randomUUID();
   const startedAt = Date.now();
   const initialInfo: ServiceInfo = {

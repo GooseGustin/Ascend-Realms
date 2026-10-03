@@ -169,6 +169,14 @@ function nativeMessagingHostDirectories(): string[] {
   ];
 }
 
+/**
+ * Every browser looks the host up by filename: `<name>.json` in its
+ * NativeMessagingHosts directory, where `name` is the manifest's own `name`
+ * field. A file called `manifest.json` is never found.
+ */
+const HOST_NAME = "ascend-realms-native-host";
+const MANIFEST_FILE = `${HOST_NAME}.json`;
+
 async function installNativeHostIntoDirectory(sourceDir: string, targetDir: string, executable: string, manifest: Record<string, unknown>): Promise<void> {
   if (path.resolve(sourceDir) === path.resolve(targetDir)) return;
   await mkdir(targetDir, { recursive: true });
@@ -178,33 +186,41 @@ async function installNativeHostIntoDirectory(sourceDir: string, targetDir: stri
   if (process.platform !== "win32") {
     await chmod(path.join(targetDir, executable), 0o755);
   }
-  await writeFile(path.join(targetDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  await writeFile(path.join(targetDir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 
-async function installNativeHost(configDir: string): Promise<void> {
+/**
+ * `targets` exists so a test can install into a temporary directory. Production
+ * never passes it; the alternative was mocking `node:fs/promises`, and Bun's
+ * module mocks are process-global and permanent, which broke every other test
+ * file in the same run.
+ */
+export async function installNativeHost(configDir: string, targets: string[] = nativeMessagingHostDirectories()): Promise<void> {
   const extensionId = requireExtensionId();
   const hostDir = path.join(configDir, "native-host");
   await mkdir(hostDir, { recursive: true });
   const executable = process.platform === "win32" ? "native-host.cmd" : "native-host.sh";
   await copyFile(path.join(import.meta.dirname, "..", executable), path.join(hostDir, executable));
-  await copyFile(path.join(import.meta.dirname, "..", "native-host.ts"), path.join(hostDir, "native-host.ts"));
+  // The launcher scripts live at the package root; the host itself lives in src/
+  // beside this file. Copying both from ".." installed a .cmd next to nothing.
+  await copyFile(path.join(import.meta.dirname, "native-host.ts"), path.join(hostDir, "native-host.ts"));
   if (process.platform !== "win32") {
     await chmod(path.join(hostDir, executable), 0o755);
   }
   const manifest = {
-    name: "ascend-realms-native-host",
+    name: HOST_NAME,
     description: "Ascend Realms Service discovery",
     type: "stdio",
     path: executable,
     max_message_size: "4194304b",
     allowed_extensions: [extensionId],
   };
-  const manifestPath = path.join(hostDir, "manifest.json");
+  const manifestPath = path.join(hostDir, MANIFEST_FILE);
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
   const installed: string[] = [];
   const failures: string[] = [];
-  for (const targetDir of nativeMessagingHostDirectories()) {
+  for (const targetDir of targets) {
     try {
       await installNativeHostIntoDirectory(hostDir, targetDir, executable, manifest);
       installed.push(targetDir);
@@ -219,7 +235,7 @@ async function installNativeHost(configDir: string): Promise<void> {
 
   console.log(`Native host installed for ${installed.length} browser directory(ies)`);
   for (const targetDir of installed) {
-    console.log(`  ${path.join(targetDir, "manifest.json")}`);
+    console.log(`  ${path.join(targetDir, MANIFEST_FILE)}`);
   }
   console.log(`Host bundle: ${manifestPath}`);
   console.log(`Extension ID: ${extensionId}`);

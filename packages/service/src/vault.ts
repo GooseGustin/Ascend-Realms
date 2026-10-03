@@ -8,7 +8,7 @@ import { parseFrontmatter } from "./frontmatter.js";
 export { parseFrontmatter } from "./frontmatter.js";
 
 const RESERVED_ROOT_FILES = new Set([".realm.md", "Tasks.md", "Inbox.md", ".git", ".ascend", ".ascend-dev"]);
-const realmConfiguration = `---\nrealm: Core\nkind: core\nview:\n  background: "#4d2d14"\n  accent: "#f59e0b"\n  typography: sans\nwidgets:\n  - id: yesterday-review\n    open: true\n    span: full\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\npresets: []\ndefault-preset: Deep\nallowlist: []\n---\n\n# Core\n\nFree-form body. Nothing here is parsed.`;
+const realmConfiguration = `---\nrealm: Core\nkind: core\nnumber: 1\npurpose: "Everything that is not yet a Realm. Capture here, triage from here."\nview:\n  background: "#4d2d14"\n  accent: "#f59e0b"\n  typography: sans\nwidgets:\n  - id: yesterday-review\n    open: true\n    span: full\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\npresets: []\ndefault-preset: Deep\nallowlist: []\n---\n\n# Core\n\nFree-form body. Nothing here is parsed.`;
 const WELCOME_NOTE = `# Welcome to Ascend\n\nAscend is organised around **Realms** — areas of work, each with its own notes, its own\nlook and its own widgets. The tabs along the top switch between them; **Core** is the one\nabove them all, and holds the things that outlive any single Realm.\n\nA few things worth knowing:\n\n- Every note is a Markdown file you own. Open the vault in Obsidian and it all still works.\n- A task is an unchecked line like this one, anywhere in any note:\n  - [ ] Tick this box to see what happens\n- **Inbox** is where captures land. One inbox, above the Realms, so you never have to decide\n  where something goes at the moment you think of it.\n\nThis note is an ordinary note. Edit it, or delete it.`;
 
 const presets = `---\npresets:\n  - name: Deep\n    allowlist: []\n    blocklist:\n      - facebook.com\n      - instagram.com\n      - pinterest.com\n      - x.com\n      - reddit.com\n      - youtube.com\n    hard: [facebook.com, instagram.com, pinterest.com]\n    soft: [reddit.com, x.com]\n    phrase: "I am choosing distraction over my goal"\n    suggested-duration-minutes: 50\n---\n`;
@@ -74,7 +74,7 @@ export function paletteFor(name: string): { background: string; accent: string; 
   return realmPalettes[hash % realmPalettes.length] ?? realmPalettes[0];
 }
 
-export async function createRealm(vault: string, name: string, purpose = ""): Promise<Realm> { const realm = sanitizeName(name); const directory = await uniquePath(vault, realm, ""); const palette = paletteFor(realm); const trimmedPurpose = purpose.trim(); const purposeLine = trimmedPurpose ? `purpose: "${trimmedPurpose.replace(/"/g, "'")}"\n` : ""; await writeIfMissing(path.join(directory, ".realm.md"), `---\nrealm: ${realm}\nkind: realm\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n  - id: task-widget\n    open: true\n  - id: task-pool\n    open: true\n  - id: projects\n    open: true\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`); await seedNote(path.join(directory, "Tasks.md"), "- [ ] Add tasks here.\n"); await mkdir(path.join(directory, "Projects"), { recursive: true }); return { path: relativePath(vault, directory), name: realm, config: {} }; }
+export async function createRealm(vault: string, name: string, purpose = ""): Promise<Realm> { const realm = sanitizeName(name); const directory = await uniquePath(vault, realm, ""); const palette = paletteFor(realm); const number = (await listRealms(vault)).length + 1; const trimmedPurpose = purpose.trim(); const purposeLine = trimmedPurpose ? `purpose: "${trimmedPurpose.replace(/"/g, "'")}"\n` : ""; await writeIfMissing(path.join(directory, ".realm.md"), `---\nrealm: ${realm}\nkind: realm\nnumber: ${number}\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n  - id: task-widget\n    open: true\n  - id: task-pool\n    open: true\n  - id: projects\n    open: true\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`); await seedNote(path.join(directory, "Tasks.md"), "- [ ] Add tasks here.\n"); await mkdir(path.join(directory, "Projects"), { recursive: true }); return { path: relativePath(vault, directory), name: realm, config: {} }; }
 export async function createProject(vault: string, realmName: string, name: string): Promise<Project> { const realm = sanitizeName(realmName); const projects = path.join(vault, realm, "Projects"); const projectDirectory = await uniquePath(projects, sanitizeName(name), ""); const index = await uniquePath(projectDirectory, "index", ".md"); const displayName = sanitizeName(name); await writeFile(index, ensureNoteIdentity(`---\nname: ${displayName}\nstatus: active\n---\n\n# ${displayName}\n\n## Tasks\n`), "utf8"); return { path: relativePath(vault, projectDirectory), name: displayName, index_path: relativePath(vault, index), task_count: 0 }; }
 async function getNoteStats(filePath: string): Promise<{ mtime: Date }> { return { mtime: (await stat(filePath)).mtime }; }
 export async function readNote(vault: string, relativePathValue: string): Promise<Note> { const filePath = resolveInside(vault, relativePathValue); const content = await readFile(filePath, "utf8"); const parsed = parseFrontmatter(content); const heading = content.split(/\r?\n/).find((line) => line.startsWith("# ")) ?? ""; const relative = relativePath(vault, filePath); return { path: relative, id: typeof parsed.frontmatter.id === "string" ? parsed.frontmatter.id : undefined, title: heading.slice(2).trim() || path.basename(filePath, ".md"), content, realm: relative.split("/")[0] ?? "Core", updated_at: new Date((await getNoteStats(filePath)).mtime).toISOString() }; }
@@ -92,6 +92,21 @@ export async function saveNote(vault: string, relativePathValue: string, content
   return readNote(vault, relativePathValue);
 }
 export async function deleteNote(vault: string, relativePathValue: string): Promise<void> { await rm(resolveInside(vault, relativePathValue), { force: true }); }
+const INBOX_ITEM = /^\s*[-*]\s+\S/;
+
+/**
+ * How many untriaged captures sit in `Core/Inbox.md`.
+ *
+ * One capture is one bullet line. Draining it into a Realm removes the line, so
+ * counting bullets counts what Triage has left to do; the seeded prose line is
+ * not a bullet and so does not count.
+ */
+export async function countInboxItems(vault: string): Promise<number> {
+  const contents = await readFile(path.join(vault, "Core", "Inbox.md"), "utf8").catch(() => "");
+  const { body } = parseFrontmatter(contents);
+  return body.split(/\r?\n/).filter((line) => INBOX_ITEM.test(line)).length;
+}
+
 export function parseTaskLine(line: string, lineIndex: number): ParsedTaskLine | undefined {
   const match = line.match(taskLinePattern);
   if (!match) return undefined;

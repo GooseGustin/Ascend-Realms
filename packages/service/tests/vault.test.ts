@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Task } from "@ascend/shared";
 import {
   createTask,
   ensureNoteIdentity,
@@ -160,7 +161,7 @@ describe("listTasks", () => {
     await write("Core/Daily/2026-09-21.md", "- [ ] Committed copy ^aaa111\n");
     await write("Core/Sessions/2026-09-21.md", "- [ ] Not a task ^bbb222\n");
 
-    const texts = (await listTasks(vault)).map((task) => task.text);
+    const texts = (await listTasks(vault)).map((task: Task) => task.text);
 
     expect(texts).toContain("In the pool");
     expect(texts).not.toContain("Committed copy");
@@ -172,7 +173,7 @@ describe("listTasks", () => {
 
     const tasks = await listTasks(vault);
 
-    expect(tasks.find((task) => task.text === "Parent")?.indent).toBe(0);
-    expect(tasks.find((task) => task.text === "Child")?.indent).toBe(2);
+    expect(tasks.find((task: Task) => task.text === "Parent")?.indent).toBe(0);
+    expect(tasks.find((task: Task) => task.text === "Child")?.indent).toBe(2);
   });
 });

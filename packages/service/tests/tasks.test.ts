@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test, it } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { migrateDatabase } from "../src/migrate.js";
-import { queryDailyTasks, rebuildIndex } from "../src/indexer.js";
+import { queryDailyTasks, queryTasks, rebuildIndex } from "../src/indexer.js";
 import { applyCompletion, carryTask, completeTask, deferTask, hasOpenChildren, isRepeating } from "../src/tasks.js";
 
 const SCHEMA_DIR = path.join(import.meta.dirname, "..", "src", "db", "schema");
@@ -242,3 +242,42 @@ describe("Yesterday's Review excludes repeating work", () => {
     expect(texts).toEqual(["Real leftover"]);
   });
 });
+
+describe("task parsing", () => {
+    it("should parse a zero-indentation task", async () => {
+        await write("Core/Tasks.md", "- [ ] A task");
+        await rebuildIndex(database, vault);
+        const tasks = queryTasks(database, "Core");
+        expect(tasks.length).toBe(1);
+        expect(tasks[0]?.text).toBe("A task");
+    });
+
+    it("should normalize indentation", async () => {
+        await write("Core/Tasks.md", "- [ ] A task\n  - [ ] A subtask\n    - [ ] A sub-subtask");
+        await rebuildIndex(database, vault);
+        const tasks = queryTasks(database, "Core");
+        expect(tasks.length).toBe(3);
+        expect(tasks[0]?.indent).toBe(0);
+        expect(tasks[1]?.indent).toBe(2);
+        expect(tasks[2]?.indent).toBe(4);
+    });
+
+    it("should generate deterministic IDs", async () => {
+        await write("Core/Tasks.md", "- [ ] A task");
+        await rebuildIndex(database, vault);
+        const tasks1 = queryTasks(database, "Core");
+        await rebuildIndex(database, vault);
+        const tasks2 = queryTasks(database, "Core");
+        expect(tasks1.length).toBe(1);
+        expect(tasks1[0]?.id).toBe(tasks2[0]?.id);
+    });
+
+    it("should link parent and child tasks", async () => {
+        await write("Core/Tasks.md", "- [ ] A task\n  - [ ] A subtask");
+        await rebuildIndex(database, vault);
+        const tasks = queryTasks(database, "Core");
+        expect(tasks.length).toBe(2);
+        expect(tasks[1]?.parentId).toBe(tasks[0]?.id);
+    });
+});
+

@@ -1,5 +1,8 @@
-@import "tailwindcss";
+/* The font import has to come first: `@import "tailwindcss"` is inlined in
+   place, so anything after it lands below hundreds of rules and PostCSS rejects
+   an @import that is no longer at the top of the file. */
 @import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
+@import "tailwindcss";
 
 /* Ascend Realms — the interface described in docs/stage1-ui-design.md.
    Three surfaces, in order of depth:
@@ -249,6 +252,28 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 }
 .realm-add:hover { border-color: var(--accent); color: var(--accent); }
 .topbar-right { display: flex; align-items: center; gap: 8px; }
+
+/* The git indicator reports the Service's answer, including "no git". Its dot
+   is the whole signal; the word is there for anyone who does not read colour. */
+.git-indicator {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; letter-spacing: .01em;
+  border: 1px solid var(--ink-line); background: var(--page-2); color: var(--ink-dim);
+}
+.git-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+.git-indicator.clean { color: #4ade80; }
+.git-indicator.dirty { color: var(--accent); }
+.git-indicator.off { opacity: .6; }
+
+/* Untriaged captures. Reads as a count, not a notification. */
+.inbox-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; padding: 0 5px; margin-right: 2px;
+  border-radius: 999px;
+  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  background: var(--accent); color: #10131a;
+}
 .icon-button {
   width: 28px; height: 28px; border: none; background: none;
   color: var(--ink-dim); cursor: pointer; border-radius: 7px;

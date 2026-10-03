@@ -38,7 +38,8 @@ export function App() {
   const [taskText, setTaskText] = useState("");
   const [realmDraft, setRealmDraft] = useState({ name: "", purpose: "" });
   const [creatingRealm, setCreatingRealm] = useState(false);
-  const [status, setStatus] = useState({ ok: false, port: 0 });
+  const [status, setStatus] = useState({ ok: false, port: 0, gitState: "unavailable" });
+  const [inboxCount, setInboxCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,7 +83,8 @@ export function App() {
       const [bootstrap, statusData] = await Promise.all([api.bootstrap(), api.status()]);
       setFiles(bootstrap.files);
       setRealms(bootstrap.realms);
-      setStatus({ ok: statusData.ok, port: statusData.port });
+      setInboxCount(bootstrap.inboxCount ?? 0);
+      setStatus({ ok: statusData.ok, port: statusData.port, gitState: statusData.gitState });
 
       const realmPath = bootstrap.realms.some((item) => item.path === nextRealm)
         ? nextRealm
@@ -196,6 +198,17 @@ export function App() {
     const created = await api.createNote(selectedRealm, trimmed, `${folder}/${slug}.md`);
     await load(selectedRealm, created.path);
   }, "Unable to create note");
+
+  const createFolder = (parent: string = selectedRealm) => void guard(async () => {
+    const name = window.prompt(`New folder in ${parent}/`);
+    const trimmed = name?.trim();
+    if (!trimmed) return;
+    const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled";
+    // A Markdown vault has no empty folders, so the folder is created by
+    // creating its index note — the same shape ADR-0021 gives a project.
+    const created = await api.createNote(selectedRealm, trimmed, `${parent}/${slug}/index.md`);
+    await load(selectedRealm, created.path);
+  }, "Unable to create folder");
 
   const createTask = (event: FormEvent) => {
     event.preventDefault();
@@ -329,16 +342,25 @@ export function App() {
 
   return (
     <div className={`app-shell ${panel ? "with-panel" : ""}`} style={realmStyle}>
-      <RealmTabs realms={realms} selected={selectedRealm} onSelect={selectRealm} onCreate={() => setCreatingRealm(true)} />
+      <RealmTabs
+        realms={realms}
+        selected={selectedRealm}
+        gitState={status.gitState}
+        onSelect={selectRealm}
+        onCreate={() => setCreatingRealm(true)}
+      />
 
       <div className="workspace">
         <FileExplorer
           realm={selectedRealm}
+          purpose={typeof realm?.config.purpose === "string" ? realm.config.purpose : undefined}
           files={files}
           selected={selectedPath}
+          inboxCount={inboxCount}
           loading={loading}
           onSelect={(path) => void openNote(path)}
           onNewNote={createNote}
+          onNewFolder={createFolder}
         />
 
         <main className="page">

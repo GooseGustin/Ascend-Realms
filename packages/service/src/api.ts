@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import type { ServiceConfig } from "@ascend/shared";
 import {
   commitTask,
+  countInboxItems,
   createDailyNote,
   createProject,
   createRealm,
@@ -222,8 +223,9 @@ export async function handleRequest(request: Request, context: RequestContext): 
       vault: context.vault,
       realms: queryRealms(context.database),
       files: await listMarkdownFiles(context.vault),
+      inboxCount: await countInboxItems(context.vault),
     }, {}, request, port);
-    if (url.pathname === "/api/vault") return sendJson({ ok: true, root: context.vault, realms: queryRealms(context.database), files: await listMarkdownFiles(context.vault) }, {}, request, port);
+    if (url.pathname === "/api/vault") return sendJson({ ok: true, root: context.vault, realms: queryRealms(context.database), files: await listMarkdownFiles(context.vault), inboxCount: await countInboxItems(context.vault) }, {}, request, port);
     if (url.pathname === "/api/realms") return sendJson({ realms: queryRealms(context.database) }, {}, request, port);
     if (url.pathname === "/api/config") return sendJson(context.config, {}, request, port);
     // Pins are global and capped at three (DESIGN.md §5). They are app state, so
@@ -349,7 +351,7 @@ export async function handleRequest(request: Request, context: RequestContext): 
       const sourceLines = (await readNote(context.vault, body.path)).content.split(/\r?\n/);
       const at = body.line !== undefined
         ? body.line - 1
-        : sourceLines.findIndex((line) => body.blockId !== undefined && line.includes(`^${body.blockId}`));
+        : sourceLines.findIndex((line: string) => body.blockId !== undefined && line.includes(`^${body.blockId}`));
       if (at >= 0 && hasOpenChildren(sourceLines, at)) {
         return sendError("That task has unfinished subtasks. Commit those, or finish them first.", 409, undefined, request, port);
       }
