@@ -1,284 +1,225 @@
-# Stage 1 UI design
+# The interface
 
-**Date:** 22 September 2026
-**Status:** target to build toward, not a specification
+**Date:** 3 October 2026
+**Status:** adopted. Supersedes the previous Stage 1 UI design in this file.
 
-This records the shape of the Stage 1 interface: what is on screen, what switches, and what is
-deliberately absent. It defers to [`DESIGN.md`](../DESIGN.md) on scope and to
-[`CONTEXT.md`](../CONTEXT.md) on vocabulary; where it changes either, §8 says so explicitly.
+The interface is the one running in
+[`GooseGustin/Ascend-Realms`](https://github.com/GooseGustin/Ascend-Realms), as captured in the
+screenshots of 3 October. **Those screenshots are authoritative.** Where this document and another
+disagree, this one wins; where this document and the screenshots disagree, the screenshots win.
 
-It is a target, not a contract. The pixel-level work happens in the design tool; this fixes the
-frame so that work has something to sit in.
+This reverses an earlier decision of mine. Porting the prototype's components, I kept their
+structure and replaced their palette with our own tokens — so the app had the right bones and the
+wrong face. That was wrong twice over. It was not what was asked for, and the prototype's theming
+is a **better reading of `DESIGN.md` §3** than ours: §3 requires Realm views to "differ
+*drastically*; if it looks the same, the context switch doesn't happen", and the prototype floods
+the whole page with the Realm's own dark hue where ours tinted a pill on a white page.
+
+**What does not change is everything behind the glass.**
+[ADR-0027](adr/0027-the-ai-studio-prototype-is-copied-from-not-built-on.md) still holds: the
+prototype keeps its vault in `localStorage` and has no Service, no index and no git. We take its
+interface and keep our architecture. The product is still local-first Markdown on disk, still
+note-based, still a GTD loop of capture → triage → commit → review, and still built to make deep
+work feel like a place you enter.
 
 ---
 
-## 1. The frame
+## 1. The visual system
+
+**A Realm owns two colours.** An `accent` for anything active, and a **dark hue** — a desaturated,
+darkened relative of the accent — that washes the entire working canvas. Core is brown, Studying
+green, Philosophy indigo. You know which Realm you are standing in before reading a word, which is
+the whole of §3.
+
+The prototype derives the dark hue from the accent at roughly 24% lightness and 55–70% saturation,
+so it is always unmistakably coloured and never black (`deriveDarkHue` in its `vaultStore.ts`). We
+take that function and its twelve-palette list, so a new Realm gets a distinct identity without the
+user having to choose one.
+
+**The chrome is near-black and the reading surface is light.** Top bar and explorer at
+`#121318`/`#16171d`; the canvas between widgets in the Realm's dark hue; the note itself a pale
+page. Prose gets the contrast, the furniture recedes, and the Realm colour frames both.
+
+| Token | Role |
+|---|---|
+| `--realm-accent` | The Realm's accent. Active tabs, counts, focus rings, checkbox fills. |
+| `--realm-wash` | The Realm's dark hue. The scrolling canvas behind the widgets. |
+| `--chrome` / `--chrome-raised` | `#121318` top bar, `#16171d` explorer and panels. |
+| `--chrome-line` | Borders between chrome surfaces. |
+| `--paper` / `--ink` | The note's reading surface and its text. |
+| `--text` / `--text-dim` | Primary and muted text on chrome. |
+
+Type is **Plus Jakarta Sans** for the interface, a serif for note prose, and mono for paths, block
+IDs, counts and anything the machine wrote.
+
+---
+
+## 2. Layout
 
 ```
-┌───────────────────────────────────────────────────────────────────────┐
-│  A   Core   Coding   Studying   Writing   +                    ⚙ ●    │  Realm tab bar
-├────────────┬──────────────────────────────────────────┬───────────────┤
-│  Inbox     │ ┌──────────────────────────────────────┐ │               │
-│  Daily     │ │ NOTES    2026-09-22 │ Goals │ Welcome│ │               │
-│   2026-… ▪ │ │ Projects / repo-refactor / index     │ │  right panel  │
-│  Sessions  │ │ the note                             │ │  (docked,     │
-│  Presets   │ └──────────────────────────────────────┘ │   opened from │
-│  Profile   │ ┌────────────┐┌────────────┐┌──────────┐ │   the rail)   │
-│  Schedule  │ │ REPO    ⌄  ││ BUILD   ⌄  ││ DEV   ⌄  │ │               │
-│  Goals     │ └────────────┘└────────────┘└──────────┘ │               │
-│            │ ┌──────────────────────────────────────┐ │           ◍   │
-│  + Note    │ │ TASK POOL                         ⌄  │ │           ◍   │
-│            │ └──────────────────────────────────────┘ │           ◍   │
-└────────────┴──────────────────────────────────────────┴───────────────┘
-        ▲                       ▲                     ▲            ▲
-  file explorer         widget page, spans     docked, scrolls  floating
-                                                independently     icons
++-------------------+--------------------------------------+---------------+
+| A Ascend | *Core 01  *Coding 02  *Studying 03  + | git ok  settings       |
++-------------------+--------------------------------------+---------------+
+| * Core Workspace  |<                                     |               |
+| Global scope: ... |   +------------------------------+   |  right panel  |
+|                   |   | 2026-09-22 pin | Welcome x |+ |   |  (docked,     |
+| Inbox.md      (3) |   +------------------------------+   |   from rail)  |
+| v Daily/          |   | Core/Welcome.md   19 lines   |   |               |
+|     2026-09-22    |   |  151 words  Saved  Preview   |   |               |
+| > Sessions/       |   +------------------------------+   |               |
+|                   |   |                              |   |               |
+| STANDING CONTEXT  |   |   the note, on pale paper    |   |           (o)  |
+| Presets.md        |   +------------------------------+   |           (o)  |
+| Profile.md        |   +------------------------------+   |           (o)  |
+| Schedule.md       |   | Task Pool - Core    4 open ^ |   |               |
+| Goals.md          |   +------------------------------+   |               |
+| [+ New Note]      |     <- canvas washed in Realm hue    |               |
++-------------------+--------------------------------------+---------------+
 ```
 
-**The Realm tab bar owns the top edge**, above everything, because switching Realm changes
-everything below it. Core is first and always present. Settings and the Service status indicator
-sit at the far right.
-
-**The left column is the file explorer** — the current Realm's files and folders, and `+ Note`.
-In Core, `Core/Inbox.md` is fixed as the first item in the tree.
-
-**The centre is the widget page.** It scrolls as a single page. Notes is not a separate region
-with widgets beside it — Notes *is* a widget, the major one, and the others sit above or below it
-in the order `.realm.md` declares. Every widget collapses, Notes included.
-
-**Widgets have a span**, so they sit side by side where it suits them: full width, a half, or a
-third. Repo Status, Build and Dev Environment read naturally as three narrow cards on one row;
-the Task Pool and Open PRs want the full width. Span is part of a widget's entry in `.realm.md`,
-alongside its order and open state, and a row fills left to right until it runs out of width.
-
-**Note tabs live inside the Notes widget**, not above the page. The widget is the surface that
-holds notes, so its tabs belong to it; a strip above the page would imply the whole page changes
-when a tab does, which is not what happens.
-
-**The right panel is docked, not overlaid.** When open it takes its own column and the page
-reflows beside it; the two scroll independently, so the user can read a note while using the
-panel. When closed it takes no space.
-
-**The rail is a small cluster of floating icons** at the lower right, not a full-height strip:
-these are five affordances, not a navigation column, and a strip would reserve a column's width
-to show five things. Each opens the Right Panel to one of them.
+- **Top bar**, 48px, pinned, `#121318` with a blur. Brand, Realm tabs, git state, settings.
+- **File explorer**, 240px, collapsible to zero with `Ctrl+B`. A half-height tab on its outer edge pulls it back.
+- **Canvas**, washed in the Realm hue, scrolling independently of both sides, widgets in a centred `max-w-5xl` column with generous space between them.
+- **Right panel**, docked, opened from the floating rail at the lower right.
 
 ---
 
-## 2. The right panel
+## 3. Components
 
-One docked surface, reused by everything in the rail. It is **not an overlay**: covering the note
-would defeat the point, which is to work with the note and the panel at once.
+Each names the prototype file it comes from and what has to change for our Service.
 
-**It is not the Side Panel.** `CONTEXT.md` reserves **Side Panel** for the browser extension's
-panel, which is a different surface in a different process. This one is the **Right Panel**, and
-the two names must not be traded.
+### Top bar — `TopBar.tsx`
 
-What the rail holds at Stage 1 and beyond:
+Brand mark, then one tab per Realm: a dot in the Realm's accent, the name, and a **two-digit
+number** (`01`, `02`) in a mono badge. The active tab takes a border and a 13%-alpha fill of its
+own accent. Then `+`. On the right a **git indicator** — `Synced git` with a dot when clean, the
+uncommitted count when not, clicking to sync — and the settings gear.
 
-| Icon | Opens | Stage |
-|---|---|---|
-| Preview | The current note rendered, with its backlinks | 1 |
-| Search | Fuzzy find, until the command palette replaces it | 1 |
-| Project | The new-project form | 1 |
-| Chat | The Steward, scoped to the current Realm | 6 |
-| Dungeon | The Realm's Presets and its timer | 2 |
+*For us:* `number` is a new key in `.realm.md`, assigned at creation in creation order. The git
+indicator is fed by Phase 2.5's local git, never faked.
 
-**Chat is scoped to the Realm, and its context is that Realm's notes.** It is docked, so a
-conversation and the note it is about are on screen together. This supersedes part of ADR-0009,
-which scoped a chat to the single note it was opened in — see §8.
+### File explorer — `FileExplorer.tsx`
 
-**The Dungeon panel is where the Realm's Presets and timer are configured**, counting down or
-counting up. The extension's Side Panel still carries the countdown *outside* the app tab, which
-is what ADR-0005 wanted it for.
+A **workspace header** carrying the Realm's name and, beneath it, its `purpose` in two muted lines.
+Then `Inbox.md` with a **count badge** of untriaged items. Then `Daily/` and `Sessions/` as
+collapsible dated groups, newest first. Then a **STANDING CONTEXT** section — `Presets.md`,
+`Profile.md`, `Schedule.md`, `Goals.md`, `Welcome.md`, each with its own icon — which is the
+Steward's knowledge base made visible. Then the Realm's own folder tree, and `+ New Note` pinned at
+the bottom. Folders reveal file-plus, folder-plus and overflow buttons on hover.
 
-**The extension's Side Panel does not follow the user into Ascend.** If the Dungeon panel is open
-over another site and the user switches to the Ascend tab, it closes there: the feature is already
-present in the Right Panel, and showing both wastes the space twice.
+*For us:* the tree is already ported. Add the workspace header, the standing-context section, the
+Inbox count and the hover actions. The overflow menu stays without Move until the Service has a
+route for it.
+
+### Notes widget — `NotesWidget.tsx`
+
+Tabs with per-type icons, a pin, `+` for a new tab, and a collapse chevron. Under them a **status
+row**: the note's path on the left; on the right `19 lines`, `151 words`, `Saved`, and the
+**Preview / Raw** toggle, remembered per note. Below that, the note on pale paper.
+
+*For us:* **the Preview/Raw toggle is adopted**, reversing the "one editing surface, no modes" rule
+this file used to carry — see §4. `Raw` is the CodeMirror editor we already have, live-preview
+decorations included, so a checkbox is still clickable while editing. `Preview` is the rendered
+read.
+
+### Task Pool — `TaskPoolWidget.tsx`
+
+A header with an icon, `Task Pool — {Realm} Workspace`, an **`N open` badge**, a quick-capture
+input with `+ Add`, and a collapse chevron. Tasks are grouped under mono headings with counts —
+`REALM MASTER TASKS (2)`, `DISTRIBUTED-SYSTEMS (2)` — and each task is a **card**: a circle
+checkbox, the text, a `→ Commit` button and a delete icon, with Commit flashing confirmation for a
+second and a half.
+
+*For us:* grouping and counts come from the index. This is also where `DESIGN.md` §5's "the pool
+shows top-level lines by default" finally gets honoured — the index stores `level`, so default to
+`level 0` with a toggle for the flat view.
+
+### Yesterday's Review — `ReviewWidget.tsx`
+
+Core only, above the notes widget, gone entirely when nothing is pending. Per item: complete,
+carry, defer, drop — plus a **carry-all**.
+
+### Right panel and rail — `RightPanel.tsx` and its six panels
+
+Triage, Preview, Search, New Project, Dungeon, Steward. The rail collapses to a tab on the edge and
+expands on hover; the Triage button carries a count badge. **Steward** shows an *Assembled Prompt
+Context* expander above the conversation, naming the files it read.
+
+*For us:* the panels are ported and need re-dressing in dark chrome. Steward is Stage 6 and Dungeon
+Stage 2, so those two keep their stage-gated placeholders.
+
+### New Realm — `NewRealmModal.tsx`
+
+A dark modal: **Realm Name**; **Purpose & Intent (Read by Steward AI)** as a textarea; a **random
+Realm colour** showing its name, accent and dark hue with a **Shuffle** button; and a note
+explaining that a directory with `Tasks.md` and `Projects/` will be created. `Cancel` /
+`Initialize Realm`.
+
+*For us:* this replaces the overlay we built. The purpose already persists to `.realm.md`.
 
 ---
 
-## 3. Realm switching
+## 4. What this reverses
 
-Realms are a **tab bar**, as `DESIGN.md` §3 specifies, not a list in the sidebar. A tab bar reads
-as changing rooms; a sidebar row reads as picking a filter, and the difference is the whole
-context-priming thesis. It also keeps the left column doing one job instead of two at two
-different scales.
-
-Selecting a Realm repaints the workspace from that Realm's `view:` block — background, accent,
-typography — and swaps the file explorer, the widget page and the open note tabs. Pins survive
-the switch.
-
-Core has a tab, first in the bar. It is not a Realm and its tab is marked differently.
-
----
-
-## 4. The widget page
-
-**There is no top-level navigation row.** `notes / tasks / daily / projects / search / settings`
-is retired. It was scaffolding, and it contradicted `DESIGN.md` §5 — "Notes is the landing route.
-There is no Home page" — by making Notes one destination among six.
-
-**There is no widget column either.** Widgets are not a sidebar of small panels next to the work;
-they are the page, and the note is the largest thing on it. `.realm.md`'s `widgets:` list already
-describes exactly that, with `- id: notes` as one entry among the others.
-
-What the retired row pointed at becomes:
-
-| Was a tab | Becomes |
+| Reversed | Now |
 |---|---|
-| Notes | The Notes widget — the major one, and where the user is |
-| Tasks | The Task Pool widget, plus the Task Widget for capture |
-| Daily | The Daily Note, opened as a note, pinned by default in Core |
-| Projects | The Projects widget |
-| Search | A rail icon, then the command palette (§7) |
-| Settings | A control at the right of the tab bar |
+| "One editing surface, no modes" | **Preview / Raw**, remembered per note. The screenshots are authoritative and the toggle is in them. Live preview stays the Raw view's behaviour, so the argument that mattered — a checkbox clickable while editing — survives. |
+| Light chrome, dark cards | Dark chrome, Realm-hue canvas, pale reading surface. |
+| Realm identity as an accent tint | Realm identity as a full background wash. Closer to §3. |
+| Placeholder glyphs in the rail | Lucide icons throughout. |
+| `Core/Inbox.md` plain in the tree | With an untriaged **count badge**. |
+| The Triage widget being "held" | The prototype has it built; it arrives with the inbox count. ADR-0025's single Core inbox is unchanged — this is the surface that drains it. |
 
-Stage 1 ships the universal widgets `DESIGN.md` §15 names: **Notes, Task Widget, Task Pool,
-Projects, Yesterday's Review**. Order and open state come from `.realm.md`, so rearranging the
-workspace means editing a file the user owns, and an unknown widget ID is ignored rather than an
-error.
-
-**Every widget collapses, Notes included**, from a chevron at its top right. Collapsed state is
-the `open` flag `.realm.md` already carries, so a collapsed widget stays collapsed across restarts
-and is legible in the file.
-
-**A widget declares a span**, and the page flows them into rows. The values are full, half and
-third; anything that does not fit starts a new row. This is one more key on the widget's entry in
-`.realm.md`, and like an unknown widget ID an unknown span is ignored rather than an error.
-
-**The Task Pool groups by source and runs in columns.** In a Realm it groups by project; in Core
-it groups by Realm, which is what makes Core's pool a view of everything at once. Group headings
-carry the accent of whatever they name.
-
-**The Notes widget shows a breadcrumb** under its tabs when the note is inside a project —
-`Projects / repo-refactor / index` — because a bare filename called `index` is meaningless.
-
-**Notes is as tall as its note, up to a limit.** A fixed-height editor inside a scrolling page
-gives two nested scrollbars and the wrong one always has focus, so the widget grows with the
-content — but only to a maximum, after which it scrolls internally. Without the cap, a long note
-buries every widget beneath it and they stop existing in practice. The cap reintroduces an inner
-scrollbar for long notes, which is the lesser of the two problems.
-
-**Yesterday's Review sits above Notes, in Core only, and only when it has something to say.** It
-is the one widget with a claim to the top of the page, because it is the first thing to deal with
-in a morning; it disappears entirely once nothing is pending, rather than sitting there empty.
-Everywhere else, widgets follow Notes.
+`.realm.md` gains `number`. The rest of its schema stands.
 
 ---
 
-## 5. Creating things
+## 5. What stays ours
 
-**New Realm is a full-screen overlay**, asking for a name and a purpose. A Realm is a rare,
-consequential decision — it creates a folder, an identity and a context the user will live in —
-and an inline field in a tab bar makes it feel like adding a row to a list. The overlay is the
-one place in Stage 1 that interrupts, and it earns it. It seeds `.realm.md`, `Tasks.md` and
-`Projects/`, picks a palette from the name so the new Realm looks unlike its neighbours, and
-switches to it. No template picker and no theme picker at Stage 1.
+The prototype is a face, not a product. These hold, and no screenshot overrides them:
 
-*The purpose is stored in `.realm.md` as a `purpose:` key. It is not decoration: it is the first
-thing the Steward should read about a Realm.*
-
-**New Project is a rail icon** opening the Right Panel with a name field. It creates the project
-in the **current Realm** — there is no Realm picker, because the user is standing in the Realm
-they mean — then creates the folder and its `index.md` from a template and opens the index.
-
-**New Note stays in the file explorer**, named inline, created in the current Realm. It is a file
-operation on the tree in front of the user, unlike a project, which is a structure.
+- **Local-first.** Markdown on disk is the only source of truth. `localStorage` holds nothing; SQLite is a rebuildable cache.
+- **Note-based.** A task is a checklist line, a project is a folder with an `index.md`, a Realm is a folder with a `.realm.md`. No tables.
+- **GTD, with the AI as a partner rather than an oracle.** Capture costs nothing and lands in one inbox; triage is a ritual with a surface; commitment is deliberate and writes to the Daily Note; review is the morning's first act. The Steward assembles context in the app, reads the vault, and proposes diffs the user accepts (ADR-0015, ADR-0026).
+- **Immersion.** The Realm wash, the Dungeon, the blocking limb and the quiet chrome all exist to make one area of work feel like a room you are standing in.
 
 ---
 
-## 6. Capture and the Inbox
+## 6. Port order
 
-**One inbox, `Core/Inbox.md`, above the Realms.** Realms no longer have an `Inbox.md`. It is
-fixed as the first item in Core's file tree, so it is never buried and never in doubt.
+Each phase ships and is verified in a browser before the next begins.
 
-An inbox exists so that capture costs nothing, and the moment of capture — mid-browse,
-mid-thought — is exactly when a user is least willing to decide where something belongs. Making
-them choose a Realm first asks the question the inbox was invented to postpone. One bucket also
-means one triage ritual rather than one per Realm, which is the argument `DESIGN.md` §5 already
-made once about quick-add.
+**P1 — The visual system.** Tokens, fonts, the Realm wash, the chrome surfaces, `deriveDarkHue` and
+the twelve palettes. Nothing moves; everything already built changes colour. *Done when* all three
+Realms look like the screenshots at rest.
 
-The cost is real and worth naming: a user who *does* know where something goes can no longer
-pre-file it, so triage has to be fast — one keystroke per item to assign a Realm. Reaching the
-inbox from inside another Realm also means going to Core first, which is a deliberate trip rather
-than an accident.
+**P2 — Top bar.** Dots, numbers, accent-filled active tab, git indicator, settings. *Done when*
+switching Realm repaints the whole window.
 
-Stage 3 Capture therefore becomes a single action rather than a "Save to" submenu of Realms.
+**P3 — File explorer.** Workspace header with purpose, Inbox count, standing-context section, hover
+actions. *Done when* Core matches its screenshot row for row.
 
-**The Triage widget is held.** `Core/Inbox.md` is a destination in Stage 1 and a file the user can
-open and edit; the widget that drains it is not scheduled. When it arrives it should probably be a
-second section inside Yesterday's Review rather than a widget beside it — both are "clear the
-decks before you start" surfaces, and two of them compete for the same morning attention.
+**P4 — Notes widget.** Tab bar with icons and pin, status row with lines/words/saved, Preview/Raw
+with per-note memory, pale reading surface. *Done when* a note opens on paper with correct counts
+and the toggle remembers.
 
-**The Welcome tab is a note.** `Core/Welcome.md`, seeded at bootstrap and open on first run,
-giving a short introduction. It is not a special surface, it can be closed, edited or deleted like
-any other note, and there is nothing to build for it beyond its text.
+**P5 — Task Pool and Review.** Count badges, grouped headings with counts, card rows with Commit
+and delete, `level 0` default, carry-all. *Done when* committing from a card writes to the Daily
+Note and the badge decrements.
 
----
+**P6 — Panels re-dressed, Triage built.** The six panels in dark chrome; Triage draining
+`Core/Inbox.md` into Realms, with the explorer's count wired to it.
 
-## 7. The note, and how far decorations go
+**P7 — New Realm modal.** Purpose, colour, Shuffle, `Initialize Realm`.
 
-**One editing surface, no modes.** CodeMirror with live-preview decorations over standard
-Markdown: the file on disk is the truth, so syntax is hidden while the cursor is elsewhere and
-revealed the moment it lands on the line. There is no Edit/Display toggle to be in the wrong one
-of, and the rendered read is a rail icon away.
-
-**Decorations go this far and no further.** Clickable checkboxes, rendered tags, inline task
-affordances and hoverable block IDs are permitted, because each decorates syntax already in the
-file. Anything needing syntax only Ascend understands is not, because the vault has to stay
-legible in Obsidian.
-
-- **Checkboxes** render three states — open, done with the line struck through, deferred as a distinct glyph. Clicking toggles done and not-done; deferred is carry-over's decision, never a click's. A click saves immediately: it is a discrete act, not typing.
-- **Block IDs** are hidden by default, revealed on hovering the line, with click-to-copy. The only reason to see `^t7f3a2` is to paste `[[note#^t7f3a2]]` somewhere else.
-- **Carry counts** render as a small badge rather than `%%carried:3%%`.
-- **Tags** render as pills and are clickable to filter.
-
-**Note tabs are per Realm; pins are global and capped at three.** An unpinned tab belongs to the
-Realm it was opened in and does not follow the user out of it.
-
-**Anything that writes a second file belongs in a widget, not in the note.** Ticking a box edits
-the file being edited; propagating a completion to the other copy of a committed task is the
-Service's job, which knows both copies from their shared block ID.
-
-**The command palette is not Stage 1**, and it takes `Ctrl/Cmd+K`. `DESIGN.md` §5 currently gives
-the Task Widget "a Ctrl/Cmd+K-style overlay"; both cannot have it. The palette wins, because it is
-the near-universal binding for exactly this and because "add a task" can be one of the commands it
-offers — the reverse containment does not work. Until it exists, Search is a rail icon.
-
-**Keyboard navigation beyond that is held.** Moving between Realms, tabs and the explorer by key
-is wanted, but nothing about it is decided, and guessing now would spend bindings twice.
+Stage-gated and outside this plan: the Dungeon timer (Stage 2, with the extension) and the Steward's
+conversation (Stage 6). Their chrome is built in P6; their behaviour waits for their stage.
 
 ---
 
-## 8. What this changes elsewhere
+## 7. Open
 
-Each needs a corresponding edit. The first two need ADRs, because they supersede decisions that
-were taken deliberately and would otherwise be re-litigated.
-
-| Change | Touches |
-|---|---|
-| **Chat is scoped to a Realm and docked** — [ADR-0026](adr/0026-chat-is-scoped-to-a-realm-and-docked-beside-the-page.md) | Recorded. Still to do: `DESIGN.md` §8, `CONTEXT.md`'s **Chat** entry, and the `chats` table's key |
-| **One inbox, in Core** — [ADR-0025](adr/0025-one-inbox-in-core-not-one-per-realm.md) | Recorded. Still to do: `DESIGN.md` §3 and §9, `CONTEXT.md`'s **Inbox** entry, `IMPLEMENTATION.md` §5, and `bootstrapVault`/`createRealm`, which seed a per-Realm inbox today |
-| Widgets declare a **span** and flow into rows | `.realm.md`'s widget schema in `DESIGN.md` §3 and `IMPLEMENTATION.md` §5 |
-| A Dungeon may count **up** as well as down | `CONTEXT.md` defines a Dungeon as "a focus run of a chosen duration"; a count-up run has no chosen duration |
-| `.realm.md` gains `purpose:` | `DESIGN.md` §3's schema, `IMPLEMENTATION.md` §5, the Realm-creation overlay |
-| `Core/Welcome.md` is seeded at bootstrap | `DESIGN.md` §15's "standalone Welcome tab", `IMPLEMENTATION.md` §5 bootstrap |
-| The extension's Side Panel closes on the Ascend tab | Stage 2 extension behaviour; worth stating before the panel is built |
-| Stage 3 Capture is one action, not a Realm submenu | `DESIGN.md` §9 |
-| Realms render as a tab bar | The app's current sidebar list |
-| The view-tab row is retired; widgets are the page | The app's current navigation row and layout |
-| **Right Panel** is a named surface, distinct from **Side Panel** | `CONTEXT.md` needs the entry before the two get confused |
-| `Ctrl/Cmd+K` belongs to the command palette | `DESIGN.md` §5's Task Widget paragraph |
-
----
-
-## 9. Still open
-
-- The maximum height of the Notes widget, in lines or viewport fraction.
-- Whether the Dungeon is a rail panel, a widget on the page, or both — the mocks show a Deep Work widget with a Preset and a timer, while §2 has it as a rail icon.
-- How per-Realm identity reads against a light page: the mocks distinguish Realms by accent alone, where `DESIGN.md` §3 asks for views that differ drastically.
-- Whether the Right Panel's width is fixed, remembered, or draggable.
-- Whether a Realm's `purpose:` is shown anywhere in Stage 1, or only stored for the Steward.
-- Whether widgets other than Yesterday's Review can be placed above Notes, and whether that is a per-Realm choice or a global order.
-- What happens to an open Right Panel when the user switches Realm: close, or follow with the new Realm's content.
+- Whether `Sessions/` shows when empty or hides, as it does now.
+- Whether the sidebar's collapsed state persists across restarts, and where — `meta`, like pins.
+- What the git indicator shows before Phase 2.5 exists.
+- Whether `number` renumbers when a Realm is deleted, or is a permanent identity.
