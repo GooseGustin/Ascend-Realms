@@ -22,9 +22,16 @@ async function write(relative: string, contents: string): Promise<void> {
   await writeFile(target, contents, "utf8");
 }
 
-function backlinks(): { source_path: string; target_path: string | null; target_id: string | null; raw_target: string }[] {
+function backlinks(): {
+  source_path: string;
+  target_path: string | null;
+  target_id: string | null;
+  raw_target: string;
+}[] {
   return database
-    .query("SELECT source_path, target_path, target_id, raw_target FROM backlinks ORDER BY raw_target")
+    .query(
+      "SELECT source_path, target_path, target_id, raw_target FROM backlinks ORDER BY raw_target",
+    )
     .all() as never;
 }
 
@@ -55,18 +62,17 @@ describe("indexing block ids", () => {
   });
 
   it("indexes block ids on tasks, headings and quotes alike", async () => {
-    await write("Core/Mixed.md", [
-      "## A heading ^head01",
-      "",
-      "- [ ] A task ^task01",
-      "",
-      "> A quote ^quote1",
-      "",
-    ].join("\n"));
+    await write(
+      "Core/Mixed.md",
+      ["## A heading ^head01", "", "- [ ] A task ^task01", "", "> A quote ^quote1", ""].join("\n"),
+    );
     await rebuildIndex(database, vault);
 
-    expect(queryBlocks(database, "Core/Mixed.md").map((block) => block.blockId))
-      .toEqual(["head01", "task01", "quote1"]);
+    expect(queryBlocks(database, "Core/Mixed.md").map((block) => block.blockId)).toEqual([
+      "head01",
+      "task01",
+      "quote1",
+    ]);
   });
 
   it("agrees with the task index on line numbers", async () => {
@@ -74,9 +80,9 @@ describe("indexing block ids", () => {
     await rebuildIndex(database, vault);
 
     const block = resolveBlock(database, "aaa111")[0];
-    const task = database
-      .query("SELECT line_no FROM tasks WHERE block_id = 'aaa111'")
-      .get() as { line_no: number } | null;
+    const task = database.query("SELECT line_no FROM tasks WHERE block_id = 'aaa111'").get() as {
+      line_no: number;
+    } | null;
 
     // A block id on a task line must address the same line the task does.
     expect(block?.line).toBe(task?.line_no);

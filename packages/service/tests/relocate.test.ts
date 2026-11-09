@@ -20,15 +20,27 @@ async function write(relative: string, contents: string): Promise<void> {
 }
 
 const exists = (relative: string) =>
-  stat(path.join(vault, relative)).then(() => true, () => false);
+  stat(path.join(vault, relative)).then(
+    () => true,
+    () => false,
+  );
 
 const read = (relative: string) => readFile(path.join(vault, relative), "utf8");
 
 beforeEach(async () => {
   vault = await mkdtemp(path.join(tmpdir(), "ascend-relocate-"));
-  await write("Coding/Tasks.md", "---\nid: aaa\ncreated: 2026-01-01T00:00:00.000Z\n---\n\n- [ ] One\n");
-  await write("Coding/Projects/alpha/index.md", "---\nid: bbb\ncreated: 2026-01-01T00:00:00.000Z\n---\n\n# Alpha\n");
-  await write("Coding/Projects/alpha/notes.md", "---\nid: ccc\ncreated: 2026-01-01T00:00:00.000Z\n---\n\nNotes\n");
+  await write(
+    "Coding/Tasks.md",
+    "---\nid: aaa\ncreated: 2026-01-01T00:00:00.000Z\n---\n\n- [ ] One\n",
+  );
+  await write(
+    "Coding/Projects/alpha/index.md",
+    "---\nid: bbb\ncreated: 2026-01-01T00:00:00.000Z\n---\n\n# Alpha\n",
+  );
+  await write(
+    "Coding/Projects/alpha/notes.md",
+    "---\nid: ccc\ncreated: 2026-01-01T00:00:00.000Z\n---\n\nNotes\n",
+  );
   await mkdir(path.join(vault, "Writing"), { recursive: true });
 });
 
@@ -62,14 +74,16 @@ describe("moving", () => {
   });
 
   it("refuses to move a folder inside itself", async () => {
-    await expect(moveEntry(vault, "Coding/Projects", "Coding/Projects/alpha"))
-      .rejects.toThrow(/inside itself/);
+    await expect(moveEntry(vault, "Coding/Projects", "Coding/Projects/alpha")).rejects.toThrow(
+      /inside itself/,
+    );
     expect(await exists("Coding/Projects/alpha/index.md")).toBe(true);
   });
 
   it("refuses to leave the vault", async () => {
-    await expect(moveEntry(vault, "Coding/Tasks.md", "../elsewhere"))
-      .rejects.toThrow(/outside the vault/);
+    await expect(moveEntry(vault, "Coding/Tasks.md", "../elsewhere")).rejects.toThrow(
+      /outside the vault/,
+    );
   });
 
   it("refuses to move a Realm or its configuration", async () => {
@@ -79,7 +93,9 @@ describe("moving", () => {
   });
 
   it("reports a source that is gone rather than creating one", async () => {
-    await expect(moveEntry(vault, "Coding/Missing.md", "Writing")).rejects.toThrow(/no longer exists/);
+    await expect(moveEntry(vault, "Coding/Missing.md", "Writing")).rejects.toThrow(
+      /no longer exists/,
+    );
   });
 });
 

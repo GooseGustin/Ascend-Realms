@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "dependencies": {
     "@ascend/shared": "workspace:*",
@@ -26,11 +27,15 @@
     "tailwindcss": "^4.3.3"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "latest",
+    "@testing-library/dom": "latest",
+    "@testing-library/react": "latest",
     "@types/katex": "^0.16.8",
     "@types/react": "latest",
     "@types/react-dom": "latest",
     "@vitejs/plugin-react": "latest",
     "bun-types": "latest",
+    "happy-dom": "latest",
     "typescript": "latest",
     "vite": "latest"
   }

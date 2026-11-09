@@ -8,13 +8,20 @@ import { Database } from "bun:sqlite";
  * safe for the cache half of the database — see the REBUILDABLE header in
  * db/schema/001_initial.sql.
  */
-export const REBUILDABLE_TABLES = ["notes_fts", "backlinks", "blocks", "tasks", "notes", "realms"] as const;
+export const REBUILDABLE_TABLES = [
+  "notes_fts",
+  "backlinks",
+  "blocks",
+  "tasks",
+  "notes",
+  "realms",
+] as const;
 
 function readSchemaVersion(database: Database): string | undefined {
   try {
-    const row = database.query("SELECT value FROM meta WHERE key = 'schema_version'").get() as
-      | { value?: string }
-      | null;
+    const row = database.query("SELECT value FROM meta WHERE key = 'schema_version'").get() as {
+      value?: string;
+    } | null;
     return row?.value;
   } catch {
     return undefined;
@@ -38,7 +45,10 @@ function dropRebuildableTables(database: Database): void {
  *
  * Returns true when the caller needs to trigger a full reindex.
  */
-export async function migrateDatabase(database: Database, schemaDirectory: string): Promise<boolean> {
+export async function migrateDatabase(
+  database: Database,
+  schemaDirectory: string,
+): Promise<boolean> {
   const files = (await readdir(schemaDirectory)).filter((file) => file.endsWith(".sql")).sort();
   if (files.length === 0) return false;
 
@@ -53,7 +63,10 @@ export async function migrateDatabase(database: Database, schemaDirectory: strin
   database.transaction(() => {
     if (rebuilt) dropRebuildableTables(database);
     for (const sql of contents) database.run(sql);
-    database.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", ["schema_version", latest]);
+    database.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", [
+      "schema_version",
+      latest,
+    ]);
   })();
 
   return rebuilt || current === undefined;

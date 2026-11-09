@@ -60,7 +60,8 @@ describe("bootstrap", () => {
   });
 
   it("refuses to start without a vault", async () => {
-    await expect(startService({ configDir: path.join(root, "config"), environment: "development" }))
-      .rejects.toThrow(/No vault selected/);
+    await expect(
+      startService({ configDir: path.join(root, "config"), environment: "development" }),
+    ).rejects.toThrow(/No vault selected/);
   });
 });

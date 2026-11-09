@@ -15,7 +15,11 @@ export async function readLock(configDir: string): Promise<LockFile | undefined>
   const lockPath = getLockPath(configDir);
   try {
     const value = JSON.parse(await readFile(lockPath, "utf8")) as Partial<LockFile>;
-    if (typeof value.pid !== "number" || typeof value.port !== "number" || typeof value.vault !== "string") {
+    if (
+      typeof value.pid !== "number" ||
+      typeof value.port !== "number" ||
+      typeof value.vault !== "string"
+    ) {
       return undefined;
     }
     return value as LockFile;

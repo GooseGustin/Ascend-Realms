@@ -51,7 +51,13 @@ describe("bootstrap", () => {
   test("gives every seeded note an id, and the Daily folder none", async () => {
     await bootstrapVault(vault, "development");
 
-    for (const note of ["Core/Tasks.md", "Core/Inbox.md", "Core/Welcome.md", "Core/Goals.md", "Core/Profile.md"]) {
+    for (const note of [
+      "Core/Tasks.md",
+      "Core/Inbox.md",
+      "Core/Welcome.md",
+      "Core/Goals.md",
+      "Core/Profile.md",
+    ]) {
       expect(String((await frontmatterOf(note)).id)).toMatch(ID);
     }
   });

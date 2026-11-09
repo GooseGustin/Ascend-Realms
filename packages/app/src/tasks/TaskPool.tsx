@@ -24,7 +24,12 @@ function groupOf(task: SharedTask, realm: string): string {
   return parts.slice(1).join("/").replace(/\.md$/, "") || realm;
 }
 
-function PoolTask({ task, onCommit, onToggle, onRemove }: {
+function PoolTask({
+  task,
+  onCommit,
+  onToggle,
+  onRemove,
+}: {
   task: SharedTask;
   onCommit: (task: SharedTask) => void;
   onToggle: (task: SharedTask, done: boolean) => void;
@@ -52,17 +57,30 @@ function PoolTask({ task, onCommit, onToggle, onRemove }: {
         type="button"
       />
       <span className="pool-text">{task.text}</span>
-      {task.carried !== undefined && <span className="badge" title={`Carried ${task.carried}×`}>×{task.carried}</span>}
+      {task.carried !== undefined && (
+        <span className="badge" title={`Carried ${task.carried}×`}>
+          ×{task.carried}
+        </span>
+      )}
       <div className="pool-actions">
         <button
           className={`commit-button ${committed ? "flashed" : ""}`}
-          onClick={() => { onCommit(task); setCommitted(true); }}
+          onClick={() => {
+            onCommit(task);
+            setCommitted(true);
+          }}
           title="Commit to today's Daily Note"
           type="button"
         >
           {committed ? "Committed" : "→ Commit"}
         </button>
-        <button className="pool-remove" onClick={() => onRemove(task)} aria-label="Delete this line" title="Delete this line" type="button">
+        <button
+          className="pool-remove"
+          onClick={() => onRemove(task)}
+          aria-label="Delete this line"
+          title="Delete this line"
+          type="button"
+        >
           <Trash2 className="w-3.5 h-3.5" />
         </button>
       </div>
@@ -70,7 +88,17 @@ function PoolTask({ task, onCommit, onToggle, onRemove }: {
   );
 }
 
-export function PoolHead({ realm, count, open, flat, value, onToggleOpen, onToggleFlat, onChange, onSubmit }: {
+export function PoolHead({
+  realm,
+  count,
+  open,
+  flat,
+  value,
+  onToggleOpen,
+  onToggleFlat,
+  onChange,
+  onSubmit,
+}: {
   realm: string;
   count: number;
   open: boolean;
@@ -124,7 +152,14 @@ export function PoolHead({ realm, count, open, flat, value, onToggleOpen, onTogg
   );
 }
 
-export function TaskPoolWidget({ tasks, realm, flat, onCommit, onToggle, onRemove }: {
+export function TaskPoolWidget({
+  tasks,
+  realm,
+  flat,
+  onCommit,
+  onToggle,
+  onRemove,
+}: {
   tasks: SharedTask[];
   realm: string;
   flat: boolean;
@@ -148,7 +183,11 @@ export function TaskPoolWidget({ tasks, realm, flat, onCommit, onToggle, onRemov
 
   if (tasks.length === 0) return <div className="muted small">No open tasks here yet.</div>;
   if (visible.length === 0) {
-    return <div className="muted small">Only subtasks are open here. Switch to All levels to see them.</div>;
+    return (
+      <div className="muted small">
+        Only subtasks are open here. Switch to All levels to see them.
+      </div>
+    );
   }
 
   return (

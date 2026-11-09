@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { Bot, ChevronLeft, ChevronRight, Eye, FolderPlus, Inbox, Search, Timer } from "lucide-react";
+import {
+  Bot,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  FolderPlus,
+  Inbox,
+  Search,
+  Timer,
+} from "lucide-react";
 
 /**
  * The rail: a floating cluster at the lower right, not a sidebar — five
@@ -27,7 +36,11 @@ const ITEMS: RailItem[] = [
   { id: "dungeon", label: "Dungeon and Presets", icon: Timer, stage: "Stage 2" },
 ];
 
-export function Rail({ open, badge, onToggle }: {
+export function Rail({
+  open,
+  badge,
+  onToggle,
+}: {
   open: PanelId | null;
   badge?: Partial<Record<PanelId, number>>;
   onToggle: (id: PanelId) => void;
@@ -39,7 +52,10 @@ export function Rail({ open, badge, onToggle }: {
 
   if (!expanded) {
     return (
-      <div className={`fixed ${open ? "right-[348px]" : "right-0"} bottom-12 z-40`} onMouseEnter={() => setExpanded(true)}>
+      <div
+        className={`fixed ${open ? "right-[348px]" : "right-0"} bottom-12 z-40`}
+        onMouseEnter={() => setExpanded(true)}
+      >
         <button
           onClick={() => setExpanded(true)}
           title="Workspace tools"

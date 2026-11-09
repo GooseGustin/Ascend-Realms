@@ -39,7 +39,13 @@ function toPosix(value: string): string {
 }
 
 export function slugify(value: string): string {
-  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "realm";
+  return (
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "realm"
+  );
 }
 
 /** Daily Notes and Session notes never contribute to the Task Pool. */
@@ -108,9 +114,7 @@ function indexTaskLines(database: Database, notePath: string, content: string): 
     // gives that parent as its `id`. Storing only the block id dropped the link
     // for every task the user had not yet given a `^blockid`, which is most of
     // them, and left the UI unable to draw the nesting it had just parsed.
-    const parentIdentity = parent
-      ? parent.blockId ?? `${notePath}:${parent.line}`
-      : null;
+    const parentIdentity = parent ? (parent.blockId ?? `${notePath}:${parent.line}`) : null;
     const state = parsed.done ? "done" : parsed.deferred ? "deferred" : "open";
     database.run(
       `INSERT INTO tasks (block_id, note_path, parent_block_id, level, role, text, state, reminder_time, carried_count, line_no)
@@ -163,7 +167,12 @@ function indexBlocks(database: Database, notePath: string, content: string): num
   return count;
 }
 
-function indexBacklinks(database: Database, notePath: string, content: string, byBasename: Map<string, string>): void {
+function indexBacklinks(
+  database: Database,
+  notePath: string,
+  content: string,
+  byBasename: Map<string, string>,
+): void {
   const seen = new Set<string>();
   for (const match of content.matchAll(wikiLinkPattern)) {
     const raw = match[1]?.trim();
@@ -215,9 +224,9 @@ async function indexRealms(database: Database, vault: string): Promise<Map<strin
  */
 function uniqueIdFor(database: Database, notePath: string, candidate: unknown): string | null {
   if (typeof candidate !== "string" || !candidate) return null;
-  const owner = database.query("SELECT path FROM notes WHERE id = ?").get(candidate) as
-    | { path: string }
-    | null;
+  const owner = database.query("SELECT path FROM notes WHERE id = ?").get(candidate) as {
+    path: string;
+  } | null;
   return !owner || owner.path === notePath ? candidate : null;
 }
 
@@ -290,7 +299,11 @@ export async function rebuildIndex(database: Database, vault: string): Promise<I
 }
 
 /** Reindexes one note after the Service has written it. */
-export async function reindexNote(database: Database, vault: string, notePath: string): Promise<void> {
+export async function reindexNote(
+  database: Database,
+  vault: string,
+  notePath: string,
+): Promise<void> {
   const relative = toPosix(notePath);
   if (isDotfileNote(relative)) {
     await indexRealms(database, vault);
@@ -311,8 +324,11 @@ export async function reindexNote(database: Database, vault: string, notePath: s
 export async function scanVault(database: Database, vault: string): Promise<ScanResult> {
   const files = (await listMarkdownFiles(vault)).filter((file) => !isDotfileNote(file));
   const known = new Map<string, { mtime: number; size: number }>();
-  for (const row of database.query("SELECT path, mtime, size FROM notes").all() as
-      { path: string; mtime: number; size: number }[]) {
+  for (const row of database.query("SELECT path, mtime, size FROM notes").all() as {
+    path: string;
+    mtime: number;
+    size: number;
+  }[]) {
     known.set(row.path, { mtime: row.mtime, size: row.size });
   }
 
@@ -403,22 +419,40 @@ export interface BlockRef {
  * caller say so rather than guessing.
  */
 export function resolveBlock(database: Database, blockId: string, notePath?: string): BlockRef[] {
-  const rows = (notePath
-    ? database
-      .query("SELECT note_path, block_id, line_no, text FROM blocks WHERE block_id = ? AND note_path = ?")
-      .all(blockId, notePath)
-    : database
-      .query("SELECT note_path, block_id, line_no, text FROM blocks WHERE block_id = ? ORDER BY note_path")
-      .all(blockId)) as { note_path: string; block_id: string; line_no: number; text: string }[];
-  return rows.map((row) => ({ path: row.note_path, blockId: row.block_id, line: row.line_no, text: row.text }));
+  const rows = (
+    notePath
+      ? database
+          .query(
+            "SELECT note_path, block_id, line_no, text FROM blocks WHERE block_id = ? AND note_path = ?",
+          )
+          .all(blockId, notePath)
+      : database
+          .query(
+            "SELECT note_path, block_id, line_no, text FROM blocks WHERE block_id = ? ORDER BY note_path",
+          )
+          .all(blockId)
+  ) as { note_path: string; block_id: string; line_no: number; text: string }[];
+  return rows.map((row) => ({
+    path: row.note_path,
+    blockId: row.block_id,
+    line: row.line_no,
+    text: row.text,
+  }));
 }
 
 /** Every block id in one note, for an editor that wants to offer them. */
 export function queryBlocks(database: Database, notePath: string): BlockRef[] {
   const rows = database
-    .query("SELECT note_path, block_id, line_no, text FROM blocks WHERE note_path = ? ORDER BY line_no")
+    .query(
+      "SELECT note_path, block_id, line_no, text FROM blocks WHERE note_path = ? ORDER BY line_no",
+    )
     .all(notePath) as { note_path: string; block_id: string; line_no: number; text: string }[];
-  return rows.map((row) => ({ path: row.note_path, blockId: row.block_id, line: row.line_no, text: row.text }));
+  return rows.map((row) => ({
+    path: row.note_path,
+    blockId: row.block_id,
+    line: row.line_no,
+    text: row.text,
+  }));
 }
 
 /** The Task Pool: source lines in one Realm, never Daily copies. */
@@ -531,8 +565,12 @@ export function queryBacklinkDetail(database: Database, notePath: string): Backl
         ORDER BY b.source_path, b.target_id`,
     )
     .all(notePath) as {
-      path: string; block_id: string | null; raw: string; title: string; block_text: string | null;
-    }[];
+    path: string;
+    block_id: string | null;
+    raw: string;
+    title: string;
+    block_text: string | null;
+  }[];
   return rows.map((row) => ({
     path: row.path,
     title: row.title,
@@ -562,25 +600,29 @@ export function queryProjects(database: Database, realm: string): Project[] {
     )
     .all(`${realm}/Projects/%`) as { path: string }[];
 
-  return rows
-    // <realm>/Projects/<name>/index.md and no deeper: a folder inside a project
-    // is part of that project, not a project of its own (ADR-0021).
-    .filter((row) => row.path.split("/").length === 4)
-    .map((row) => {
-      const directory = row.path.slice(0, row.path.lastIndexOf("/"));
-      const count = database
-        .query("SELECT COUNT(*) AS count FROM tasks WHERE role = 'source' AND note_path LIKE ?")
-        .get(`${directory}/%`) as { count?: number } | null;
-      return {
-        path: directory,
-        name: directory.split("/").pop() ?? directory,
-        index_path: row.path,
-        task_count: count?.count ?? 0,
-      };
-    });
+  return (
+    rows
+      // <realm>/Projects/<name>/index.md and no deeper: a folder inside a project
+      // is part of that project, not a project of its own (ADR-0021).
+      .filter((row) => row.path.split("/").length === 4)
+      .map((row) => {
+        const directory = row.path.slice(0, row.path.lastIndexOf("/"));
+        const count = database
+          .query("SELECT COUNT(*) AS count FROM tasks WHERE role = 'source' AND note_path LIKE ?")
+          .get(`${directory}/%`) as { count?: number } | null;
+        return {
+          path: directory,
+          name: directory.split("/").pop() ?? directory,
+          index_path: row.path,
+          task_count: count?.count ?? 0,
+        };
+      })
+  );
 }
 
 export function countIndexedNotes(database: Database): number {
-  const row = database.query("SELECT COUNT(*) AS count FROM notes").get() as { count?: number } | null;
+  const row = database.query("SELECT COUNT(*) AS count FROM notes").get() as {
+    count?: number;
+  } | null;
   return row?.count ?? 0;
 }

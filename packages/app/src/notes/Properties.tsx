@@ -30,9 +30,12 @@ function readFrontmatter(content: string): Property[] {
   for (const raw of match[1].split(/\r?\n/)) {
     if (!raw.trim() || raw.trimStart().startsWith("#")) continue;
 
-    const indented = raw.startsWith(" ") || raw.startsWith("\t") || raw.trimStart().startsWith("- ");
+    const indented =
+      raw.startsWith(" ") || raw.startsWith("\t") || raw.trimStart().startsWith("- ");
     if (indented && pending) {
-      pending.value = pending.value ? `${pending.value}, ${raw.trim().replace(/^-\s*/, "")}` : raw.trim();
+      pending.value = pending.value
+        ? `${pending.value}, ${raw.trim().replace(/^-\s*/, "")}`
+        : raw.trim();
       continue;
     }
 
@@ -80,10 +83,14 @@ export function Properties({ content }: { content: string }) {
         <dl className="px-2.5 pb-2 flex flex-col gap-1">
           {shown.map((property) => (
             <div key={property.key} className="flex items-baseline gap-2 text-[11px]">
-              <dt className={`font-mono shrink-0 w-28 truncate ${DIM.has(property.key) ? "text-[var(--text-dim)] opacity-60" : "text-[var(--text-dim)]"}`}>
+              <dt
+                className={`font-mono shrink-0 w-28 truncate ${DIM.has(property.key) ? "text-[var(--text-dim)] opacity-60" : "text-[var(--text-dim)]"}`}
+              >
                 {property.key}
               </dt>
-              <dd className={`m-0 font-mono truncate ${DIM.has(property.key) ? "text-[var(--text-dim)] opacity-60" : "text-[var(--text)]"}`}>
+              <dd
+                className={`m-0 font-mono truncate ${DIM.has(property.key) ? "text-[var(--text-dim)] opacity-60" : "text-[var(--text)]"}`}
+              >
                 {property.value || "—"}
               </dd>
             </div>

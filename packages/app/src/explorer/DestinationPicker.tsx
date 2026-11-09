@@ -30,7 +30,13 @@ export function foldersIn(files: string[], realms: string[]): string[] {
   return [...folders].sort();
 }
 
-export function DestinationPicker({ request, files, realms, onCancel, onConfirm }: {
+export function DestinationPicker({
+  request,
+  files,
+  realms,
+  onCancel,
+  onConfirm,
+}: {
   request: RelocateRequest;
   files: string[];
   realms: string[];
@@ -54,7 +60,9 @@ export function DestinationPicker({ request, files, realms, onCancel, onConfirm 
   }, [files, realms, mode, parent, source]);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onCancel(); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onCancel();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onCancel]);
@@ -71,7 +79,9 @@ export function DestinationPicker({ request, files, realms, onCancel, onConfirm 
         aria-label={`${verb} ${name}`}
       >
         <header className="picker-head">
-          <h2>{verb} <strong>{name}</strong></h2>
+          <h2>
+            {verb} <strong>{name}</strong>
+          </h2>
           <p className="muted small">
             {mode === "move" ? "From" : "Copying from"} <code>{parent || "the vault root"}</code>
           </p>
@@ -95,9 +105,11 @@ export function DestinationPicker({ request, files, realms, onCancel, onConfirm 
                 onDoubleClick={() => onConfirm(folder)}
                 type="button"
               >
-                {chosen
-                  ? <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
-                  : <Folder className="w-3.5 h-3.5 shrink-0 text-[var(--ink-dim)]" />}
+                {chosen ? (
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
+                ) : (
+                  <Folder className="w-3.5 h-3.5 shrink-0 text-[var(--ink-dim)]" />
+                )}
                 <span className="picker-name">{folder.split("/").pop()}</span>
                 <span className="picker-path">{folder}</span>
               </button>
@@ -107,12 +119,21 @@ export function DestinationPicker({ request, files, realms, onCancel, onConfirm 
 
         <footer className="picker-foot">
           <span className="muted small">
-            {destination
-              ? <>→ <code>{destination}/{name}</code></>
-              : "Pick a destination."}
+            {destination ? (
+              <>
+                →{" "}
+                <code>
+                  {destination}/{name}
+                </code>
+              </>
+            ) : (
+              "Pick a destination."
+            )}
           </span>
           <div className="picker-actions">
-            <button className="ghost-button" onClick={onCancel} type="button">Cancel</button>
+            <button className="ghost-button" onClick={onCancel} type="button">
+              Cancel
+            </button>
             <button
               className="primary-button"
               disabled={destination === null}

@@ -6,7 +6,13 @@ import { X } from "lucide-react";
  * close. Lifted from the prototype's repeated panel header (ADR-0027) and made
  * one component, because six copies of a header is six places to drift.
  */
-export function PanelFrame({ title, subtitle, icon, onClose, children }: {
+export function PanelFrame({
+  title,
+  subtitle,
+  icon,
+  onClose,
+  children,
+}: {
   title: string;
   subtitle?: string;
   icon: ReactNode;
@@ -23,7 +29,9 @@ export function PanelFrame({ title, subtitle, icon, onClose, children }: {
           <span className="min-w-0">
             <span className="block text-xs font-semibold text-[var(--ink)] truncate">{title}</span>
             {subtitle && (
-              <span className="block text-[10px] font-mono text-[var(--ink-dim)] truncate">{subtitle}</span>
+              <span className="block text-[10px] font-mono text-[var(--ink-dim)] truncate">
+                {subtitle}
+              </span>
             )}
           </span>
         </div>

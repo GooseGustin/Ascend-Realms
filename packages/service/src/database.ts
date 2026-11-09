@@ -21,7 +21,9 @@ export class ServiceDatabase {
 
   getIndexCount(): number {
     try {
-      const row = this.database.query("SELECT COUNT(*) AS count FROM tasks").get() as { count?: number } | null;
+      const row = this.database.query("SELECT COUNT(*) AS count FROM tasks").get() as {
+        count?: number;
+      } | null;
       return row?.count ?? 0;
     } catch {
       return 0;

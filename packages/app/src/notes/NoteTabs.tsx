@@ -46,7 +46,14 @@ function tabLabel(path: string, title: string): string {
   return title || file;
 }
 
-function Tab({ path, title, active, pinned, onSelect, onClose }: {
+function Tab({
+  path,
+  title,
+  active,
+  pinned,
+  onSelect,
+  onClose,
+}: {
   path: string;
   title: string;
   active: boolean;
@@ -67,19 +74,34 @@ function Tab({ path, title, active, pinned, onSelect, onClose }: {
         {iconFor(path)}
         <span className="note-tab-label">{tabLabel(path, title)}</span>
       </button>
-      {pinned
-        ? <Pin className="w-3 h-3 shrink-0 text-[var(--accent)]" aria-label="Pinned" />
-        : onClose && (
-          <button className="tab-close" onClick={onClose} aria-label={`Close ${path}`} type="button">
+      {pinned ? (
+        <Pin className="w-3 h-3 shrink-0 text-[var(--accent)]" aria-label="Pinned" />
+      ) : (
+        onClose && (
+          <button
+            className="tab-close"
+            onClick={onClose}
+            aria-label={`Close ${path}`}
+            type="button"
+          >
             <X className="w-3 h-3" />
           </button>
-        )}
+        )
+      )}
     </span>
   );
 }
 
 export function NoteTabs({
-  tabs, pins, selectedPath, title, open, onSelect, onClose, onToggle, onNew,
+  tabs,
+  pins,
+  selectedPath,
+  title,
+  open,
+  onSelect,
+  onClose,
+  onToggle,
+  onNew,
 }: {
   tabs: string[];
   pins: string[];
@@ -119,7 +141,13 @@ export function NoteTabs({
             onClose={() => onClose(path)}
           />
         ))}
-        <button className="note-tab-add" onClick={onNew} title="New note" aria-label="New note" type="button">
+        <button
+          className="note-tab-add"
+          onClick={onNew}
+          title="New note"
+          aria-label="New note"
+          type="button"
+        >
           <Plus className="w-3.5 h-3.5" />
         </button>
       </div>
@@ -151,7 +179,15 @@ const SAVE_LABEL: Record<SaveState, string> = {
   unsaved: "Unsaved",
 };
 
-export function NoteStatus({ path, content, saveState, view, onView, onPin, pinned }: {
+export function NoteStatus({
+  path,
+  content,
+  saveState,
+  view,
+  onView,
+  onPin,
+  pinned,
+}: {
   path: string;
   content: string;
   saveState: SaveState;
@@ -165,7 +201,9 @@ export function NoteStatus({ path, content, saveState, view, onView, onPin, pinn
     <div className="note-status">
       {/* The full vault path, not the filename: it is what makes a note called
           `index` or `file-1` legible at a glance. */}
-      <span className="note-path" title={path}>{path}</span>
+      <span className="note-path" title={path}>
+        {path}
+      </span>
       <div className="note-status-right">
         <span className="note-count">{lines} lines</span>
         <span className="note-count">{words} words</span>

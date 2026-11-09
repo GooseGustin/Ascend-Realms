@@ -7,7 +7,14 @@ import { parseFrontmatter } from "./frontmatter.js";
 
 export { parseFrontmatter } from "./frontmatter.js";
 
-const RESERVED_ROOT_FILES = new Set([".realm.md", "Tasks.md", "Inbox.md", ".git", ".ascend", ".ascend-dev"]);
+const RESERVED_ROOT_FILES = new Set([
+  ".realm.md",
+  "Tasks.md",
+  "Inbox.md",
+  ".git",
+  ".ascend",
+  ".ascend-dev",
+]);
 const realmConfiguration = `---\nrealm: Core\nkind: core\nnumber: 1\npurpose: "Everything that is not yet a Realm. Capture here, triage from here."\nview:\n  background: "#4d2d14"\n  accent: "#f59e0b"\n  typography: sans\nwidgets:\n  - id: yesterday-review\n    open: true\n    span: full\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\n  - id: backlinks\n    open: false\n    span: half\npresets: []\ndefault-preset: Deep\nallowlist: []\n---\n\n# Core\n\nFree-form body. Nothing here is parsed.`;
 const WELCOME_NOTE = `# Welcome to Ascend\n\nAscend is organised around **Realms** — areas of work, each with its own notes, its own\nlook and its own widgets. The tabs along the top switch between them; **Core** is the one\nabove them all, and holds the things that outlive any single Realm.\n\nA few things worth knowing:\n\n- Every note is a Markdown file you own. Open the vault in Obsidian and it all still works.\n- A task is an unchecked line like this one, anywhere in any note:\n  - [ ] Tick this box to see what happens\n- **Inbox** is where captures land. One inbox, above the Realms, so you never have to decide\n  where something goes at the moment you think of it.\n\nThis note is an ordinary note. Edit it, or delete it.`;
 
@@ -16,16 +23,72 @@ const taskLinePattern = /^(\s*)([-*+]|\d+[.)])\s+\[([ xX>])\]\s+(.*)$/;
 const blockIdPattern = /\s+\^([A-Za-z0-9]{6})(?=\s|$)/;
 const carriedPattern = /\s+%%carried:(\d+)%%(?=\s|$)/;
 
-export interface ParsedTaskLine { line: number; text: string; done: boolean; deferred: boolean; blockId: string | undefined; carried: number | undefined; indent: number; marker: string; }
-export interface TaskUpdate { path: string; line?: number; blockId?: string; done?: boolean; }
+export interface ParsedTaskLine {
+  line: number;
+  text: string;
+  done: boolean;
+  deferred: boolean;
+  blockId: string | undefined;
+  carried: number | undefined;
+  indent: number;
+  marker: string;
+}
+export interface TaskUpdate {
+  path: string;
+  line?: number;
+  blockId?: string;
+  done?: boolean;
+}
 
-function toPosix(value: string): string { return value.split(path.sep).join("/"); }
-function relativePath(root: string, filePath: string): string { return toPosix(path.relative(root, filePath)); }
-export function resolveInside(root: string, relativePathValue: string): string { const candidate = path.resolve(root, relativePathValue.replace(/\\/g, "/").replace(/^\/+/, "")); const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`; if (candidate !== root && !candidate.startsWith(prefix)) throw new Error(`Path is outside the vault: ${relativePathValue}`); return candidate; }
-function sanitizeName(name: string): string { return name.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").replace(/\s+/g, " ").trim() || "Untitled"; }
-async function exists(directory: string, name: string): Promise<boolean> { try { await stat(path.join(directory, name)); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; } }
-async function uniquePath(directory: string, stem: string, extension: string): Promise<string> { await mkdir(directory, { recursive: true }); const base = `${stem}${extension}`; if (!(await exists(directory, base))) return path.join(directory, base); for (let index = 2; index < 1000; index += 1) { const candidate = `${stem} ${index}${extension}`; if (!(await exists(directory, candidate))) return path.join(directory, candidate); } throw new Error(`Unable to create a unique filename for ${stem}`); }
-async function writeIfMissing(filePath: string, contents: string): Promise<void> { await mkdir(path.dirname(filePath), { recursive: true }); try { await writeFile(filePath, contents, { encoding: "utf8", flag: "wx" }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; } }
+function toPosix(value: string): string {
+  return value.split(path.sep).join("/");
+}
+function relativePath(root: string, filePath: string): string {
+  return toPosix(path.relative(root, filePath));
+}
+export function resolveInside(root: string, relativePathValue: string): string {
+  const candidate = path.resolve(root, relativePathValue.replace(/\\/g, "/").replace(/^\/+/, ""));
+  const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+  if (candidate !== root && !candidate.startsWith(prefix))
+    throw new Error(`Path is outside the vault: ${relativePathValue}`);
+  return candidate;
+}
+function sanitizeName(name: string): string {
+  return (
+    name
+      .trim()
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+      .replace(/\s+/g, " ")
+      .trim() || "Untitled"
+  );
+}
+async function exists(directory: string, name: string): Promise<boolean> {
+  try {
+    await stat(path.join(directory, name));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+async function uniquePath(directory: string, stem: string, extension: string): Promise<string> {
+  await mkdir(directory, { recursive: true });
+  const base = `${stem}${extension}`;
+  if (!(await exists(directory, base))) return path.join(directory, base);
+  for (let index = 2; index < 1000; index += 1) {
+    const candidate = `${stem} ${index}${extension}`;
+    if (!(await exists(directory, candidate))) return path.join(directory, candidate);
+  }
+  throw new Error(`Unable to create a unique filename for ${stem}`);
+}
+async function writeIfMissing(filePath: string, contents: string): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  try {
+    await writeFile(filePath, contents, { encoding: "utf8", flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+}
 /**
  * Seeds a note that does not exist yet, giving it the frontmatter id every
  * Note carries (IMPLEMENTATION.md section 5). Configuration files such as
@@ -36,10 +99,65 @@ async function seedNote(filePath: string, contents: string): Promise<void> {
   await writeIfMissing(filePath, ensureNoteIdentity(contents));
 }
 
-async function moveExistingRootNotes(root: string, core: string): Promise<void> { const entries = await readdir(root, { withFileTypes: true }); for (const entry of entries) { if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== ".md" || RESERVED_ROOT_FILES.has(entry.name)) continue; const source = path.join(root, entry.name); const destination = await uniquePath(core, path.basename(entry.name, path.extname(entry.name)), path.extname(entry.name)); try { await rename(source, destination); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; await rm(source, { force: true }); } } }
-async function removeTemporaryFiles(directory: string): Promise<void> { await ensureDirectory(directory); const entries = await readdir(directory, { withFileTypes: true }); for (const entry of entries) { const entryPath = path.join(directory, entry.name); if (entry.isDirectory()) await removeTemporaryFiles(entryPath); else if (entry.isFile() && entry.name.endsWith(".tmp")) await rm(entryPath, { force: true }); } }
+async function moveExistingRootNotes(root: string, core: string): Promise<void> {
+  const entries = await readdir(root, { withFileTypes: true });
+  for (const entry of entries) {
+    if (
+      !entry.isFile() ||
+      path.extname(entry.name).toLowerCase() !== ".md" ||
+      RESERVED_ROOT_FILES.has(entry.name)
+    )
+      continue;
+    const source = path.join(root, entry.name);
+    const destination = await uniquePath(
+      core,
+      path.basename(entry.name, path.extname(entry.name)),
+      path.extname(entry.name),
+    );
+    try {
+      await rename(source, destination);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      await rm(source, { force: true });
+    }
+  }
+}
+async function removeTemporaryFiles(directory: string): Promise<void> {
+  await ensureDirectory(directory);
+  const entries = await readdir(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) await removeTemporaryFiles(entryPath);
+    else if (entry.isFile() && entry.name.endsWith(".tmp")) await rm(entryPath, { force: true });
+  }
+}
 
-export async function bootstrapVault(vault: string, environment: ReturnType<typeof getEnvironment> = getEnvironment()): Promise<VaultLayout> { const root = path.resolve(vault); const core = path.join(root, "Core"); const cacheDirectory = getCacheDirectory(root, environment); await ensureDirectory(root); await ensureDirectory(core); await ensureDirectory(cacheDirectory); await moveExistingRootNotes(root, core); await writeIfMissing(path.join(core, ".realm.md"), realmConfiguration); await seedNote(path.join(core, "Tasks.md"), "- [ ] Add tasks here, or use the Task Widget.\n"); await seedNote(path.join(core, "Inbox.md"), "Captured links and text land here.\n"); await seedNote(path.join(core, "Welcome.md"), WELCOME_NOTE); await mkdir(path.join(core, "Projects"), { recursive: true }); await seedNote(path.join(core, "Presets.md"), presets); await seedNote(path.join(core, "Profile.md"), "# Profile\n\n"); await seedNote(path.join(core, "Schedule.md"), "# Schedule\n\n"); await seedNote(path.join(core, "Goals.md"), "# Goals\n\n"); await mkdir(path.join(core, "Daily"), { recursive: true }); await mkdir(path.join(core, "Sessions"), { recursive: true }); await writeIfMissing(path.join(cacheDirectory, ".gitignore"), "*\n"); await removeTemporaryFiles(cacheDirectory); return { root, core, cacheDirectory, databasePath: getDatabasePath(root, environment) }; }
+export async function bootstrapVault(
+  vault: string,
+  environment: ReturnType<typeof getEnvironment> = getEnvironment(),
+): Promise<VaultLayout> {
+  const root = path.resolve(vault);
+  const core = path.join(root, "Core");
+  const cacheDirectory = getCacheDirectory(root, environment);
+  await ensureDirectory(root);
+  await ensureDirectory(core);
+  await ensureDirectory(cacheDirectory);
+  await moveExistingRootNotes(root, core);
+  await writeIfMissing(path.join(core, ".realm.md"), realmConfiguration);
+  await seedNote(path.join(core, "Tasks.md"), "- [ ] Add tasks here, or use the Task Widget.\n");
+  await seedNote(path.join(core, "Inbox.md"), "Captured links and text land here.\n");
+  await seedNote(path.join(core, "Welcome.md"), WELCOME_NOTE);
+  await mkdir(path.join(core, "Projects"), { recursive: true });
+  await seedNote(path.join(core, "Presets.md"), presets);
+  await seedNote(path.join(core, "Profile.md"), "# Profile\n\n");
+  await seedNote(path.join(core, "Schedule.md"), "# Schedule\n\n");
+  await seedNote(path.join(core, "Goals.md"), "# Goals\n\n");
+  await mkdir(path.join(core, "Daily"), { recursive: true });
+  await mkdir(path.join(core, "Sessions"), { recursive: true });
+  await writeIfMissing(path.join(cacheDirectory, ".gitignore"), "*\n");
+  await removeTemporaryFiles(cacheDirectory);
+  return { root, core, cacheDirectory, databasePath: getDatabasePath(root, environment) };
+}
 
 export function ensureNoteIdentity(content: string): string {
   const identity = `id: ${randomUUID()}\ncreated: ${new Date().toISOString()}`;
@@ -51,8 +169,53 @@ export function ensureNoteIdentity(content: string): string {
   if (/^id:\s*\S/m.test(block)) return content;
   return `---\n${identity}\n${block}${content.slice(closing)}`;
 }
-export async function listMarkdownFiles(directory: string, baseDirectory = directory): Promise<string[]> { const entries = await readdir(directory, { withFileTypes: true }); const files: string[] = []; for (const entry of entries) { if (entry.name.startsWith(".") && entry.name !== ".realm.md") continue; if (entry.name === ".git" || entry.name === ".ascend" || entry.name === ".ascend-dev") continue; const entryPath = path.join(directory, entry.name); if (entry.isDirectory()) files.push(...(await listMarkdownFiles(entryPath, baseDirectory))); else if (entry.isFile() && entry.name.endsWith(".md")) files.push(toPosix(path.relative(baseDirectory, entryPath))); } return files.sort(); }
-export async function listRealms(vault: string): Promise<Realm[]> { const entries = await readdir(vault, { withFileTypes: true }); const realms: Realm[] = []; for (const entry of entries) { if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "Core" || entry.name === "Projects") continue; const realmPath = path.join(vault, entry.name); const configPath = path.join(realmPath, ".realm.md"); try { realms.push({ path: relativePath(vault, realmPath), name: entry.name, config: parseFrontmatter(await readFile(configPath, "utf8")).frontmatter }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } } const coreConfig = await readFile(path.join(vault, "Core", ".realm.md"), "utf8").catch(() => ""); realms.unshift({ path: "Core", name: "Core", config: coreConfig ? parseFrontmatter(coreConfig).frontmatter : {} }); return realms; }
+export async function listMarkdownFiles(
+  directory: string,
+  baseDirectory = directory,
+): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") && entry.name !== ".realm.md") continue;
+    if (entry.name === ".git" || entry.name === ".ascend" || entry.name === ".ascend-dev") continue;
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...(await listMarkdownFiles(entryPath, baseDirectory)));
+    else if (entry.isFile() && entry.name.endsWith(".md"))
+      files.push(toPosix(path.relative(baseDirectory, entryPath)));
+  }
+  return files.sort();
+}
+export async function listRealms(vault: string): Promise<Realm[]> {
+  const entries = await readdir(vault, { withFileTypes: true });
+  const realms: Realm[] = [];
+  for (const entry of entries) {
+    if (
+      !entry.isDirectory() ||
+      entry.name.startsWith(".") ||
+      entry.name === "Core" ||
+      entry.name === "Projects"
+    )
+      continue;
+    const realmPath = path.join(vault, entry.name);
+    const configPath = path.join(realmPath, ".realm.md");
+    try {
+      realms.push({
+        path: relativePath(vault, realmPath),
+        name: entry.name,
+        config: parseFrontmatter(await readFile(configPath, "utf8")).frontmatter,
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  const coreConfig = await readFile(path.join(vault, "Core", ".realm.md"), "utf8").catch(() => "");
+  realms.unshift({
+    path: "Core",
+    name: "Core",
+    config: coreConfig ? parseFrontmatter(coreConfig).frontmatter : {},
+  });
+  return realms;
+}
 const realmPalettes = [
   { name: "Sapphire Blue", accent: "#3b82f6", background: "#1d4475", typography: "sans" },
   { name: "Emerald Pine", accent: "#10b981", background: "#185c44", typography: "sans" },
@@ -68,21 +231,82 @@ const realmPalettes = [
   { name: "Ruby Wine", accent: "#e11d48", background: "#5a1728", typography: "serif" },
 ] as const;
 
-export function paletteFor(name: string): { background: string; accent: string; typography: string } {
+export function paletteFor(name: string): {
+  background: string;
+  accent: string;
+  typography: string;
+} {
   let hash = 0;
   for (const character of name) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
   return realmPalettes[hash % realmPalettes.length] ?? realmPalettes[0];
 }
 
-export async function createRealm(vault: string, name: string, purpose = ""): Promise<Realm> { const realm = sanitizeName(name); const directory = await uniquePath(vault, realm, ""); const palette = paletteFor(realm); const number = (await listRealms(vault)).length + 1; const trimmedPurpose = purpose.trim(); const purposeLine = trimmedPurpose ? `purpose: "${trimmedPurpose.replace(/"/g, "'")}"\n` : ""; await writeIfMissing(path.join(directory, ".realm.md"), `---\nrealm: ${realm}\nkind: realm\nnumber: ${number}\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n  - id: task-widget\n    open: true\n  - id: task-pool\n    open: true\n  - id: projects\n    open: true\n  - id: backlinks\n    open: false\n    span: half\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`); await seedNote(path.join(directory, "Tasks.md"), "- [ ] Add tasks here.\n"); await mkdir(path.join(directory, "Projects"), { recursive: true }); return { path: relativePath(vault, directory), name: realm, config: {} }; }
-export async function createProject(vault: string, realmName: string, name: string): Promise<Project> { const realm = sanitizeName(realmName); const projects = path.join(vault, realm, "Projects"); const projectDirectory = await uniquePath(projects, sanitizeName(name), ""); const index = await uniquePath(projectDirectory, "index", ".md"); const displayName = sanitizeName(name); await writeFile(index, ensureNoteIdentity(`---\nname: ${displayName}\nstatus: active\n---\n\n# ${displayName}\n\n## Tasks\n`), "utf8"); return { path: relativePath(vault, projectDirectory), name: displayName, index_path: relativePath(vault, index), task_count: 0 }; }
-async function getNoteStats(filePath: string): Promise<{ mtime: Date }> { return { mtime: (await stat(filePath)).mtime }; }
-export async function readNote(vault: string, relativePathValue: string): Promise<Note> { const filePath = resolveInside(vault, relativePathValue); const content = await readFile(filePath, "utf8"); const parsed = parseFrontmatter(content); const heading = content.split(/\r?\n/).find((line) => line.startsWith("# ")) ?? ""; const relative = relativePath(vault, filePath); return { path: relative, id: typeof parsed.frontmatter.id === "string" ? parsed.frontmatter.id : undefined, title: heading.slice(2).trim() || path.basename(filePath, ".md"), content, realm: relative.split("/")[0] ?? "Core", updated_at: new Date((await getNoteStats(filePath)).mtime).toISOString() }; }
+export async function createRealm(vault: string, name: string, purpose = ""): Promise<Realm> {
+  const realm = sanitizeName(name);
+  const directory = await uniquePath(vault, realm, "");
+  const palette = paletteFor(realm);
+  const number = (await listRealms(vault)).length + 1;
+  const trimmedPurpose = purpose.trim();
+  const purposeLine = trimmedPurpose ? `purpose: "${trimmedPurpose.replace(/"/g, "'")}"\n` : "";
+  await writeIfMissing(
+    path.join(directory, ".realm.md"),
+    `---\nrealm: ${realm}\nkind: realm\nnumber: ${number}\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n  - id: task-widget\n    open: true\n  - id: task-pool\n    open: true\n  - id: projects\n    open: true\n  - id: backlinks\n    open: false\n    span: half\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`,
+  );
+  await seedNote(path.join(directory, "Tasks.md"), "- [ ] Add tasks here.\n");
+  await mkdir(path.join(directory, "Projects"), { recursive: true });
+  return { path: relativePath(vault, directory), name: realm, config: {} };
+}
+export async function createProject(
+  vault: string,
+  realmName: string,
+  name: string,
+): Promise<Project> {
+  const realm = sanitizeName(realmName);
+  const projects = path.join(vault, realm, "Projects");
+  const projectDirectory = await uniquePath(projects, sanitizeName(name), "");
+  const index = await uniquePath(projectDirectory, "index", ".md");
+  const displayName = sanitizeName(name);
+  await writeFile(
+    index,
+    ensureNoteIdentity(
+      `---\nname: ${displayName}\nstatus: active\n---\n\n# ${displayName}\n\n## Tasks\n`,
+    ),
+    "utf8",
+  );
+  return {
+    path: relativePath(vault, projectDirectory),
+    name: displayName,
+    index_path: relativePath(vault, index),
+    task_count: 0,
+  };
+}
+async function getNoteStats(filePath: string): Promise<{ mtime: Date }> {
+  return { mtime: (await stat(filePath)).mtime };
+}
+export async function readNote(vault: string, relativePathValue: string): Promise<Note> {
+  const filePath = resolveInside(vault, relativePathValue);
+  const content = await readFile(filePath, "utf8");
+  const parsed = parseFrontmatter(content);
+  const heading = content.split(/\r?\n/).find((line) => line.startsWith("# ")) ?? "";
+  const relative = relativePath(vault, filePath);
+  return {
+    path: relative,
+    id: typeof parsed.frontmatter.id === "string" ? parsed.frontmatter.id : undefined,
+    title: heading.slice(2).trim() || path.basename(filePath, ".md"),
+    content,
+    realm: relative.split("/")[0] ?? "Core",
+    updated_at: new Date((await getNoteStats(filePath)).mtime).toISOString(),
+  };
+}
 export function isDailyNotePath(relativePathValue: string): boolean {
   return relativePathValue.replace(/\\/g, "/").startsWith("Core/Daily/");
 }
 
-export async function saveNote(vault: string, relativePathValue: string, content: string): Promise<Note> {
+export async function saveNote(
+  vault: string,
+  relativePathValue: string,
+  content: string,
+): Promise<Note> {
   const filePath = resolveInside(vault, relativePathValue);
   await mkdir(path.dirname(filePath), { recursive: true });
   const finalContent = isDailyNotePath(relativePathValue) ? content : ensureNoteIdentity(content);
@@ -91,7 +315,9 @@ export async function saveNote(vault: string, relativePathValue: string, content
   await rename(temporary, filePath);
   return readNote(vault, relativePathValue);
 }
-export async function deleteNote(vault: string, relativePathValue: string): Promise<void> { await rm(resolveInside(vault, relativePathValue), { force: true }); }
+export async function deleteNote(vault: string, relativePathValue: string): Promise<void> {
+  await rm(resolveInside(vault, relativePathValue), { force: true });
+}
 const INBOX_ITEM = /^\s*[-*]\s+\S/;
 
 /**
@@ -134,8 +360,91 @@ export function parseTaskLine(line: string, lineIndex: number): ParsedTaskLine |
     marker,
   };
 }
-export async function listTasks(vault: string, directory = ".", exclude: string[] = []): Promise<Task[]> { const root = resolveInside(vault, directory); const excluded = new Set(exclude.map((item) => path.resolve(vault, item))); const tasks: Task[] = []; async function walk(current: string): Promise<void> { const entries = await readdir(current, { withFileTypes: true }); for (const entry of entries) { const filePath = path.join(current, entry.name); if (entry.isDirectory()) { await walk(filePath); continue; } if (!entry.isFile() || !entry.name.endsWith(".md")) continue; if (excluded.has(path.resolve(filePath)) || entry.name.startsWith(".") || entry.name === "Daily" || entry.name === "Sessions") continue; const content = await readFile(filePath, "utf8"); const relative = relativePath(vault, filePath); if (relative.startsWith("Core/Daily/") || relative.startsWith("Core/Sessions/")) continue; const lines = content.split(/\r?\n/); const parents: ParsedTaskLine[] = []; lines.forEach((sourceLine, index) => { const parsed = parseTaskLine(sourceLine, index + 1); if (!parsed) return; while (parents.length && parsed.indent <= (parents[parents.length - 1]?.indent ?? -1)) parents.pop(); const task: Task = { id: parsed.blockId ?? randomUUID(), path: relative, line: parsed.line, text: parsed.text, done: parsed.done, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), parentId: undefined, blockId: parsed.blockId, carried: parsed.carried, indent: parsed.indent }; if (parents.length) task.parentId = parents[parents.length - 1]?.blockId; tasks.push(task); if (!parsed.done) parents.push(parsed); }); } } await walk(root); return tasks; }
-export async function createTask(vault: string, relativePathValue: string, text: string): Promise<Task> { const filePath = resolveInside(vault, relativePathValue); await mkdir(path.dirname(filePath), { recursive: true }); const existing = (await readFile(filePath, "utf8").catch(() => "")) || ensureNoteIdentity(""); const blockId = randomUUID().replace(/-/g, "").slice(0, 6).toLowerCase(); const line = `- [ ] ${text.trim()} ^${blockId}\n`; const final = existing.endsWith("\n") ? `${existing}${line}` : `${existing}\n${line}`; await writeFile(filePath, final, "utf8"); const tasks = await listTasks(vault, path.dirname(filePath)); return tasks.find((item) => item.blockId === blockId) ?? { id: blockId, path: relativePath(vault, filePath), line: final.split(/\r?\n/).length, text: text.trim(), done: false, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), parentId: undefined, blockId, carried: undefined, indent: 0 }; }
+export async function listTasks(
+  vault: string,
+  directory = ".",
+  exclude: string[] = [],
+): Promise<Task[]> {
+  const root = resolveInside(vault, directory);
+  const excluded = new Set(exclude.map((item) => path.resolve(vault, item)));
+  const tasks: Task[] = [];
+  async function walk(current: string): Promise<void> {
+    const entries = await readdir(current, { withFileTypes: true });
+    for (const entry of entries) {
+      const filePath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        await walk(filePath);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      if (
+        excluded.has(path.resolve(filePath)) ||
+        entry.name.startsWith(".") ||
+        entry.name === "Daily" ||
+        entry.name === "Sessions"
+      )
+        continue;
+      const content = await readFile(filePath, "utf8");
+      const relative = relativePath(vault, filePath);
+      if (relative.startsWith("Core/Daily/") || relative.startsWith("Core/Sessions/")) continue;
+      const lines = content.split(/\r?\n/);
+      const parents: ParsedTaskLine[] = [];
+      lines.forEach((sourceLine, index) => {
+        const parsed = parseTaskLine(sourceLine, index + 1);
+        if (!parsed) return;
+        while (parents.length && parsed.indent <= (parents[parents.length - 1]?.indent ?? -1))
+          parents.pop();
+        const task: Task = {
+          id: parsed.blockId ?? randomUUID(),
+          path: relative,
+          line: parsed.line,
+          text: parsed.text,
+          done: parsed.done,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          parentId: undefined,
+          blockId: parsed.blockId,
+          carried: parsed.carried,
+          indent: parsed.indent,
+        };
+        if (parents.length) task.parentId = parents[parents.length - 1]?.blockId;
+        tasks.push(task);
+        if (!parsed.done) parents.push(parsed);
+      });
+    }
+  }
+  await walk(root);
+  return tasks;
+}
+export async function createTask(
+  vault: string,
+  relativePathValue: string,
+  text: string,
+): Promise<Task> {
+  const filePath = resolveInside(vault, relativePathValue);
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const existing = (await readFile(filePath, "utf8").catch(() => "")) || ensureNoteIdentity("");
+  const blockId = randomUUID().replace(/-/g, "").slice(0, 6).toLowerCase();
+  const line = `- [ ] ${text.trim()} ^${blockId}\n`;
+  const final = existing.endsWith("\n") ? `${existing}${line}` : `${existing}\n${line}`;
+  await writeFile(filePath, final, "utf8");
+  const tasks = await listTasks(vault, path.dirname(filePath));
+  return (
+    tasks.find((item) => item.blockId === blockId) ?? {
+      id: blockId,
+      path: relativePath(vault, filePath),
+      line: final.split(/\r?\n/).length,
+      text: text.trim(),
+      done: false,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      parentId: undefined,
+      blockId,
+      carried: undefined,
+      indent: 0,
+    }
+  );
+}
 function findTaskIndex(lines: string[], update: TaskUpdate): number {
   if (update.line !== undefined && update.line > 0) return update.line - 1;
   if (!update.blockId) return -1;
@@ -169,7 +478,9 @@ export async function updateTask(vault: string, update: TaskUpdate): Promise<Tas
   if (!parsed) return undefined;
   lines[targetIndex] = renderTaskLine(parsed, update.done);
   await writeFile(filePath, lines.join("\n"), "utf8");
-  const updated = (await listTasks(vault, path.dirname(filePath))).find((item) => item.line === targetIndex + 1);
+  const updated = (await listTasks(vault, path.dirname(filePath))).find(
+    (item) => item.line === targetIndex + 1,
+  );
   return updated ? { ...updated, done: update.done ?? updated.done } : undefined;
 }
 export async function removeTask(vault: string, update: TaskUpdate): Promise<boolean> {
@@ -181,8 +492,35 @@ export async function removeTask(vault: string, update: TaskUpdate): Promise<boo
   await writeFile(filePath, lines.join("\n"), "utf8");
   return true;
 }
-export async function createDailyNote(vault: string, date = new Date().toISOString().slice(0, 10)): Promise<string> { if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid daily note date"); const daily = path.join(vault, "Core", "Daily", `${date}.md`); await mkdir(path.dirname(daily), { recursive: true }); await writeIfMissing(daily, `# ${date}\n\n## Plan\n\n## Notes\n`); return relativePath(vault, daily); }
-export async function commitTask(vault: string, update: TaskUpdate, date = new Date().toISOString().slice(0, 10)): Promise<string> { const task = (await listTasks(vault, path.dirname(resolveInside(vault, update.path)))).find((item) => item.line === update.line || item.blockId === update.blockId); if (!task) throw new Error("Task not found"); const dailyPath = await createDailyNote(vault, date); const dailyFile = resolveInside(vault, dailyPath); const lines = (await readFile(dailyFile, "utf8")).split(/\r?\n/); const marker = `- [ ] ${task.text}${task.blockId ? ` ^${task.blockId}` : ""}${task.carried !== undefined ? ` %%carried:${task.carried}%%` : ""}`; const planIndex = lines.indexOf("## Plan"); const insertion = planIndex === -1 ? lines.length : planIndex + 1; lines.splice(insertion, 0, marker); await writeFile(dailyFile, lines.join("\n"), "utf8"); return dailyPath; }
+export async function createDailyNote(
+  vault: string,
+  date = new Date().toISOString().slice(0, 10),
+): Promise<string> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid daily note date");
+  const daily = path.join(vault, "Core", "Daily", `${date}.md`);
+  await mkdir(path.dirname(daily), { recursive: true });
+  await writeIfMissing(daily, `# ${date}\n\n## Plan\n\n## Notes\n`);
+  return relativePath(vault, daily);
+}
+export async function commitTask(
+  vault: string,
+  update: TaskUpdate,
+  date = new Date().toISOString().slice(0, 10),
+): Promise<string> {
+  const task = (await listTasks(vault, path.dirname(resolveInside(vault, update.path)))).find(
+    (item) => item.line === update.line || item.blockId === update.blockId,
+  );
+  if (!task) throw new Error("Task not found");
+  const dailyPath = await createDailyNote(vault, date);
+  const dailyFile = resolveInside(vault, dailyPath);
+  const lines = (await readFile(dailyFile, "utf8")).split(/\r?\n/);
+  const marker = `- [ ] ${task.text}${task.blockId ? ` ^${task.blockId}` : ""}${task.carried !== undefined ? ` %%carried:${task.carried}%%` : ""}`;
+  const planIndex = lines.indexOf("## Plan");
+  const insertion = planIndex === -1 ? lines.length : planIndex + 1;
+  lines.splice(insertion, 0, marker);
+  await writeFile(dailyFile, lines.join("\n"), "utf8");
+  return dailyPath;
+}
 
 /**
  * Gives every existing Note an `id:`, once. IMPLEMENTATION.md section 5 calls

@@ -2,18 +2,8 @@ import type { ServiceConfig } from "@ascend/shared";
 import { homedir } from "node:os";
 import path from "node:path";
 import { mkdir, writeFile, chmod, copyFile } from "node:fs/promises";
-import {
-  clearLock,
-  isProcessRunning,
-  readLock,
-  startService,
-} from "./internal.js";
-import {
-  getConfigDir,
-  getEnvironment,
-  readConfig,
-  writeConfig,
-} from "./config.js";
+import { clearLock, isProcessRunning, readLock, startService } from "./internal.js";
+import { getConfigDir, getEnvironment, readConfig, writeConfig } from "./config.js";
 import { bootstrapVault } from "./vault.js";
 import { VERSION } from "./help.js";
 
@@ -106,11 +96,14 @@ async function waitForLock(configDir: string, timeoutMs = 10_000): Promise<void>
 }
 
 async function stopByHttp(lock: NonNullable<Awaited<ReturnType<typeof readLock>>>): Promise<void> {
-  const response = await fetch(`http://127.0.0.1:${lock.port}/api/stop?token=${encodeURIComponent(lock.token)}`, {
-    method: "POST",
-    signal: AbortSignal.timeout(3_000),
-    headers: { "x-ascend-token": lock.token },
-  });
+  const response = await fetch(
+    `http://127.0.0.1:${lock.port}/api/stop?token=${encodeURIComponent(lock.token)}`,
+    {
+      method: "POST",
+      signal: AbortSignal.timeout(3_000),
+      headers: { "x-ascend-token": lock.token },
+    },
+  );
   if (!response.ok) throw new Error(`Service stop request failed with ${response.status}`);
 }
 
@@ -177,7 +170,12 @@ function nativeMessagingHostDirectories(): string[] {
 const HOST_NAME = "ascend-realms-native-host";
 const MANIFEST_FILE = `${HOST_NAME}.json`;
 
-async function installNativeHostIntoDirectory(sourceDir: string, targetDir: string, executable: string, manifest: Record<string, unknown>): Promise<void> {
+async function installNativeHostIntoDirectory(
+  sourceDir: string,
+  targetDir: string,
+  executable: string,
+  manifest: Record<string, unknown>,
+): Promise<void> {
   if (path.resolve(sourceDir) === path.resolve(targetDir)) return;
   await mkdir(targetDir, { recursive: true });
   for (const file of [executable, "native-host.ts"]) {
@@ -186,7 +184,11 @@ async function installNativeHostIntoDirectory(sourceDir: string, targetDir: stri
   if (process.platform !== "win32") {
     await chmod(path.join(targetDir, executable), 0o755);
   }
-  await writeFile(path.join(targetDir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  await writeFile(
+    path.join(targetDir, MANIFEST_FILE),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    "utf8",
+  );
 }
 
 /**
@@ -195,7 +197,10 @@ async function installNativeHostIntoDirectory(sourceDir: string, targetDir: stri
  * module mocks are process-global and permanent, which broke every other test
  * file in the same run.
  */
-export async function installNativeHost(configDir: string, targets: string[] = nativeMessagingHostDirectories()): Promise<void> {
+export async function installNativeHost(
+  configDir: string,
+  targets: string[] = nativeMessagingHostDirectories(),
+): Promise<void> {
   const extensionId = requireExtensionId();
   const hostDir = path.join(configDir, "native-host");
   await mkdir(hostDir, { recursive: true });
@@ -203,7 +208,10 @@ export async function installNativeHost(configDir: string, targets: string[] = n
   await copyFile(path.join(import.meta.dirname, "..", executable), path.join(hostDir, executable));
   // The launcher scripts live at the package root; the host itself lives in src/
   // beside this file. Copying both from ".." installed a .cmd next to nothing.
-  await copyFile(path.join(import.meta.dirname, "native-host.ts"), path.join(hostDir, "native-host.ts"));
+  await copyFile(
+    path.join(import.meta.dirname, "native-host.ts"),
+    path.join(hostDir, "native-host.ts"),
+  );
   if (process.platform !== "win32") {
     await chmod(path.join(hostDir, executable), 0o755);
   }
@@ -254,7 +262,10 @@ async function foreground(parsed: ParsedArgs): Promise<void> {
   console.log(`Ascend Service listening on http://127.0.0.1:${service.server.port}`);
   console.log(`Vault: ${service.vault}`);
   console.log(`Config: ${configDir}`);
-  const shutdown = async () => { await service.stop(); process.exit(0); };
+  const shutdown = async () => {
+    await service.stop();
+    process.exit(0);
+  };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
   await new Promise<void>(() => {});
@@ -271,15 +282,18 @@ async function backgroundStart(parsed: ParsedArgs): Promise<void> {
   await writeConfig(configDir, { ...config, environment, vault: resolved });
   // cli.ts is the entry point; cli-commands.ts has no import.meta.main block,
   // so spawning this module would exit immediately and never take the lock.
-  const child = Bun.spawn([
-    process.execPath,
-    path.join(import.meta.dirname, "cli.ts"),
-    "foreground",
-    `--config-dir=${configDir}`,
-    `--environment=${environment}`,
-    `--vault=${resolved}`,
-    "--no-bootstrap",
-  ], { detached: true, stdout: "ignore", stderr: "ignore" });
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      path.join(import.meta.dirname, "cli.ts"),
+      "foreground",
+      `--config-dir=${configDir}`,
+      `--environment=${environment}`,
+      `--vault=${resolved}`,
+      "--no-bootstrap",
+    ],
+    { detached: true, stdout: "ignore", stderr: "ignore" },
+  );
   // Without unref the parent waits on the detached child and never returns the
   // shell, which is the opposite of what `start` is for.
   child.unref();
@@ -306,13 +320,18 @@ async function configCommand(configDir: string, args: string[]): Promise<void> {
   }
   const value = args.slice(1).join(" ");
   let parsedValue: unknown = value;
-  try { parsedValue = JSON.parse(value); } catch { /* keep plain strings */ }
+  try {
+    parsedValue = JSON.parse(value);
+  } catch {
+    /* keep plain strings */
+  }
   const next = { ...config } as Record<string, unknown>;
   const segments = key.split(".");
   let cursor = next;
   for (const segment of segments.slice(0, -1)) {
     const current = cursor[segment];
-    cursor[segment] = typeof current === "object" && current !== null && !Array.isArray(current) ? current : {};
+    cursor[segment] =
+      typeof current === "object" && current !== null && !Array.isArray(current) ? current : {};
     cursor = cursor[segment] as Record<string, unknown>;
   }
   cursor[segments.at(-1) ?? ""] = parsedValue;
@@ -322,32 +341,69 @@ async function configCommand(configDir: string, args: string[]): Promise<void> {
 
 async function stopCommand(configDir: string): Promise<void> {
   const lock = await readLock(configDir);
-  if (!lock) { console.log("Service is not running"); return; }
+  if (!lock) {
+    console.log("Service is not running");
+    return;
+  }
   const pid = lock.pid;
-  if (typeof pid !== "number") { await clearLock(configDir); console.log("Service lock has no process id; removed stale lock"); return; }
-  if (!isProcessRunning(pid)) { await clearLock(configDir, pid); console.log("Service is not running; removed stale lock"); return; }
-  try { await stopByHttp(lock); await clearLock(configDir, pid); console.log(`Stopped Service on port ${lock.port}`); }
-  catch (error) { console.error(error instanceof Error ? error.message : error); await killProcess(pid); await clearLock(configDir, pid); console.log(`Stopped Service process ${pid}`); }
+  if (typeof pid !== "number") {
+    await clearLock(configDir);
+    console.log("Service lock has no process id; removed stale lock");
+    return;
+  }
+  if (!isProcessRunning(pid)) {
+    await clearLock(configDir, pid);
+    console.log("Service is not running; removed stale lock");
+    return;
+  }
+  try {
+    await stopByHttp(lock);
+    await clearLock(configDir, pid);
+    console.log(`Stopped Service on port ${lock.port}`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    await killProcess(pid);
+    await clearLock(configDir, pid);
+    console.log(`Stopped Service process ${pid}`);
+  }
 }
 
 async function statusCommand(configDir: string): Promise<void> {
   const lock = await readLock(configDir);
-  if (!lock) { console.log(JSON.stringify({ running: false, lock: null })); return; }
+  if (!lock) {
+    console.log(JSON.stringify({ running: false, lock: null }));
+    return;
+  }
   try {
-    const response = await fetch(`http://127.0.0.1:${lock.port}/api/status?token=${encodeURIComponent(lock.token)}`, {
-      headers: { "x-ascend-token": lock.token },
-      signal: AbortSignal.timeout(3_000),
-    });
+    const response = await fetch(
+      `http://127.0.0.1:${lock.port}/api/status?token=${encodeURIComponent(lock.token)}`,
+      {
+        headers: { "x-ascend-token": lock.token },
+        signal: AbortSignal.timeout(3_000),
+      },
+    );
     const body = await response.json();
     console.log(JSON.stringify({ running: response.ok, ...body, lock }, null, 2));
   } catch (error) {
-    console.log(JSON.stringify({ running: false, lock, error: error instanceof Error ? error.message : String(error) }, null, 2));
+    console.log(
+      JSON.stringify(
+        { running: false, lock, error: error instanceof Error ? error.message : String(error) },
+        null,
+        2,
+      ),
+    );
   }
 }
 
 export async function runCli(args = process.argv.slice(2)): Promise<void> {
-  if (args.includes("--help") || args.includes("-h")) { usage(); return; }
-  if (args.includes("--version")) { console.log(VERSION); return; }
+  if (args.includes("--help") || args.includes("-h")) {
+    usage();
+    return;
+  }
+  if (args.includes("--version")) {
+    console.log(VERSION);
+    return;
+  }
   const parsed = parseArgs(args);
   const environment = parsed.environment ?? getEnvironment();
   const configDir = parsed.configDir ?? getConfigDir(environment);
@@ -361,9 +417,18 @@ export async function runCli(args = process.argv.slice(2)): Promise<void> {
     await configCommand(configDir, parsed.positional.slice(1));
     return;
   }
-  if (parsed.command === "native-host") { await installNativeHost(configDir); return; }
-  if (parsed.command === "stop") { await stopCommand(configDir); return; }
-  if (parsed.command === "status") { await statusCommand(configDir); return; }
+  if (parsed.command === "native-host") {
+    await installNativeHost(configDir);
+    return;
+  }
+  if (parsed.command === "stop") {
+    await stopCommand(configDir);
+    return;
+  }
+  if (parsed.command === "status") {
+    await statusCommand(configDir);
+    return;
+  }
 
   // No --vault is fine: foreground() and backgroundStart() fall back to the
   // configured vault and report a usable error when there is none.

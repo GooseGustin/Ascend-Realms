@@ -56,7 +56,11 @@ async function freeDestination(directory: string, name: string): Promise<string>
   throw new Error(`Unable to find a free name for ${name} in ${directory}`);
 }
 
-async function plan(vault: string, source: string, destinationFolder: string): Promise<{
+async function plan(
+  vault: string,
+  source: string,
+  destinationFolder: string,
+): Promise<{
   sourcePath: string;
   targetPath: string;
 }> {
@@ -79,7 +83,11 @@ async function plan(vault: string, source: string, destinationFolder: string): P
   return { sourcePath, targetPath: await freeDestination(destinationPath, name) };
 }
 
-export async function moveEntry(vault: string, source: string, destinationFolder: string): Promise<Relocation> {
+export async function moveEntry(
+  vault: string,
+  source: string,
+  destinationFolder: string,
+): Promise<Relocation> {
   const { sourcePath, targetPath } = await plan(vault, source, destinationFolder);
   if (path.resolve(sourcePath) === path.resolve(targetPath)) {
     throw new Error("That is already where it lives.");
@@ -88,7 +96,11 @@ export async function moveEntry(vault: string, source: string, destinationFolder
   return { from: source, to: toRelative(vault, targetPath) };
 }
 
-export async function copyEntry(vault: string, source: string, destinationFolder: string): Promise<Relocation> {
+export async function copyEntry(
+  vault: string,
+  source: string,
+  destinationFolder: string,
+): Promise<Relocation> {
   const { sourcePath, targetPath } = await plan(vault, source, destinationFolder);
   // `force: false` so a name race surfaces rather than silently overwriting a
   // note; freeDestination has already picked a name nothing holds.
@@ -115,7 +127,8 @@ async function reidentify(target: string): Promise<void> {
   if (!content.startsWith("---\n")) return;
   const closing = content.indexOf("\n---", 4);
   if (closing === -1) return;
-  const block = content.slice(4, closing)
+  const block = content
+    .slice(4, closing)
     .replace(/^id:\s*\S.*$/m, `id: ${randomUUID()}`)
     .replace(/^created:\s*\S.*$/m, `created: ${new Date().toISOString()}`);
   await writeFile(target, `---\n${block}${content.slice(closing)}`, "utf8");

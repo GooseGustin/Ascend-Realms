@@ -1,5 +1,9 @@
 import { useMemo } from "react";
-import type { Note as SharedNote, Project as SharedProject, Task as SharedTask } from "@ascend/shared";
+import type {
+  Note as SharedNote,
+  Project as SharedProject,
+  Task as SharedTask,
+} from "@ascend/shared";
 import { Check, Clock, CornerDownRight, Link as LinkIcon, Trash2 } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
 import { Properties } from "./notes/Properties";
@@ -17,8 +21,19 @@ import type { SaveState } from "./App";
 // ---------------------------------------------------------------- the note
 
 export function NotesWidget({
-  selectedPath, note, draft, saveState, view, pinned,
-  onChange, onAction, onFollow, highlightLine, onView, onPin, emptyAction,
+  selectedPath,
+  note,
+  draft,
+  saveState,
+  view,
+  pinned,
+  onChange,
+  onAction,
+  onFollow,
+  highlightLine,
+  onView,
+  onPin,
+  emptyAction,
 }: {
   selectedPath: string | null;
   note: SharedNote;
@@ -35,16 +50,15 @@ export function NotesWidget({
   emptyAction: () => void;
 }) {
   // Preview is a read, so it is rebuilt only when the text or the mode changes.
-  const preview = useMemo(
-    () => (view === "preview" ? renderMarkdown(draft) : ""),
-    [draft, view],
-  );
+  const preview = useMemo(() => (view === "preview" ? renderMarkdown(draft) : ""), [draft, view]);
 
   if (!selectedPath) {
     return (
       <div className="empty-state">
         <p>Nothing open. Pick a note on the left, or start a new one.</p>
-        <button className="primary-button" onClick={emptyAction} type="button">New note</button>
+        <button className="primary-button" onClick={emptyAction} type="button">
+          New note
+        </button>
       </div>
     );
   }
@@ -84,15 +98,24 @@ export function NotesWidget({
 
 // -------------------------------------------------------------- the projects
 
-export function ProjectsWidget({ projects, onOpen }: {
+export function ProjectsWidget({
+  projects,
+  onOpen,
+}: {
   projects: SharedProject[];
   onOpen: (project: SharedProject) => void;
 }) {
-  if (projects.length === 0) return <div className="muted small">No projects in this Realm yet.</div>;
+  if (projects.length === 0)
+    return <div className="muted small">No projects in this Realm yet.</div>;
   return (
     <div className="project-list">
       {projects.map((project) => (
-        <button key={project.path} className="project-row" onClick={() => onOpen(project)} type="button">
+        <button
+          key={project.path}
+          className="project-row"
+          onClick={() => onOpen(project)}
+          type="button"
+        >
           <span>{project.name}</span>
           <span className="badge">{project.task_count}</span>
         </button>
@@ -109,7 +132,14 @@ export function ProjectsWidget({ projects, onOpen }: {
  * widget leaves the page entirely when nothing is pending — an empty review is
  * worse than no review.
  */
-export function YesterdayWidget({ tasks, onComplete, onCarry, onDefer, onRemove, onCarryAll }: {
+export function YesterdayWidget({
+  tasks,
+  onComplete,
+  onCarry,
+  onDefer,
+  onRemove,
+  onCarryAll,
+}: {
   tasks: SharedTask[];
   onComplete: (task: SharedTask) => void;
   onCarry: (task: SharedTask) => void;
@@ -131,18 +161,42 @@ export function YesterdayWidget({ tasks, onComplete, onCarry, onDefer, onRemove,
       {tasks.map((task) => (
         <div key={`${task.path}:${task.line}`} className="review-row">
           <span className="review-text">{task.text}</span>
-          {task.carried !== undefined && <span className="badge" title={`Carried ${task.carried}×`}>×{task.carried}</span>}
+          {task.carried !== undefined && (
+            <span className="badge" title={`Carried ${task.carried}×`}>
+              ×{task.carried}
+            </span>
+          )}
           <div className="review-actions">
-            <button onClick={() => onComplete(task)} title="It is done" aria-label="Complete" type="button">
+            <button
+              onClick={() => onComplete(task)}
+              title="It is done"
+              aria-label="Complete"
+              type="button"
+            >
               <Check className="w-3.5 h-3.5" />
             </button>
-            <button onClick={() => onCarry(task)} title="Carry into today" aria-label="Carry" type="button">
+            <button
+              onClick={() => onCarry(task)}
+              title="Carry into today"
+              aria-label="Carry"
+              type="button"
+            >
               <CornerDownRight className="w-3.5 h-3.5" />
             </button>
-            <button onClick={() => onDefer(task)} title="Moved on from it" aria-label="Defer" type="button">
+            <button
+              onClick={() => onDefer(task)}
+              title="Moved on from it"
+              aria-label="Defer"
+              type="button"
+            >
               <Clock className="w-3.5 h-3.5" />
             </button>
-            <button onClick={() => onRemove(task)} title="Drop it" aria-label="Remove" type="button">
+            <button
+              onClick={() => onRemove(task)}
+              title="Drop it"
+              aria-label="Remove"
+              type="button"
+            >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -161,7 +215,10 @@ export function YesterdayWidget({ tasks, onComplete, onCarry, onDefer, onRemove,
  * "Three notes link here" is far less useful than seeing what each one cited,
  * and it is the whole reason block ids are worth resolving.
  */
-export function BacklinksWidget({ backlinks, onSelect }: {
+export function BacklinksWidget({
+  backlinks,
+  onSelect,
+}: {
   backlinks: { path: string; title: string; blockId?: string; blockText?: string; raw: string }[];
   onSelect: (path: string) => void;
 }) {

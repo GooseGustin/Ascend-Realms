@@ -44,7 +44,10 @@ function context() {
 }
 
 function handshake(headers: Record<string, string>): Promise<Response> {
-  return handleRequest(new Request(`${APP_ORIGIN}/api/handshake`, { method: "POST", headers }), context());
+  return handleRequest(
+    new Request(`${APP_ORIGIN}/api/handshake`, { method: "POST", headers }),
+    context(),
+  );
 }
 
 describe("origin allowlist", () => {
@@ -55,7 +58,9 @@ describe("origin allowlist", () => {
   });
 
   test("rejects an unknown origin and a request with none", () => {
-    expect(isAllowedOrigin(new Request(APP_ORIGIN, { headers: { origin: HOSTILE_ORIGIN } }), PORT)).toBe(false);
+    expect(
+      isAllowedOrigin(new Request(APP_ORIGIN, { headers: { origin: HOSTILE_ORIGIN } }), PORT),
+    ).toBe(false);
     expect(isAllowedOrigin(new Request(APP_ORIGIN), PORT)).toBe(false);
   });
 });

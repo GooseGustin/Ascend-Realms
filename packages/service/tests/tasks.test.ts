@@ -5,7 +5,14 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import { migrateDatabase } from "../src/migrate.js";
 import { queryDailyTasks, queryTasks, rebuildIndex } from "../src/indexer.js";
-import { applyCompletion, carryTask, completeTask, deferTask, hasOpenChildren, isRepeating } from "../src/tasks.js";
+import {
+  applyCompletion,
+  carryTask,
+  completeTask,
+  deferTask,
+  hasOpenChildren,
+  isRepeating,
+} from "../src/tasks.js";
 
 const SCHEMA_DIR = path.join(import.meta.dirname, "..", "src", "db", "schema");
 
@@ -72,11 +79,7 @@ describe("subtask cascade", () => {
   });
 
   test("cascades through three levels", () => {
-    const deep = [
-      "- [ ] Top ^aaa111",
-      "  - [ ] Middle ^bbb222",
-      "    - [ ] Leaf ^ccc333",
-    ];
+    const deep = ["- [ ] Top ^aaa111", "  - [ ] Middle ^bbb222", "    - [ ] Leaf ^ccc333"];
     const result = applyCompletion(deep, 2, true);
     expect(result.lines[1]).toContain("[x]");
     expect(result.lines[0]).toContain("[x]");
@@ -115,12 +118,19 @@ describe("hasOpenChildren", () => {
 describe("completeTask across both copies", () => {
   beforeEach(async () => {
     await write("Coding/Tasks.md", "- [ ] Ship the thing ^t7f3a2\n");
-    await write("Core/Daily/2026-09-22.md", "# 2026-09-22\n\n## Plan\n- [ ] Ship the thing ^t7f3a2\n");
+    await write(
+      "Core/Daily/2026-09-22.md",
+      "# 2026-09-22\n\n## Plan\n- [ ] Ship the thing ^t7f3a2\n",
+    );
     await rebuildIndex(database, vault);
   });
 
   test("ticking the source ticks the Daily copy", async () => {
-    const result = await completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "t7f3a2", done: true });
+    const result = await completeTask(database, vault, {
+      path: "Coding/Tasks.md",
+      blockId: "t7f3a2",
+      done: true,
+    });
 
     expect(result.written).toEqual(["Coding/Tasks.md", "Core/Daily/2026-09-22.md"]);
     expect(await read("Coding/Tasks.md")).toContain("- [x] Ship the thing");
@@ -128,7 +138,11 @@ describe("completeTask across both copies", () => {
   });
 
   test("ticking the Daily copy ticks the source", async () => {
-    await completeTask(database, vault, { path: "Core/Daily/2026-09-22.md", blockId: "t7f3a2", done: true });
+    await completeTask(database, vault, {
+      path: "Core/Daily/2026-09-22.md",
+      blockId: "t7f3a2",
+      done: true,
+    });
 
     expect(await read("Coding/Tasks.md")).toContain("- [x] Ship the thing");
     expect(await read("Core/Daily/2026-09-22.md")).toContain("- [x] Ship the thing");
@@ -136,7 +150,11 @@ describe("completeTask across both copies", () => {
 
   test("un-ticking propagates too", async () => {
     await completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "t7f3a2", done: true });
-    await completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "t7f3a2", done: false });
+    await completeTask(database, vault, {
+      path: "Coding/Tasks.md",
+      blockId: "t7f3a2",
+      done: false,
+    });
 
     expect(await read("Coding/Tasks.md")).toContain("- [ ] Ship the thing");
     expect(await read("Core/Daily/2026-09-22.md")).toContain("- [ ] Ship the thing");
@@ -154,7 +172,11 @@ describe("completeTask across both copies", () => {
     await write("Coding/solo.md", "- [ ] On its own ^zzz999\n");
     await rebuildIndex(database, vault);
 
-    const result = await completeTask(database, vault, { path: "Coding/solo.md", blockId: "zzz999", done: true });
+    const result = await completeTask(database, vault, {
+      path: "Coding/solo.md",
+      blockId: "zzz999",
+      done: true,
+    });
 
     expect(result.written).toEqual(["Coding/solo.md"]);
   });
@@ -173,7 +195,11 @@ describe("completeTask across both copies", () => {
   });
 
   test("does nothing when the task cannot be found", async () => {
-    const result = await completeTask(database, vault, { path: "Coding/Tasks.md", blockId: "nope11", done: true });
+    const result = await completeTask(database, vault, {
+      path: "Coding/Tasks.md",
+      blockId: "nope11",
+      done: true,
+    });
     expect(result).toEqual({ written: [], changed: 0 });
   });
 });
@@ -192,17 +218,28 @@ describe("repeating tasks", () => {
 
 describe("defer and carry", () => {
   beforeEach(async () => {
-    await write("Core/Daily/2026-09-21.md", "# 2026-09-21\n\n## Plan\n- [ ] 09:30 Call the landlord ^y1y1y1\n- [ ] Finish the deck %%carried:2%% ^y2y2y2\n");
+    await write(
+      "Core/Daily/2026-09-21.md",
+      "# 2026-09-21\n\n## Plan\n- [ ] 09:30 Call the landlord ^y1y1y1\n- [ ] Finish the deck %%carried:2%% ^y2y2y2\n",
+    );
     await rebuildIndex(database, vault);
   });
 
   test("defer marks the line [>] rather than leaving it open", async () => {
-    expect(await deferTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y1y1y1" })).toBe(true);
-    expect(await read("Core/Daily/2026-09-21.md")).toContain("- [>] 09:30 Call the landlord ^y1y1y1");
+    expect(await deferTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y1y1y1" })).toBe(
+      true,
+    );
+    expect(await read("Core/Daily/2026-09-21.md")).toContain(
+      "- [>] 09:30 Call the landlord ^y1y1y1",
+    );
   });
 
   test("carry copies the line into today and defers yesterday's", async () => {
-    const result = await carryTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y2y2y2" }, "2026-09-22");
+    const result = await carryTask(
+      vault,
+      { path: "Core/Daily/2026-09-21.md", blockId: "y2y2y2" },
+      "2026-09-22",
+    );
 
     expect(result.carried).toBe(3);
     expect(await read("Core/Daily/2026-09-21.md")).toContain("- [>] Finish the deck");
@@ -234,7 +271,10 @@ describe("defer and carry", () => {
 
 describe("Yesterday's Review excludes repeating work", () => {
   test("a #daily line is not offered as carry-over", async () => {
-    await write("Core/Daily/2026-09-21.md", "## Plan\n- [ ] Stand-up #daily ^r1r1r1\n- [ ] Real leftover ^r2r2r2\n");
+    await write(
+      "Core/Daily/2026-09-21.md",
+      "## Plan\n- [ ] Stand-up #daily ^r1r1r1\n- [ ] Real leftover ^r2r2r2\n",
+    );
     await rebuildIndex(database, vault);
 
     const texts = queryDailyTasks(database, "2026-09-21").map((task) => task.text);
@@ -244,40 +284,39 @@ describe("Yesterday's Review excludes repeating work", () => {
 });
 
 describe("task parsing", () => {
-    it("should parse a zero-indentation task", async () => {
-        await write("Core/Tasks.md", "- [ ] A task");
-        await rebuildIndex(database, vault);
-        const tasks = queryTasks(database, "Core");
-        expect(tasks.length).toBe(1);
-        expect(tasks[0]?.text).toBe("A task");
-    });
+  it("should parse a zero-indentation task", async () => {
+    await write("Core/Tasks.md", "- [ ] A task");
+    await rebuildIndex(database, vault);
+    const tasks = queryTasks(database, "Core");
+    expect(tasks.length).toBe(1);
+    expect(tasks[0]?.text).toBe("A task");
+  });
 
-    it("should normalize indentation", async () => {
-        await write("Core/Tasks.md", "- [ ] A task\n  - [ ] A subtask\n    - [ ] A sub-subtask");
-        await rebuildIndex(database, vault);
-        const tasks = queryTasks(database, "Core");
-        expect(tasks.length).toBe(3);
-        expect(tasks[0]?.indent).toBe(0);
-        expect(tasks[1]?.indent).toBe(2);
-        expect(tasks[2]?.indent).toBe(4);
-    });
+  it("should normalize indentation", async () => {
+    await write("Core/Tasks.md", "- [ ] A task\n  - [ ] A subtask\n    - [ ] A sub-subtask");
+    await rebuildIndex(database, vault);
+    const tasks = queryTasks(database, "Core");
+    expect(tasks.length).toBe(3);
+    expect(tasks[0]?.indent).toBe(0);
+    expect(tasks[1]?.indent).toBe(2);
+    expect(tasks[2]?.indent).toBe(4);
+  });
 
-    it("should generate deterministic IDs", async () => {
-        await write("Core/Tasks.md", "- [ ] A task");
-        await rebuildIndex(database, vault);
-        const tasks1 = queryTasks(database, "Core");
-        await rebuildIndex(database, vault);
-        const tasks2 = queryTasks(database, "Core");
-        expect(tasks1.length).toBe(1);
-        expect(tasks1[0]?.id).toBe(tasks2[0]?.id);
-    });
+  it("should generate deterministic IDs", async () => {
+    await write("Core/Tasks.md", "- [ ] A task");
+    await rebuildIndex(database, vault);
+    const tasks1 = queryTasks(database, "Core");
+    await rebuildIndex(database, vault);
+    const tasks2 = queryTasks(database, "Core");
+    expect(tasks1.length).toBe(1);
+    expect(tasks1[0]?.id).toBe(tasks2[0]?.id);
+  });
 
-    it("should link parent and child tasks", async () => {
-        await write("Core/Tasks.md", "- [ ] A task\n  - [ ] A subtask");
-        await rebuildIndex(database, vault);
-        const tasks = queryTasks(database, "Core");
-        expect(tasks.length).toBe(2);
-        expect(tasks[1]?.parentId).toBe(tasks[0]?.id);
-    });
+  it("should link parent and child tasks", async () => {
+    await write("Core/Tasks.md", "- [ ] A task\n  - [ ] A subtask");
+    await rebuildIndex(database, vault);
+    const tasks = queryTasks(database, "Core");
+    expect(tasks.length).toBe(2);
+    expect(tasks[1]?.parentId).toBe(tasks[0]?.id);
+  });
 });
-

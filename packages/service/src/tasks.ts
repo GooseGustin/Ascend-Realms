@@ -90,14 +90,20 @@ export function levelOf(tasks: Line[], at: number): number {
 function locate(lines: string[], target: CompletionTarget): number {
   if (target.line !== undefined && target.line > 0) return target.line - 1;
   if (!target.blockId) return -1;
-  return lines.findIndex((text, index) => parseTaskLine(text, index + 1)?.blockId === target.blockId);
+  return lines.findIndex(
+    (text, index) => parseTaskLine(text, index + 1)?.blockId === target.blockId,
+  );
 }
 
 /**
  * Applies a completion to one file's lines, cascading down to children and up
  * to a parent. Returns the new lines and how many changed.
  */
-export function applyCompletion(lines: string[], at: number, done: boolean): { lines: string[]; changed: number } {
+export function applyCompletion(
+  lines: string[],
+  at: number,
+  done: boolean,
+): { lines: string[]; changed: number } {
   const next = [...lines];
   const tasks = parseAll(next);
   const target = tasks.find((line) => line.index === at);
@@ -209,7 +215,10 @@ export interface CarryResult {
  * distinction the postponement count depends on, and it stops every past day
  * reading as a failure.
  */
-export async function deferTask(vault: string, target: { path: string; line?: number; blockId?: string }): Promise<boolean> {
+export async function deferTask(
+  vault: string,
+  target: { path: string; line?: number; blockId?: string },
+): Promise<boolean> {
   const filePath = resolveInside(vault, target.path);
   const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
   const at = locate(lines, { ...target, done: false });
@@ -248,7 +257,15 @@ export async function carryTask(
 
   const carried = (parsed.carried ?? 0) + 1;
   const text = parsed.text.replace(/^\d{2}:\d{2}\s+/, "");
-  const line = renderTaskLine({ ...parsed, text, done: false, deferred: false, carried, indent: 0, marker: "-" });
+  const line = renderTaskLine({
+    ...parsed,
+    text,
+    done: false,
+    deferred: false,
+    carried,
+    indent: 0,
+    marker: "-",
+  });
 
   const planAt = dailyLines.indexOf("## Plan");
   dailyLines.splice(planAt === -1 ? dailyLines.length : planAt + 1, 0, line);

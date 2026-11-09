@@ -57,7 +57,9 @@ describe("rebuildIndex", () => {
 
     await rebuildIndex(database, vault);
 
-    const paths = (database.query("SELECT path FROM notes").all() as { path: string }[]).map((row) => row.path);
+    const paths = (database.query("SELECT path FROM notes").all() as { path: string }[]).map(
+      (row) => row.path,
+    );
     expect(paths).toContain("Coding/real.md");
     expect(paths).not.toContain("Coding/.realm.md");
     expect(countIndexedNotes(database)).toBe(1);
@@ -119,7 +121,10 @@ describe("rebuildIndex", () => {
   });
 
   test("records subtask nesting", async () => {
-    await write("Coding/Tasks.md", "- [ ] Parent ^aaa111\n  - [ ] Child ^bbb222\n    - [ ] Grandchild ^ccc333\n");
+    await write(
+      "Coding/Tasks.md",
+      "- [ ] Parent ^aaa111\n  - [ ] Child ^bbb222\n    - [ ] Grandchild ^ccc333\n",
+    );
 
     await rebuildIndex(database, vault);
 
@@ -159,7 +164,9 @@ describe("search", () => {
 
     await rebuildIndex(database, vault);
 
-    expect(searchIndexedNotes(database, "rollback").map((note) => note.path)).toEqual(["Coding/deploy.md"]);
+    expect(searchIndexedNotes(database, "rollback").map((note) => note.path)).toEqual([
+      "Coding/deploy.md",
+    ]);
   });
 
   test("ignores a query shorter than two characters", async () => {
@@ -172,7 +179,10 @@ describe("search", () => {
 
 describe("projects", () => {
   test("lists a project folder and rolls up its tasks", async () => {
-    await write("Coding/Projects/launch/index.md", "---\nname: launch\n---\n\n# launch\n\n- [ ] Write copy ^aaa111\n");
+    await write(
+      "Coding/Projects/launch/index.md",
+      "---\nname: launch\n---\n\n# launch\n\n- [ ] Write copy ^aaa111\n",
+    );
     await write("Coding/Projects/launch/notes.md", "- [ ] Draft the email ^bbb222\n");
 
     await rebuildIndex(database, vault);
@@ -264,7 +274,9 @@ describe("migrateDatabase", () => {
     await rebuildIndex(database, vault);
     expect(countIndexedNotes(database)).toBe(1);
 
-    database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '000_older.sql')");
+    database.run(
+      "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '000_older.sql')",
+    );
     expect(await migrateDatabase(database, SCHEMA_DIR)).toBe(true);
 
     expect(countIndexedNotes(database)).toBe(0);

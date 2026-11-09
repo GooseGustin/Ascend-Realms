@@ -14,6 +14,13 @@ Each declares its source in the Realm's `.realm.md`, and the shape it expects is
 contract carrying a version**, on the same terms as the WebSocket protocol in ADR-0005: versioned
 and tolerant of skew in both directions, saying so out loud rather than rendering wrong.
 
+The data format follows authorship. User-authored data stays in Markdown — a table, a list, or
+YAML frontmatter inside a Note — because Obsidian renders all three and the user can hand-edit
+them. Machine-generated plugin output may be JSON or YAML and lives in a Realm `data/`
+subfolder, where its generated status is explicit. The default remains Markdown, following the
+email plugin precedent: it writes `email.md`, deliberately, so that a broken feed breaks in a
+script the user can run by hand.
+
 Plugins supply the data. A Business dashboard is a plugin writing a Markdown table plus a Chart
 widget pointed at it — exactly the shape of the email-triage plugin, which fetches unread mail and
 writes `email.md` while the app only reads the file.

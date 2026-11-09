@@ -2,8 +2,9 @@
 
 Presets and Sessions move out of SQLite and into the vault as Markdown. A Session note carries
 **aggregates only** — start, end, focus minutes, Realm, Preset, interruption count, override
-count — appended to `Core/Sessions/YYYY-MM-DD.md`, parallel to `Core/Daily/`. Presets live with
-the Realm that owns them.
+count — appended to `Core/Sessions/YYYY-MM-DD.md`, parallel to `Core/Daily/`. Presets are
+user-level and live in `Core/Presets.md`; each Realm's `.realm.md` names which Presets it
+surfaces and which is its default.
 
 **The Tab Log stays in SQLite**, per machine, and stays disposable.
 
@@ -23,9 +24,9 @@ bookkeeping. Selling backup while losing the most trustworthy data in the app is
 Streaks and the Garden would be computed per machine from disjoint halves — both wrong, neither
 obviously wrong.
 
-**Presets are user-authored configuration**, which the project already decided belongs in a file:
-`.realm.md` holds widget order, groups and theme for exactly this reason. A Preset is an
-allowlist, a blocklist and a confirmation phrase — more clearly the user's than a colour is.
+**Presets are user-authored configuration**, which the project already decided belongs in a file.
+`Core/Presets.md` holds the user-level rules; `.realm.md` holds only the Realm's surface and
+default selection, just as it holds widget order, groups and theme.
 
 The Tab Log is the opposite case. It is a record of every site visited, and `CONTEXT.md` defines
 it as "kept with that Session and no longer." Committing it would make that false: browsing

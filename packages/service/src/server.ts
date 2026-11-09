@@ -40,13 +40,13 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const environment = options.environment ?? getEnvironment();
   const configDir = options.configDir ?? getConfigDir(environment);
   const config = await readConfig(configDir);
-  const vault = (options.vault ?? config.vault ? path.resolve(options.vault ?? config.vault) : "");
+  const vault = (options.vault ?? config.vault) ? path.resolve(options.vault ?? config.vault) : "";
   if (!vault) throw new Error("No vault selected. Run `ascend --vault <path>` to establish one.");
   if (options.bootstrap !== false) await bootstrapVault(vault);
 
   const cacheDirectory = getCacheDirectory(vault, environment);
   const databasePath = getDatabasePath(vault, environment);
-   await ensureDirectory(cacheDirectory);
+  await ensureDirectory(cacheDirectory);
   const token = randomUUID();
   const startedAt = Date.now();
   const initialInfo: ServiceInfo = {
@@ -61,16 +61,19 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
 
   const logger = new ServiceLogger(configDir);
   const database = new ServiceDatabase(databasePath);
-  const schemaChanged = await migrateDatabase(database.database, path.resolve(import.meta.dirname, "db", "schema"));
+  const schemaChanged = await migrateDatabase(
+    database.database,
+    path.resolve(import.meta.dirname, "db", "schema"),
+  );
   await logger.log("info", `Starting Ascend Service for ${vault}`);
 
   // One-time, git-visible: every Note gains an `id:` in frontmatter. Guarded by
   // a meta flag because it rewrites files, and it must happen before indexing so
   // the ids land in the index on the first pass.
   const identityDone = (
-    database.database.query("SELECT value FROM meta WHERE key = 'note_identity'").get() as
-      | { value?: string }
-      | null
+    database.database.query("SELECT value FROM meta WHERE key = 'note_identity'").get() as {
+      value?: string;
+    } | null
   )?.value;
   if (identityDone !== "1") {
     const rewritten = await ensureVaultIdentity(vault);
@@ -89,7 +92,10 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   // tab focus; this covers a long-open tab and anything a plugin writes.
   const poll = setInterval(() => {
     void scanVault(database.database, vault).catch((error: unknown) =>
-      logger.log("warn", `Vault scan failed: ${error instanceof Error ? error.message : String(error)}`),
+      logger.log(
+        "warn",
+        `Vault scan failed: ${error instanceof Error ? error.message : String(error)}`,
+      ),
     );
   }, 30_000);
 
@@ -109,50 +115,69 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: (request) => handleRequest(request, {
-        config: { ...config, vault },
-        configDir,
-        vault,
-        cacheDirectory,
-        database: database.database,
-        logger,
-        token,
-        startedAt,
-        appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
-        getPort: () => server?.port ?? 0,
-        stop,
-      }),
+      fetch: (request) =>
+        handleRequest(request, {
+          config: { ...config, vault },
+          configDir,
+          vault,
+          cacheDirectory,
+          database: database.database,
+          logger,
+          token,
+          startedAt,
+          appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
+          getPort: () => server?.port ?? 0,
+          stop,
+        }),
       websocket: {
         open(ws) {
-          ws.send(JSON.stringify({
-            v: 1,
-            id: "",
-            kind: "event",
-            type: "hello",
-            payload: { vault: config.vault, environment, port: server?.port ?? 0 },
-          }));
+          ws.send(
+            JSON.stringify({
+              v: 1,
+              id: "",
+              kind: "event",
+              type: "hello",
+              payload: { vault: config.vault, environment, port: server?.port ?? 0 },
+            }),
+          );
         },
         message(ws, rawMessage) {
           let envelope: Record<string, unknown>;
           try {
             envelope = JSON.parse(String(rawMessage)) as Record<string, unknown>;
           } catch {
-            ws.send(JSON.stringify({
-              v: 1, id: "", kind: "error", type: "invalid_json",
-              payload: { code: "invalid_json", message: "Message must be valid JSON" },
-            }));
+            ws.send(
+              JSON.stringify({
+                v: 1,
+                id: "",
+                kind: "error",
+                type: "invalid_json",
+                payload: { code: "invalid_json", message: "Message must be valid JSON" },
+              }),
+            );
             return;
           }
           if (envelope.type === "hello") {
-            ws.send(JSON.stringify({
-              v: 1, id: typeof envelope.id === "string" ? envelope.id : "", kind: "response", type: "hello",
-              payload: { vault: config.vault, environment, port: server?.port ?? 0 },
-            }));
+            ws.send(
+              JSON.stringify({
+                v: 1,
+                id: typeof envelope.id === "string" ? envelope.id : "",
+                kind: "response",
+                type: "hello",
+                payload: { vault: config.vault, environment, port: server?.port ?? 0 },
+              }),
+            );
             return;
           }
-          ws.send(JSON.stringify({
-            v: 1, id: typeof envelope.id === "string" ? envelope.id : "", kind: "response", type: typeof envelope.type === "string" ? envelope.type : "unknown", payload: { ok: true },
-          }));
+          ws.send(
+            JSON.stringify({
+              v: 1,
+              id: typeof envelope.id === "string" ? envelope.id : "",
+              kind: "response",
+              type: typeof envelope.type === "string" ? envelope.type : "unknown",
+              payload: { ok: true },
+            }),
+          );
         },
       },
     });
@@ -168,5 +193,15 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   await logger.log("info", `Ascend Service listening on http://127.0.0.1:${server.port}`);
   if (environment === "development") console.log(`ASCEND_DEV_PORT=${server.port}`);
 
-  return { server, config: { ...config, vault }, configDir, vault, cacheDirectory, logger, token, startedAt, stop };
+  return {
+    server,
+    config: { ...config, vault },
+    configDir,
+    vault,
+    cacheDirectory,
+    logger,
+    token,
+    startedAt,
+    stop,
+  };
 }

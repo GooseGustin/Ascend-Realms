@@ -60,7 +60,8 @@ describe("native-host", () => {
 
   it("refuses to install without a valid extension ID", async () => {
     process.env.ASCEND_EXTENSION_ID = "not-an-extension-id";
-    await expect(installNativeHost(path.join(root, "config"), [path.join(root, "browser")]))
-      .rejects.toThrow(/ASCEND_EXTENSION_ID/);
+    await expect(
+      installNativeHost(path.join(root, "config"), [path.join(root, "browser")]),
+    ).rejects.toThrow(/ASCEND_EXTENSION_ID/);
   });
 });

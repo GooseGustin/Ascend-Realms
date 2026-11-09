@@ -15,7 +15,7 @@ describe("parseFrontmatter", () => {
 
   test("reads scalars with their types", () => {
     const { frontmatter } = parseFrontmatter(
-      "---\nid: 3f1c0b64\ncount: 42\nratio: 1.5\ntasks: false\nempty: ~\nquoted: \"a: b\"\n---\n\n# Note\n",
+      '---\nid: 3f1c0b64\ncount: 42\nratio: 1.5\ntasks: false\nempty: ~\nquoted: "a: b"\n---\n\n# Note\n',
     );
     expect(frontmatter).toEqual({
       id: "3f1c0b64",

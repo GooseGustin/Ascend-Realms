@@ -21,10 +21,7 @@ function candidateConfigDirectories(): string[] {
             path.join(home, "Library", "Application Support", "ascend-dev"),
             path.join(home, "Library", "Application Support", "ascend"),
           ]
-        : [
-            path.join(home, ".config", "ascend-dev"),
-            path.join(home, ".config", "ascend"),
-          ];
+        : [path.join(home, ".config", "ascend-dev"), path.join(home, ".config", "ascend")];
   return [...new Set(candidates)];
 }
 
@@ -57,7 +54,12 @@ async function main(): Promise<void> {
         respond({ type: "error", error: "service_not_running" });
         continue;
       }
-      respond({ type: "ascend.discover.response", port: lock.port, token: lock.token, vault: lock.vault });
+      respond({
+        type: "ascend.discover.response",
+        port: lock.port,
+        token: lock.token,
+        vault: lock.vault,
+      });
       return;
     } catch (error) {
       respond({ type: "error", error: error instanceof Error ? error.message : String(error) });
@@ -67,5 +69,3 @@ async function main(): Promise<void> {
 }
 
 void main();
-
-

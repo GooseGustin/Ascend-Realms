@@ -1,20 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import type { Note as SharedNote, Project as SharedProject, Realm as SharedRealm, Task as SharedTask } from "@ascend/shared";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
+import type {
+  Note as SharedNote,
+  Project as SharedProject,
+  Realm as SharedRealm,
+  Task as SharedTask,
+} from "@ascend/shared";
 import { api } from "./api";
 import { isDotfileNote, RealmTabs, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs, type NoteView } from "./notes/NoteTabs";
 import type { LinkTarget } from "./decorations";
 import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
 import { FileExplorer } from "./explorer/FileExplorer";
-import { DestinationPicker, type RelocateMode, type RelocateRequest } from "./explorer/DestinationPicker";
+import {
+  DestinationPicker,
+  type RelocateMode,
+  type RelocateRequest,
+} from "./explorer/DestinationPicker";
 import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
-import {
-  BacklinksWidget,
-  NotesWidget,
-  ProjectsWidget,
-  YesterdayWidget,
-} from "./widgets";
+import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
 
 const EMPTY_NOTE: SharedNote = {
   path: "",
@@ -62,7 +74,10 @@ export function App() {
     { path: string; title: string; blockId?: string; blockText?: string; raw: string }[]
   >([]);
   /** What is on disk for the open note, so a draft can be told apart from it. */
-  const savedContent = useRef<{ path: string | null; content: string }>({ path: null, content: "" });
+  const savedContent = useRef<{ path: string | null; content: string }>({
+    path: null,
+    content: "",
+  });
   /** The latest keystroke, readable by the debounce without re-arming it. */
   const pendingDraft = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -116,69 +131,76 @@ export function App() {
     }
   }, []);
 
-  const openNote = useCallback(async (path: string) => {
-    await flushDraft();
-    const owner = path.split("/")[0] ?? "Core";
-    openTab(path, owner);
-    setSelectedPath(path);
-    const next = await api.notes(path);
-    setNote(next);
-    setDraft(next.content);
-    pendingDraft.current = next.content;
-    savedContent.current = { path, content: next.content };
-    setSaveState("saved");
-  }, [openTab, flushDraft]);
+  const openNote = useCallback(
+    async (path: string) => {
+      await flushDraft();
+      const owner = path.split("/")[0] ?? "Core";
+      openTab(path, owner);
+      setSelectedPath(path);
+      const next = await api.notes(path);
+      setNote(next);
+      setDraft(next.content);
+      pendingDraft.current = next.content;
+      savedContent.current = { path, content: next.content };
+      setSaveState("saved");
+    },
+    [openTab, flushDraft],
+  );
 
-  const load = useCallback(async (nextRealm: string, keepPath: string | null) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [bootstrap, statusData] = await Promise.all([api.bootstrap(), api.status()]);
-      setFiles(bootstrap.files);
-      setRealms(bootstrap.realms);
-      setInboxCount(bootstrap.inboxCount ?? 0);
-      setStatus({ ok: statusData.ok, port: statusData.port, gitState: statusData.gitState });
+  const load = useCallback(
+    async (nextRealm: string, keepPath: string | null) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const [bootstrap, statusData] = await Promise.all([api.bootstrap(), api.status()]);
+        setFiles(bootstrap.files);
+        setRealms(bootstrap.realms);
+        setInboxCount(bootstrap.inboxCount ?? 0);
+        setStatus({ ok: statusData.ok, port: statusData.port, gitState: statusData.gitState });
 
-      const realmPath = bootstrap.realms.some((item) => item.path === nextRealm)
-        ? nextRealm
-        : bootstrap.realms[0]?.path ?? "Core";
-      setSelectedRealm(realmPath);
+        const realmPath = bootstrap.realms.some((item) => item.path === nextRealm)
+          ? nextRealm
+          : (bootstrap.realms[0]?.path ?? "Core");
+        setSelectedRealm(realmPath);
 
-      // Today's Daily Note is created on demand and is what the user lands on:
-      // DESIGN.md §5 makes the plan the first thing you see.
-      const [taskData, projectData, pinData, yesterdayData, dailyNote] = await Promise.all([
-        api.tasks(realmPath),
-        api.projects(realmPath),
-        api.pins().catch(() => ({ pins: [] })),
-        api.yesterday().catch(() => ({ tasks: [] as SharedTask[] })),
-        api.daily().catch(() => null),
-      ]);
-      const daily = realmPath === "Core" ? dailyNote?.path ?? null : null;
-      setTasks(taskData.tasks);
-      setProjects(projectData.projects);
-      setPins(pinData.pins);
-      setYesterday(yesterdayData.tasks);
+        // Today's Daily Note is created on demand and is what the user lands on:
+        // DESIGN.md §5 makes the plan the first thing you see.
+        const [taskData, projectData, pinData, yesterdayData, dailyNote] = await Promise.all([
+          api.tasks(realmPath),
+          api.projects(realmPath),
+          api.pins().catch(() => ({ pins: [] })),
+          api.yesterday().catch(() => ({ tasks: [] as SharedTask[] })),
+          api.daily().catch(() => null),
+        ]);
+        const daily = realmPath === "Core" ? (dailyNote?.path ?? null) : null;
+        setTasks(taskData.tasks);
+        setProjects(projectData.projects);
+        setPins(pinData.pins);
+        setYesterday(yesterdayData.tasks);
 
-      // Keep whatever is open. This also runs on the focus rescan, where
-      // re-picking a file would throw the user out of the note they are in.
-      const keep = keepPath && bootstrap.files.includes(keepPath) ? keepPath : null;
-      // Never land the user in `.realm.md`: it is configuration, not a note.
-      const fallback = bootstrap.files.find(
-        (file) => file.startsWith(`${realmPath}/`) && !isDotfileNote(file),
-      ) ?? null;
-      const target = keep ?? daily ?? fallback;
-      if (target) await openNote(target);
-      else {
-        setSelectedPath(null);
-        setNote(EMPTY_NOTE);
-        setDraft("");
+        // Keep whatever is open. This also runs on the focus rescan, where
+        // re-picking a file would throw the user out of the note they are in.
+        const keep = keepPath && bootstrap.files.includes(keepPath) ? keepPath : null;
+        // Never land the user in `.realm.md`: it is configuration, not a note.
+        const fallback =
+          bootstrap.files.find(
+            (file) => file.startsWith(`${realmPath}/`) && !isDotfileNote(file),
+          ) ?? null;
+        const target = keep ?? daily ?? fallback;
+        if (target) await openNote(target);
+        else {
+          setSelectedPath(null);
+          setNote(EMPTY_NOTE);
+          setDraft("");
+        }
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Unable to load workspace");
+      } finally {
+        setLoading(false);
       }
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load workspace");
-    } finally {
-      setLoading(false);
-    }
-  }, [openNote]);
+    },
+    [openNote],
+  );
 
   useEffect(() => {
     void load("Core", null);
@@ -187,12 +209,22 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (selectedPath === null) { setBacklinks([]); return; }
+    if (selectedPath === null) {
+      setBacklinks([]);
+      return;
+    }
     let current = true;
-    void api.backlinks(selectedPath)
-      .then((result) => { if (current) setBacklinks(result.backlinks ?? []); })
-      .catch(() => { if (current) setBacklinks([]); });
-    return () => { current = false; };
+    void api
+      .backlinks(selectedPath)
+      .then((result) => {
+        if (current) setBacklinks(result.backlinks ?? []);
+      })
+      .catch(() => {
+        if (current) setBacklinks([]);
+      });
+    return () => {
+      current = false;
+    };
   }, [selectedPath]);
 
   useEffect(() => {
@@ -206,7 +238,9 @@ export function App() {
   // Leaving the tab is the last chance to write; the Service may not see this
   // window again for hours.
   useEffect(() => {
-    const onHide = () => { if (document.visibilityState === "hidden") void flushDraft(); };
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void flushDraft();
+    };
     window.addEventListener("blur", onHide);
     document.addEventListener("visibilitychange", onHide);
     return () => {
@@ -219,7 +253,9 @@ export function App() {
     const onFocus = () => {
       void flushDraft()
         .then(() => api.rescan())
-        .then((result) => (result.changed > 0 || result.removed > 0 ? load(selectedRealm, selectedPath) : undefined))
+        .then((result) =>
+          result.changed > 0 || result.removed > 0 ? load(selectedRealm, selectedPath) : undefined,
+        )
         .catch(() => undefined);
     };
     window.addEventListener("focus", onFocus);
@@ -244,7 +280,8 @@ export function App() {
     }
   };
 
-  const selectRealm = (next: string) => void guard(() => load(next, null), "Unable to switch Realm");
+  const selectRealm = (next: string) =>
+    void guard(() => load(next, null), "Unable to switch Realm");
 
   /**
    * A checkbox ticked in the editor. The note is saved first so nothing typed
@@ -274,27 +311,37 @@ export function App() {
     }, "Unable to create Realm");
   };
 
-  const createNote = (folder: string = selectedRealm) => void guard(async () => {
-    const title = window.prompt(`New note in ${folder}/`);
-    const trimmed = title?.trim();
-    if (!trimmed) return;
-    // The folder a note lands in is the folder the user asked from, which is
-    // also how folders come into being: a Markdown vault has no empty ones.
-    const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled";
-    const created = await api.createNote(selectedRealm, trimmed, `${folder}/${slug}.md`);
-    await load(selectedRealm, created.path);
-  }, "Unable to create note");
+  const createNote = (folder: string = selectedRealm) =>
+    void guard(async () => {
+      const title = window.prompt(`New note in ${folder}/`);
+      const trimmed = title?.trim();
+      if (!trimmed) return;
+      // The folder a note lands in is the folder the user asked from, which is
+      // also how folders come into being: a Markdown vault has no empty ones.
+      const slug =
+        trimmed
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "untitled";
+      const created = await api.createNote(selectedRealm, trimmed, `${folder}/${slug}.md`);
+      await load(selectedRealm, created.path);
+    }, "Unable to create note");
 
-  const createFolder = (parent: string = selectedRealm) => void guard(async () => {
-    const name = window.prompt(`New folder in ${parent}/`);
-    const trimmed = name?.trim();
-    if (!trimmed) return;
-    const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled";
-    // A Markdown vault has no empty folders, so the folder is created by
-    // creating its index note — the same shape ADR-0021 gives a project.
-    const created = await api.createNote(selectedRealm, trimmed, `${parent}/${slug}/index.md`);
-    await load(selectedRealm, created.path);
-  }, "Unable to create folder");
+  const createFolder = (parent: string = selectedRealm) =>
+    void guard(async () => {
+      const name = window.prompt(`New folder in ${parent}/`);
+      const trimmed = name?.trim();
+      if (!trimmed) return;
+      const slug =
+        trimmed
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "untitled";
+      // A Markdown vault has no empty folders, so the folder is created by
+      // creating its index note — the same shape ADR-0021 gives a project.
+      const created = await api.createNote(selectedRealm, trimmed, `${parent}/${slug}/index.md`);
+      await load(selectedRealm, created.path);
+    }, "Unable to create folder");
 
   /**
    * Moving rewrites where a note lives, and `path` is authoritative (ADR-0021),
@@ -303,14 +350,18 @@ export function App() {
    * focus from the original.
    */
   const relocate = (mode: RelocateMode, source: string, destination: string) =>
-    void guard(async () => {
-      const result = mode === "move"
-        ? await api.move(source, destination)
-        : await api.copy(source, destination);
-      setRelocating(null);
-      const following = mode === "move" && selectedPath === source ? result.to : selectedPath;
-      await load(selectedRealm, following);
-    }, mode === "move" ? "Unable to move that" : "Unable to copy that");
+    void guard(
+      async () => {
+        const result =
+          mode === "move"
+            ? await api.move(source, destination)
+            : await api.copy(source, destination);
+        setRelocating(null);
+        const following = mode === "move" && selectedPath === source ? result.to : selectedPath;
+        await load(selectedRealm, following);
+      },
+      mode === "move" ? "Unable to move that" : "Unable to copy that",
+    );
 
   /**
    * Following `[[note#^id]]`.
@@ -324,31 +375,33 @@ export function App() {
    * A link with no block id resolves by name against the files already loaded,
    * which is what a wikilink means and needs no round trip.
    */
-  const followLink = (link: LinkTarget) => void guard(async () => {
-    if (link.blockId) {
-      const { matches, ambiguous } = await api.resolveBlock(link.blockId);
-      const match = matches[0];
-      if (!match) {
-        setError(`Nothing in the vault carries the block id ^${link.blockId}.`);
+  const followLink = (link: LinkTarget) =>
+    void guard(async () => {
+      if (link.blockId) {
+        const { matches, ambiguous } = await api.resolveBlock(link.blockId);
+        const match = matches[0];
+        if (!match) {
+          setError(`Nothing in the vault carries the block id ^${link.blockId}.`);
+          return;
+        }
+        await openNote(match.path);
+        setHighlightLine(match.line);
+        if (ambiguous) {
+          setError(`^${link.blockId} is in ${matches.length} notes. Opened ${match.path}.`);
+        }
         return;
       }
-      await openNote(match.path);
-      setHighlightLine(match.line);
-      if (ambiguous) {
-        setError(`^${link.blockId} is in ${matches.length} notes. Opened ${match.path}.`);
+      const wanted = link.target.endsWith(".md") ? link.target : `${link.target}.md`;
+      const resolved =
+        files.find((file) => file === wanted) ??
+        files.find((file) => file.split("/").pop() === wanted.split("/").pop());
+      if (!resolved) {
+        setError(`No note called ${link.target} yet.`);
+        return;
       }
-      return;
-    }
-    const wanted = link.target.endsWith(".md") ? link.target : `${link.target}.md`;
-    const resolved = files.find((file) => file === wanted)
-      ?? files.find((file) => file.split("/").pop() === wanted.split("/").pop());
-    if (!resolved) {
-      setError(`No note called ${link.target} yet.`);
-      return;
-    }
-    setHighlightLine(undefined);
-    await openNote(resolved);
-  }, "Unable to follow that link");
+      setHighlightLine(undefined);
+      await openNote(resolved);
+    }, "Unable to follow that link");
 
   const createTask = (event: FormEvent) => {
     event.preventDefault();
@@ -370,14 +423,15 @@ export function App() {
     const remaining = (openTabs[selectedRealm] ?? []).filter((item) => item !== path);
     const next = remaining.at(-1) ?? pins.at(-1);
     if (next) void openNote(next);
-    else void flushDraft().then(() => {
-      setSelectedPath(null);
-      setNote(EMPTY_NOTE);
-      setDraft("");
-      pendingDraft.current = null;
-      savedContent.current = { path: null, content: "" };
-      setSaveState("saved");
-    });
+    else
+      void flushDraft().then(() => {
+        setSelectedPath(null);
+        setNote(EMPTY_NOTE);
+        setDraft("");
+        pendingDraft.current = null;
+        savedContent.current = { path: null, content: "" };
+        setSaveState("saved");
+      });
   };
 
   const togglePin = () => {
@@ -394,8 +448,9 @@ export function App() {
       case "notes": {
         // A Daily Note opens rendered: it is read far more often than edited.
         // Anything else opens in the editor, which is where work happens.
-        const view: NoteView = (selectedPath ? noteViews[selectedPath] : undefined)
-          ?? (selectedPath?.startsWith("Core/Daily/") ? "preview" : "raw");
+        const view: NoteView =
+          (selectedPath ? noteViews[selectedPath] : undefined) ??
+          (selectedPath?.startsWith("Core/Daily/") ? "preview" : "raw");
         return (
           <Widget
             key={id}
@@ -427,7 +482,9 @@ export function App() {
               onAction={(change) => selectedPath && persistToggle(selectedPath, change)}
               onFollow={followLink}
               highlightLine={highlightLine}
-              onView={(next) => selectedPath && setNoteViews((current) => ({ ...current, [selectedPath]: next }))}
+              onView={(next) =>
+                selectedPath && setNoteViews((current) => ({ ...current, [selectedPath]: next }))
+              }
               onPin={togglePin}
               emptyAction={createNote}
             />
@@ -459,18 +516,24 @@ export function App() {
               tasks={tasks}
               realm={selectedRealm}
               flat={flatPool}
-              onCommit={(task) => void guard(async () => {
-                await api.commitTask(task);
-                await refreshTasks(selectedRealm);
-              }, "Unable to commit task")}
-              onToggle={(task, done) => void guard(async () => {
-                await api.updateTask(task, done);
-                await refreshTasks(selectedRealm);
-              }, "Unable to update task")}
-              onRemove={(task) => void guard(async () => {
-                await api.removeTask(task);
-                await refreshTasks(selectedRealm);
-              }, "Unable to remove task")}
+              onCommit={(task) =>
+                void guard(async () => {
+                  await api.commitTask(task);
+                  await refreshTasks(selectedRealm);
+                }, "Unable to commit task")
+              }
+              onToggle={(task, done) =>
+                void guard(async () => {
+                  await api.updateTask(task, done);
+                  await refreshTasks(selectedRealm);
+                }, "Unable to update task")
+              }
+              onRemove={(task) =>
+                void guard(async () => {
+                  await api.removeTask(task);
+                  await refreshTasks(selectedRealm);
+                }, "Unable to remove task")
+              }
             />
           </Widget>
         );
@@ -483,7 +546,10 @@ export function App() {
       case "projects":
         return (
           <Widget key={id} title="Projects" span={span} defaultOpen={open}>
-            <ProjectsWidget projects={projects} onOpen={(project) => void openNote(project.index_path)} />
+            <ProjectsWidget
+              projects={projects}
+              onOpen={(project) => void openNote(project.index_path)}
+            />
           </Widget>
         );
       case "yesterday-review":
@@ -494,29 +560,39 @@ export function App() {
           <Widget key={id} title="Yesterday's Review" span={span} defaultOpen={open}>
             <YesterdayWidget
               tasks={yesterday}
-              onComplete={(task) => void guard(async () => {
-                await api.updateTask(task, true);
-                await refreshTasks(selectedRealm);
-              }, "Unable to complete task")}
-              onCarry={(task) => void guard(async () => {
-                await api.carryTask(task);
-                await load(selectedRealm, selectedPath);
-              }, "Unable to carry task")}
-              onDefer={(task) => void guard(async () => {
-                await api.deferTask(task);
-                await refreshTasks(selectedRealm);
-              }, "Unable to defer task")}
-              onRemove={(task) => void guard(async () => {
-                await api.removeTask(task);
-                await refreshTasks(selectedRealm);
-              }, "Unable to remove task")}
-              onCarryAll={() => void guard(async () => {
-                // Sequentially: each carry rewrites the Daily Note, and the
-                // Service has one writer (ADR-0010). In parallel they would
-                // race on the same file.
-                for (const task of yesterday) await api.carryTask(task);
-                await load(selectedRealm, selectedPath);
-              }, "Unable to carry everything")}
+              onComplete={(task) =>
+                void guard(async () => {
+                  await api.updateTask(task, true);
+                  await refreshTasks(selectedRealm);
+                }, "Unable to complete task")
+              }
+              onCarry={(task) =>
+                void guard(async () => {
+                  await api.carryTask(task);
+                  await load(selectedRealm, selectedPath);
+                }, "Unable to carry task")
+              }
+              onDefer={(task) =>
+                void guard(async () => {
+                  await api.deferTask(task);
+                  await refreshTasks(selectedRealm);
+                }, "Unable to defer task")
+              }
+              onRemove={(task) =>
+                void guard(async () => {
+                  await api.removeTask(task);
+                  await refreshTasks(selectedRealm);
+                }, "Unable to remove task")
+              }
+              onCarryAll={() =>
+                void guard(async () => {
+                  // Sequentially: each carry rewrites the Daily Note, and the
+                  // Service has one writer (ADR-0010). In parallel they would
+                  // race on the same file.
+                  for (const task of yesterday) await api.carryTask(task);
+                  await load(selectedRealm, selectedPath);
+                }, "Unable to carry everything")
+              }
             />
           </Widget>
         );
@@ -561,7 +637,12 @@ export function App() {
 
         <main className="page">
           {error && (
-            <div className="error-banner">{error}<button onClick={() => setError(null)} type="button">×</button></div>
+            <div className="error-banner">
+              {error}
+              <button onClick={() => setError(null)} type="button">
+                ×
+              </button>
+            </div>
           )}
           <div className="page-inner">
             {widgets.map((config) => renderWidget(config.id, config.span, config.open))}
@@ -584,10 +665,7 @@ export function App() {
         )}
       </div>
 
-      <Rail
-        open={panel}
-        onToggle={(id) => setPanel((current) => (current === id ? null : id))}
-      />
+      <Rail open={panel} onToggle={(id) => setPanel((current) => (current === id ? null : id))} />
 
       <div
         className={`service-dot ${status.ok ? "ok" : ""}`}
@@ -607,19 +685,31 @@ export function App() {
               id="realm-name"
               autoFocus
               value={realmDraft.name}
-              onChange={(event) => setRealmDraft((value) => ({ ...value, name: event.target.value }))}
+              onChange={(event) =>
+                setRealmDraft((value) => ({ ...value, name: event.target.value }))
+              }
               placeholder="Coding, Studying, Writing…"
             />
             <label htmlFor="realm-purpose">What is it for?</label>
             <input
               id="realm-purpose"
               value={realmDraft.purpose}
-              onChange={(event) => setRealmDraft((value) => ({ ...value, purpose: event.target.value }))}
+              onChange={(event) =>
+                setRealmDraft((value) => ({ ...value, purpose: event.target.value }))
+              }
               placeholder="One line. The Steward reads this first."
             />
             <div className="overlay-actions">
-              <button className="ghost-button" onClick={() => setCreatingRealm(false)} type="button">Cancel</button>
-              <button className="primary-button" type="submit">Create Realm</button>
+              <button
+                className="ghost-button"
+                onClick={() => setCreatingRealm(false)}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button className="primary-button" type="submit">
+                Create Realm
+              </button>
             </div>
           </form>
         </div>

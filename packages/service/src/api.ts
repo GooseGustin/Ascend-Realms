@@ -95,12 +95,19 @@ export function isAllowedOrigin(request: Request, port: number): boolean {
 
 export function isAuthorized(request: Request, url: URL, token: string, port: number): boolean {
   if (isAllowedOrigin(request, port)) return true;
-  return parseCookie(request, "ascend_session") === token
-    || request.headers.get("x-ascend-token") === token
-    || url.searchParams.get("token") === token;
+  return (
+    parseCookie(request, "ascend_session") === token ||
+    request.headers.get("x-ascend-token") === token ||
+    url.searchParams.get("token") === token
+  );
 }
 
-async function sendJson(data: unknown, init: ResponseInit = {}, request: Request = new Request("http://127.0.0.1"), port = 0): Promise<Response> {
+async function sendJson(
+  data: unknown,
+  init: ResponseInit = {},
+  request: Request = new Request("http://127.0.0.1"),
+  port = 0,
+): Promise<Response> {
   return new Response(JSON.stringify(data, null, 2), {
     ...init,
     headers: {
@@ -112,8 +119,19 @@ async function sendJson(data: unknown, init: ResponseInit = {}, request: Request
   });
 }
 
-function sendError(message: string, status = 400, details?: unknown, request?: Request, port = 0): Promise<Response> {
-  return sendJson({ code: "error", message, ...(details === undefined ? {} : { details }) }, { status }, request, port);
+function sendError(
+  message: string,
+  status = 400,
+  details?: unknown,
+  request?: Request,
+  port = 0,
+): Promise<Response> {
+  return sendJson(
+    { code: "error", message, ...(details === undefined ? {} : { details }) },
+    { status },
+    request,
+    port,
+  );
 }
 
 function decodePath(value: string): string {
@@ -134,11 +152,15 @@ async function readBody<T>(request: Request): Promise<T> {
 }
 
 function readPins(database: Database): string[] {
-  const row = database.query("SELECT value FROM meta WHERE key = 'pins'").get() as { value?: string } | null;
+  const row = database.query("SELECT value FROM meta WHERE key = 'pins'").get() as {
+    value?: string;
+  } | null;
   if (!row?.value) return [];
   try {
     const parsed = JSON.parse(row.value) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((pin): pin is string => typeof pin === "string") : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((pin): pin is string => typeof pin === "string")
+      : [];
   } catch {
     return [];
   }
@@ -172,17 +194,24 @@ async function serveStatic(request: Request, context: RequestContext): Promise<R
   // same-origin fetches then carry. Those fetches send no Origin header at all,
   // so without this the app could not authenticate to its own Service.
   const sessionCookie = isDocument
-    ? { "set-cookie": `ascend_session=${encodeURIComponent(context.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800` }
+    ? {
+        "set-cookie": `ascend_session=${encodeURIComponent(context.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800`,
+      }
     : {};
   return new Response(await file.arrayBuffer(), {
-    headers: { "content-type": contentType, ...sessionCookie, ...corsHeaders(request, context.getPort()) },
+    headers: {
+      "content-type": contentType,
+      ...sessionCookie,
+      ...corsHeaders(request, context.getPort()),
+    },
   });
 }
 
 export async function handleRequest(request: Request, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
   const port = context.getPort();
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request, port) });
+  if (request.method === "OPTIONS")
+    return new Response(null, { status: 204, headers: corsHeaders(request, port) });
 
   if (url.pathname === "/api/handshake" && request.method === "POST") {
     // A browser must come from an allowlisted origin; anything else (the CLI,
@@ -193,19 +222,29 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     const cookie = parseCookie(request, "ascend_session");
     if (cookie === context.token) {
-      return sendJson({ ok: true, port, vault: context.vault, environment: context.config.environment }, {}, request, port);
+      return sendJson(
+        { ok: true, port, vault: context.vault, environment: context.config.environment },
+        {},
+        request,
+        port,
+      );
     }
-    return sendJson({
-      ok: true,
-      token: context.token,
-      port,
-      vault: context.vault,
-      environment: context.config.environment,
-    }, {
-      headers: {
-        "set-cookie": `ascend_session=${encodeURIComponent(context.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800`,
+    return sendJson(
+      {
+        ok: true,
+        token: context.token,
+        port,
+        vault: context.vault,
+        environment: context.config.environment,
       },
-    }, request, port);
+      {
+        headers: {
+          "set-cookie": `ascend_session=${encodeURIComponent(context.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800`,
+        },
+      },
+      request,
+      port,
+    );
   }
 
   if (!isAuthorized(request, url, context.token, port)) {
@@ -213,25 +252,56 @@ export async function handleRequest(request: Request, context: RequestContext): 
   }
 
   try {
-    if (url.pathname === "/api/health") return sendJson({ ok: true, port, vault: context.vault, environment: context.config.environment }, {}, request, port);
-    if (url.pathname === "/api/status") return sendJson({
-      ok: true,
-      port,
-      vault: context.vault,
-      environment: context.config.environment,
-      uptimeSeconds: Math.max(0, Math.floor((Date.now() - context.startedAt) / 1000)),
-      gitState: "unavailable",
-      indexCount: countIndexedNotes(context.database),
-    }, {}, request, port);
-    if (url.pathname === "/api/bootstrap") return sendJson({
-      ok: true,
-      vault: context.vault,
-      realms: queryRealms(context.database),
-      files: await listMarkdownFiles(context.vault),
-      inboxCount: await countInboxItems(context.vault),
-    }, {}, request, port);
-    if (url.pathname === "/api/vault") return sendJson({ ok: true, root: context.vault, realms: queryRealms(context.database), files: await listMarkdownFiles(context.vault), inboxCount: await countInboxItems(context.vault) }, {}, request, port);
-    if (url.pathname === "/api/realms") return sendJson({ realms: queryRealms(context.database) }, {}, request, port);
+    if (url.pathname === "/api/health")
+      return sendJson(
+        { ok: true, port, vault: context.vault, environment: context.config.environment },
+        {},
+        request,
+        port,
+      );
+    if (url.pathname === "/api/status")
+      return sendJson(
+        {
+          ok: true,
+          port,
+          vault: context.vault,
+          environment: context.config.environment,
+          uptimeSeconds: Math.max(0, Math.floor((Date.now() - context.startedAt) / 1000)),
+          gitState: "unavailable",
+          indexCount: countIndexedNotes(context.database),
+        },
+        {},
+        request,
+        port,
+      );
+    if (url.pathname === "/api/bootstrap")
+      return sendJson(
+        {
+          ok: true,
+          vault: context.vault,
+          realms: queryRealms(context.database),
+          files: await listMarkdownFiles(context.vault),
+          inboxCount: await countInboxItems(context.vault),
+        },
+        {},
+        request,
+        port,
+      );
+    if (url.pathname === "/api/vault")
+      return sendJson(
+        {
+          ok: true,
+          root: context.vault,
+          realms: queryRealms(context.database),
+          files: await listMarkdownFiles(context.vault),
+          inboxCount: await countInboxItems(context.vault),
+        },
+        {},
+        request,
+        port,
+      );
+    if (url.pathname === "/api/realms")
+      return sendJson({ realms: queryRealms(context.database) }, {}, request, port);
     if (url.pathname === "/api/config") return sendJson(context.config, {}, request, port);
     // Pins are global and capped at three (DESIGN.md §5). They are app state, so
     // they live in SQLite rather than in the browser, which the Service cannot
@@ -244,7 +314,9 @@ export async function handleRequest(request: Request, context: RequestContext): 
       const pins = Array.isArray(body.pins)
         ? body.pins.filter((pin): pin is string => typeof pin === "string").slice(0, 3)
         : [];
-      context.database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('pins', ?)", [JSON.stringify(pins)]);
+      context.database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('pins', ?)", [
+        JSON.stringify(pins),
+      ]);
       return sendJson({ pins }, {}, request, port);
     }
     if (url.pathname === "/api/logs.tail") {
@@ -270,10 +342,19 @@ export async function handleRequest(request: Request, context: RequestContext): 
      * than patching rows — the cache is derived and cheap to rebuild, and a
      * half-updated index is worse than a slow one.
      */
-    if ((url.pathname === "/api/move" || url.pathname === "/api/copy") && request.method === "POST") {
+    if (
+      (url.pathname === "/api/move" || url.pathname === "/api/copy") &&
+      request.method === "POST"
+    ) {
       const body = await readBody<{ source?: string; destination?: string }>(request);
       if (!body.source || typeof body.destination !== "string") {
-        return sendError("A source and a destination folder are required", 400, undefined, request, port);
+        return sendError(
+          "A source and a destination folder are required",
+          400,
+          undefined,
+          request,
+          port,
+        );
       }
       const relocate = url.pathname === "/api/move" ? moveEntry : copyEntry;
       const result = await relocate(context.vault, body.source, body.destination);
@@ -303,7 +384,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
 
     const blocksMatch = url.pathname.match(/^\/api\/blocks\/([^/]+)$/);
     if (blocksMatch && request.method === "GET") {
-      return sendJson({ ok: true, blocks: queryBlocks(context.database, decodePath(blocksMatch[1]!)) }, {}, request, port);
+      return sendJson(
+        { ok: true, blocks: queryBlocks(context.database, decodePath(blocksMatch[1]!)) },
+        {},
+        request,
+        port,
+      );
     }
 
     if (url.pathname === "/api/reset-cache" && request.method === "POST") {
@@ -314,9 +400,14 @@ export async function handleRequest(request: Request, context: RequestContext): 
     const noteMatch = url.pathname.match(/^\/api\/notes\/([^/]+)$/);
     if (noteMatch) {
       const notePath = decodePath(noteMatch[1]!);
-      if (request.method === "GET") return sendJson(await readNote(context.vault, notePath), {}, request, port);
+      if (request.method === "GET")
+        return sendJson(await readNote(context.vault, notePath), {}, request, port);
       if (request.method === "PUT") {
-        const saved = await saveNote(context.vault, notePath, (await readBody<{ content: string }>(request)).content);
+        const saved = await saveNote(
+          context.vault,
+          notePath,
+          (await readBody<{ content: string }>(request)).content,
+        );
         await reindexNote(context.database, context.vault, saved.path);
         return sendJson(saved, {}, request, port);
       }
@@ -333,15 +424,32 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(realm, {}, request, port);
     }
     if (url.pathname === "/api/notes" && request.method === "POST") {
-      const body = await readBody<{ path?: string; title?: string; content: string; realm?: string }>(request);
+      const body = await readBody<{
+        path?: string;
+        title?: string;
+        content: string;
+        realm?: string;
+      }>(request);
       const realm = body.realm ?? "Core";
-      const notePath = body.path ?? `${realm}/${(body.title ?? "Untitled").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled"}.md`;
+      const notePath =
+        body.path ??
+        `${realm}/${
+          (body.title ?? "Untitled")
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "") || "untitled"
+        }.md`;
       const created = await saveNote(context.vault, notePath, body.content);
       await reindexNote(context.database, context.vault, created.path);
       return sendJson(created, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "GET") {
-      return sendJson({ tasks: queryTasks(context.database, realmForRequest(url, "Core")) }, {}, request, port);
+      return sendJson(
+        { tasks: queryTasks(context.database, realmForRequest(url, "Core")) },
+        {},
+        request,
+        port,
+      );
     }
     if (url.pathname === "/api/tasks" && request.method === "POST") {
       const body = await readBody<{ path?: string; text: string }>(request);
@@ -351,7 +459,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(task, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "PATCH") {
-      const body = await readBody<{ path: string; line?: number; blockId?: string; done?: boolean }>(request);
+      const body = await readBody<{
+        path: string;
+        line?: number;
+        blockId?: string;
+        done?: boolean;
+      }>(request);
       // Completion cascades through subtasks and reaches both copies of a
       // committed task, so it goes through completeTask rather than a line edit.
       const result = await completeTask(context.database, context.vault, {
@@ -360,7 +473,8 @@ export async function handleRequest(request: Request, context: RequestContext): 
         ...(body.blockId === undefined ? {} : { blockId: body.blockId }),
         ...(body.line === undefined ? {} : { line: body.line }),
       });
-      for (const written of result.written) await reindexNote(context.database, context.vault, written);
+      for (const written of result.written)
+        await reindexNote(context.database, context.vault, written);
       return sendJson({ ok: result.changed > 0, ...result }, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "DELETE") {
@@ -385,9 +499,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson({ ok: deferred }, {}, request, port);
     }
     if (url.pathname === "/api/yesterday/carry" && request.method === "POST") {
-      const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(request);
+      const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(
+        request,
+      );
       const result = await carryTask(context.vault, body, body.date);
-      for (const written of result.written) await reindexNote(context.database, context.vault, written);
+      for (const written of result.written)
+        await reindexNote(context.database, context.vault, written);
       return sendJson(result, {}, request, port);
     }
     if (url.pathname === "/api/yesterday" && request.method === "GET") {
@@ -396,22 +513,38 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson({ date, tasks: queryDailyTasks(context.database, date) }, {}, request, port);
     }
     if (url.pathname === "/api/daily/commit" && request.method === "POST") {
-      const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(request);
+      const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(
+        request,
+      );
       // A parent with unfinished children cannot be committed: commit the
       // leaves, or finish the parent (IMPLEMENTATION.md §5).
       const sourceLines = (await readNote(context.vault, body.path)).content.split(/\r?\n/);
-      const at = body.line !== undefined
-        ? body.line - 1
-        : sourceLines.findIndex((line: string) => body.blockId !== undefined && line.includes(`^${body.blockId}`));
+      const at =
+        body.line !== undefined
+          ? body.line - 1
+          : sourceLines.findIndex(
+              (line: string) => body.blockId !== undefined && line.includes(`^${body.blockId}`),
+            );
       if (at >= 0 && hasOpenChildren(sourceLines, at)) {
-        return sendError("That task has unfinished subtasks. Commit those, or finish them first.", 409, undefined, request, port);
+        return sendError(
+          "That task has unfinished subtasks. Commit those, or finish them first.",
+          409,
+          undefined,
+          request,
+          port,
+        );
       }
       const dailyPath = await commitTask(context.vault, body, body.date);
       await reindexNote(context.database, context.vault, dailyPath);
       return sendJson({ path: dailyPath }, {}, request, port);
     }
     if (url.pathname === "/api/projects" && request.method === "GET") {
-      return sendJson({ projects: queryProjects(context.database, realmForRequest(url, "Core")) }, {}, request, port);
+      return sendJson(
+        { projects: queryProjects(context.database, realmForRequest(url, "Core")) },
+        {},
+        request,
+        port,
+      );
     }
     if (url.pathname === "/api/projects" && request.method === "POST") {
       const body = await readBody<{ name: string; realm?: string }>(request);
@@ -419,13 +552,24 @@ export async function handleRequest(request: Request, context: RequestContext): 
       await reindexNote(context.database, context.vault, project.index_path);
       return sendJson(project, {}, request, port);
     }
-    if (url.pathname === "/api/search") return sendJson({ results: searchIndexedNotes(context.database, url.searchParams.get("q") ?? "") }, {}, request, port);
+    if (url.pathname === "/api/search")
+      return sendJson(
+        { results: searchIndexedNotes(context.database, url.searchParams.get("q") ?? "") },
+        {},
+        request,
+        port,
+      );
     if (url.pathname === "/api/backlinks") {
       const target = decodePath(url.searchParams.get("path") ?? "");
-      return sendJson({
-        links: queryBacklinks(context.database, target),
-        backlinks: queryBacklinkDetail(context.database, target),
-      }, {}, request, port);
+      return sendJson(
+        {
+          links: queryBacklinks(context.database, target),
+          backlinks: queryBacklinkDetail(context.database, target),
+        },
+        {},
+        request,
+        port,
+      );
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";

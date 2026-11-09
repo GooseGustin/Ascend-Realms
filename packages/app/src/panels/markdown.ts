@@ -38,9 +38,14 @@ function inline(text: string): string {
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
     .replace(/~~([^~]+)~~/g, "<del>$1</del>")
-    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, label?: string) =>
-      `<span class="asc-wikilink">${label ?? target}</span>`)
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>')
+    .replace(
+      /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
+      (_, target: string, label?: string) => `<span class="asc-wikilink">${label ?? target}</span>`,
+    )
+    .replace(
+      /\[([^\]]+)\]\(([^)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>',
+    )
     .replace(/(^|\s)(#[A-Za-z][\w/-]*)/g, '$1<span class="asc-tag">$2</span>');
 }
 
@@ -95,7 +100,9 @@ export function renderMarkdown(source: string): string {
       const closing = lines.indexOf("$$", index + 1);
       if (closing > index) {
         closeList();
-        out.push(`<div class="asc-math">${renderMath(lines.slice(index + 1, closing).join("\n"), true)}</div>`);
+        out.push(
+          `<div class="asc-math">${renderMath(lines.slice(index + 1, closing).join("\n"), true)}</div>`,
+        );
         index = closing;
         continue;
       }
@@ -112,13 +119,17 @@ export function renderMarkdown(source: string): string {
     if (heading) {
       closeList();
       const level = (heading[1] ?? "#").length;
-      out.push(`<h${level} class="asc-h${level}">${inline(escapeHtml(heading[2] ?? ""))}</h${level}>`);
+      out.push(
+        `<h${level} class="asc-h${level}">${inline(escapeHtml(heading[2] ?? ""))}</h${level}>`,
+      );
       continue;
     }
 
     if (/^\s*>\s?/.test(line)) {
       closeList();
-      out.push(`<blockquote class="asc-quote">${inline(escapeHtml(line.replace(/^\s*>\s?/, "")))}</blockquote>`);
+      out.push(
+        `<blockquote class="asc-quote">${inline(escapeHtml(line.replace(/^\s*>\s?/, "")))}</blockquote>`,
+      );
       continue;
     }
 
@@ -142,7 +153,8 @@ export function renderMarkdown(source: string): string {
     if (line.trim()) out.push(`<p>${inline(escapeHtml(line))}</p>`);
   }
 
-  if (inCode) out.push(`<pre class="asc-pre"><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+  if (inCode)
+    out.push(`<pre class="asc-pre"><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
   closeList();
   return out.join("");
 }

@@ -1,16 +1,19 @@
 # Ascend Realms
 
 A local-first workspace for focused work, organised around **Realms** — areas of work
-(Coding, Studying, Writing), each with its own notes, interface, widgets and focus Presets.
+(Coding, Studying, Writing), each with its own notes, interface, widgets and user-level focus Presets surfaced by its Realm configuration.
 Markdown files you own are the only source of truth, served to a pinned browser tab by a
 background Service.
 
 **Status:** design complete, no application code yet.
 
 - [`DESIGN.md`](./DESIGN.md) — the agreed design
-- [`CONTEXT.md`](./CONTEXT.md) — the glossary
-- [`PORTING.md`](./PORTING.md) — what came from the predecessor
-- [`docs/adr/`](./docs/adr/) — decisions
+- [`CONTEXT.md`](./CONTEXT.md) — the binding glossary
+- [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) — build, protocol, security, vault, task, testing and browser decisions
+- [`PORTING.md`](./PORTING.md) — what came from the predecessor and what is extracted
+- [`docs/adr/`](./docs/adr/) — decisions, including [Preset ownership](./docs/adr/0018-presets-are-user-level.md) and [Service discovery](./docs/adr/0019-native-messaging-for-service-discovery.md)
+
+The implementation is one Bun workspace at the repository root: `packages/service`, `packages/app`, `packages/extension`, and `packages/shared`. A remote is optional in stage 1; local git commits remain available before backup is configured.
 
 Successor to [`ascend-v3`](../../webDevelopment/ascend-project/ascend-v3) — which lives in the old workspace at
 `projects/webDevelopment/ascend-project/` and remains in daily use until this replaces it.

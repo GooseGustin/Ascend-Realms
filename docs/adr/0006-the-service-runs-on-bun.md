@@ -1,11 +1,11 @@
 # The Service runs on Bun
 
-The Service — the tray program that owns SQLite, the vault, git, plugins and the WebSocket — is
+The Service — the background program that owns SQLite, the vault, git, plugins and the WebSocket — is
 written in TypeScript and runs on Bun, not Rust/Tauri.
 
 Once ADR-0005 moved the workspace into a browser tab, Tauri's reason for existing went with it.
-It had been chosen for a desktop window; with no window, it was being retained for a tray icon,
-an installer, and a pill that is deferred and may never be built. That is a thin justification
+It had been chosen for a desktop window; with no window, it was being retained for an installer
+and a pill that is deferred and may never be built. That is a thin justification
 for a second language and a multi-gigabyte toolchain (Rust plus the Visual Studio C++ build
 tools).
 
@@ -63,6 +63,6 @@ measured, against Tauri's ~10 MB. That is closer to Electron than to Tauri on di
 because disk is not the constrained resource on this machine and the vault will dwarf it within
 a year; RAM is the one to watch.
 
-**The tray icon and the installer are no longer free.** A startup-folder entry plus status shown
-in the app tab covers most of what the tray was for. If the always-on-top pill is ever wanted, a
+**The installer and optional pill are no longer free.** A startup-folder entry plus status shown
+in the app tab covers most of what a native shell was for. If the always-on-top pill is ever wanted, a
 small Rust or Tauri helper can sit alongside the Bun Service rather than replacing it.

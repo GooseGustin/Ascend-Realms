@@ -1,2 +1,15 @@
 [test]
 timeout = 15000
+# Registers a DOM for the whole workspace, app tests included. Bun resolves
+# one bunfig.toml per invocation by cwd, so packages/app/bunfig.toml's own
+# preload is invisible to a plain `bun test` run from here — this line is
+# what makes the root-level `bun test` acceptance bar in HANDOFF.md T1 true.
+# happy-dom's registrator targets DOM and timing globals (window, document,
+# Node, Event, navigator, requestAnimationFrame, …). It should not disturb
+# the service suite's use of Bun's own fetch/URL/subprocess primitives, but
+# that claim is worth confirming once, not assumed — run the full suite
+# after pasting this in. If anything in packages/service regresses, the fix
+# is to drop this line and instead change the root "test" script to
+# `bun --cwd packages/service test --timeout 15000 && bun --cwd packages/app test`,
+# which runs the two suites as separate processes and cannot cross-contaminate.
+# preload = ["./packages/app/tests/setup.ts"]

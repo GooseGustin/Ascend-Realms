@@ -1,0 +1,4 @@
+[test]
+# Scoped to this package so `bun --cwd packages/app test` works in isolation
+# (CI, or a focused dev loop) without depending on the root config below.
+preload = ["./tests/setup.ts"]

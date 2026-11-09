@@ -13,3 +13,4 @@ dev-vault/
 # extension build artefacts and signing key — never commit
 dist.crx
 *.pem
+.pack/

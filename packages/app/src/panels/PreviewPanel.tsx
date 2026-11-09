@@ -12,7 +12,12 @@ import { renderMarkdown } from "./markdown";
  * memory as the prototype did: the indexer already resolves `[[wiki links]]`
  * by path or basename and keeps broken ones, so the panel asks it.
  */
-export function PreviewPanel({ note, draft, onSelect, onClose }: {
+export function PreviewPanel({
+  note,
+  draft,
+  onSelect,
+  onClose,
+}: {
   note: Note;
   draft: string;
   onSelect: (path: string) => void;
@@ -26,10 +31,15 @@ export function PreviewPanel({ note, draft, onSelect, onClose }: {
       return;
     }
     let active = true;
-    void api.backlinks(note.path)
-      .then((result) => { if (active) setLinks(result.links); })
+    void api
+      .backlinks(note.path)
+      .then((result) => {
+        if (active) setLinks(result.links);
+      })
       .catch(() => undefined);
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [note.path]);
 
   return (

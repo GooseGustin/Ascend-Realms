@@ -1,7 +1,11 @@
 import type { Note, Project, Realm, Task } from "@ascend/shared";
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly details?: unknown) {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly details?: unknown,
+  ) {
     super(message);
     this.name = "ApiError";
   }
@@ -17,10 +21,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers,
     credentials: "same-origin",
   });
-  const data = await response.json().catch(() => null) as unknown;
+  const data = (await response.json().catch(() => null)) as unknown;
   if (!response.ok) {
     const payload = data as { message?: string; details?: unknown } | null | undefined;
-    throw new ApiError(response.status, payload?.message ?? `Request failed with status ${response.status}`, payload?.details);
+    throw new ApiError(
+      response.status,
+      payload?.message ?? `Request failed with status ${response.status}`,
+      payload?.details,
+    );
   }
   return data as T;
 }
@@ -31,32 +39,50 @@ function withRealm(path: string, realm: string): string {
 }
 
 export const api = {
-  handshake: () => request<{ ok: true; port: number; vault: string; environment: "development" | "production" }>(
-    "/api/handshake",
-    { method: "POST" },
-  ),
-  bootstrap: () => request<{ ok: true; vault: string; realms: Realm[]; files: string[]; inboxCount: number }>("/api/bootstrap"),
-  status: () => request<{ ok: boolean; port: number; vault: string; environment: "development" | "production"; uptimeSeconds: number; gitState: string; indexCount: number }>("/api/status"),
+  handshake: () =>
+    request<{ ok: true; port: number; vault: string; environment: "development" | "production" }>(
+      "/api/handshake",
+      { method: "POST" },
+    ),
+  bootstrap: () =>
+    request<{ ok: true; vault: string; realms: Realm[]; files: string[]; inboxCount: number }>(
+      "/api/bootstrap",
+    ),
+  status: () =>
+    request<{
+      ok: boolean;
+      port: number;
+      vault: string;
+      environment: "development" | "production";
+      uptimeSeconds: number;
+      gitState: string;
+      indexCount: number;
+    }>("/api/status"),
   realms: () => request<{ realms: Realm[] }>("/api/realms"),
-  createRealm: (name: string, purpose = "") => request<Realm>("/api/realm", {
-    method: "POST",
-    body: JSON.stringify({ name, purpose }),
-  }),
+  createRealm: (name: string, purpose = "") =>
+    request<Realm>("/api/realm", {
+      method: "POST",
+      body: JSON.stringify({ name, purpose }),
+    }),
   notes: (path: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`),
-  createNote: (realm: string, title: string, path?: string, content = "") => request<Note>("/api/notes", {
-    method: "POST",
-    body: JSON.stringify({ realm, title, content, ...(path ? { path } : {}) }),
-  }),
-  saveNote: (path: string, content: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`, {
-    method: "PUT",
-    body: JSON.stringify({ content }),
-  }),
-  deleteNote: (path: string) => request<{ ok: true }>(`/api/notes/${encodeURIComponent(path)}`, { method: "DELETE" }),
+  createNote: (realm: string, title: string, path?: string, content = "") =>
+    request<Note>("/api/notes", {
+      method: "POST",
+      body: JSON.stringify({ realm, title, content, ...(path ? { path } : {}) }),
+    }),
+  saveNote: (path: string, content: string) =>
+    request<Note>(`/api/notes/${encodeURIComponent(path)}`, {
+      method: "PUT",
+      body: JSON.stringify({ content }),
+    }),
+  deleteNote: (path: string) =>
+    request<{ ok: true }>(`/api/notes/${encodeURIComponent(path)}`, { method: "DELETE" }),
   tasks: (realm: string) => request<{ tasks: Task[] }>(withRealm("/api/tasks", realm)),
-  createTask: (path: string, text: string) => request<Task>("/api/tasks", {
-    method: "POST",
-    body: JSON.stringify({ path, text }),
-  }),
+  createTask: (path: string, text: string) =>
+    request<Task>("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify({ path, text }),
+    }),
   updateTask: (task: Task, done: boolean) => {
     const body: { path: string; line: number; blockId?: string; done: boolean } = {
       path: task.path,
@@ -80,7 +106,8 @@ export const api = {
       body: JSON.stringify(body),
     });
   },
-  daily: (date = new Date().toISOString().slice(0, 10)) => request<Note>(`/api/daily?date=${encodeURIComponent(date)}`),
+  daily: (date = new Date().toISOString().slice(0, 10)) =>
+    request<Note>(`/api/daily?date=${encodeURIComponent(date)}`),
   commitTask: (task: Task, date = new Date().toISOString().slice(0, 10)) => {
     const body: { path: string; line: number; blockId?: string; date: string } = {
       path: task.path,
@@ -95,51 +122,85 @@ export const api = {
   },
   projects: (realm: string) => request<{ projects: Project[] }>(withRealm("/api/projects", realm)),
   /** Move and copy take the same shape; only the verb and the original differ. */
-  move: (source: string, destination: string) => request<{ ok: true; from: string; to: string }>("/api/move", {
-    method: "POST",
-    body: JSON.stringify({ source, destination }),
-  }),
-  copy: (source: string, destination: string) => request<{ ok: true; from: string; to: string }>("/api/copy", {
-    method: "POST",
-    body: JSON.stringify({ source, destination }),
-  }),
+  move: (source: string, destination: string) =>
+    request<{ ok: true; from: string; to: string }>("/api/move", {
+      method: "POST",
+      body: JSON.stringify({ source, destination }),
+    }),
+  copy: (source: string, destination: string) =>
+    request<{ ok: true; from: string; to: string }>("/api/copy", {
+      method: "POST",
+      body: JSON.stringify({ source, destination }),
+    }),
   /** Resolves `[[note#^id]]`. Answers with every match; the caller decides. */
-  resolveBlock: (blockId: string, note?: string) => request<{
-    ok: true;
-    matches: { path: string; blockId: string; line: number; text: string }[];
-    ambiguous: boolean;
-  }>(`/api/blocks?id=${encodeURIComponent(blockId)}${note ? `&note=${encodeURIComponent(note)}` : ""}`),
+  resolveBlock: (blockId: string, note?: string) =>
+    request<{
+      ok: true;
+      matches: { path: string; blockId: string; line: number; text: string }[];
+      ambiguous: boolean;
+    }>(
+      `/api/blocks?id=${encodeURIComponent(blockId)}${note ? `&note=${encodeURIComponent(note)}` : ""}`,
+    ),
   /** Throws away the SQLite cache and rebuilds it from the notes. */
-  resetCache: () => request<{ ok: true; notes: number; tasks: number }>("/api/reset-cache", { method: "POST" }),
-  createProject: (realm: string, name: string) => request<Project>("/api/projects", {
-    method: "POST",
-    body: JSON.stringify({ realm, name }),
-  }),
-  search: (query: string) => request<{ results: Note[] }>(`/api/search?q=${encodeURIComponent(query)}`),
-  backlinks: (path: string) => request<{
-    links: string[];
-    backlinks: { path: string; title: string; blockId?: string; blockText?: string; raw: string }[];
-  }>(`/api/backlinks?path=${encodeURIComponent(path)}`),
-  logs: (lines = 80) => request<{ logs: string }>(`/api/logs.tail?lines=${encodeURIComponent(lines)}`),
+  resetCache: () =>
+    request<{ ok: true; notes: number; tasks: number }>("/api/reset-cache", { method: "POST" }),
+  createProject: (realm: string, name: string) =>
+    request<Project>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify({ realm, name }),
+    }),
+  search: (query: string) =>
+    request<{ results: Note[] }>(`/api/search?q=${encodeURIComponent(query)}`),
+  backlinks: (path: string) =>
+    request<{
+      links: string[];
+      backlinks: {
+        path: string;
+        title: string;
+        blockId?: string;
+        blockText?: string;
+        raw: string;
+      }[];
+    }>(`/api/backlinks?path=${encodeURIComponent(path)}`),
+  logs: (lines = 80) =>
+    request<{ logs: string }>(`/api/logs.tail?lines=${encodeURIComponent(lines)}`),
   yesterday: () => request<{ date: string; tasks: Task[] }>("/api/yesterday"),
-  completeLine: (path: string, line: number, done: boolean) => request<{ ok: boolean; written: string[] }>("/api/tasks", {
-    method: "PATCH",
-    body: JSON.stringify({ path, line, done }),
-  }),
-  deferTask: (task: Task) => request<{ ok: boolean }>("/api/yesterday/defer", {
-    method: "POST",
-    body: JSON.stringify({ path: task.path, line: task.line, ...(task.blockId ? { blockId: task.blockId } : {}) }),
-  }),
-  carryTask: (task: Task) => request<{ written: string[]; carried: number }>("/api/yesterday/carry", {
-    method: "POST",
-    body: JSON.stringify({ path: task.path, line: task.line, ...(task.blockId ? { blockId: task.blockId } : {}) }),
-  }),
+  completeLine: (path: string, line: number, done: boolean) =>
+    request<{ ok: boolean; written: string[] }>("/api/tasks", {
+      method: "PATCH",
+      body: JSON.stringify({ path, line, done }),
+    }),
+  deferTask: (task: Task) =>
+    request<{ ok: boolean }>("/api/yesterday/defer", {
+      method: "POST",
+      body: JSON.stringify({
+        path: task.path,
+        line: task.line,
+        ...(task.blockId ? { blockId: task.blockId } : {}),
+      }),
+    }),
+  carryTask: (task: Task) =>
+    request<{ written: string[]; carried: number }>("/api/yesterday/carry", {
+      method: "POST",
+      body: JSON.stringify({
+        path: task.path,
+        line: task.line,
+        ...(task.blockId ? { blockId: task.blockId } : {}),
+      }),
+    }),
   pins: () => request<{ pins: string[] }>("/api/pins"),
-  setPins: (pins: string[]) => request<{ pins: string[] }>("/api/pins", {
-    method: "PUT",
-    body: JSON.stringify({ pins }),
-  }),
-  reindex: () => request<{ ok: true; notes: number; tasks: number; changed: number; removed: number }>("/api/reindex"),
-  rescan: () => request<{ ok: true; notes: number; tasks: number; changed: number; removed: number }>("/api/rescan"),
+  setPins: (pins: string[]) =>
+    request<{ pins: string[] }>("/api/pins", {
+      method: "PUT",
+      body: JSON.stringify({ pins }),
+    }),
+  reindex: () =>
+    request<{ ok: true; notes: number; tasks: number; changed: number; removed: number }>(
+      "/api/reindex",
+    ),
+  rescan: () =>
+    request<{ ok: true; notes: number; tasks: number; changed: number; removed: number }>(
+      "/api/rescan",
+    ),
   stop: () => request<{ ok: true }>("/api/stop", { method: "POST" }),
 };

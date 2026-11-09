@@ -1,6 +1,13 @@
 import { useEffect, useRef } from "react";
 import { EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, keymap, highlightActiveLine, drawSelection, type DecorationSet } from "@codemirror/view";
+import {
+  Decoration,
+  EditorView,
+  keymap,
+  highlightActiveLine,
+  drawSelection,
+  type DecorationSet,
+} from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -50,10 +57,20 @@ const flashedLine = StateField.define<DecorationSet>({
 });
 
 const markdownHighlighting = HighlightStyle.define([
-  { tag: tags.heading1, fontSize: "1.6em", fontWeight: "700", color: "var(--accent)", lineHeight: "1.5" },
+  {
+    tag: tags.heading1,
+    fontSize: "1.6em",
+    fontWeight: "700",
+    color: "var(--accent)",
+    lineHeight: "1.5",
+  },
   { tag: tags.heading2, fontSize: "1.3em", fontWeight: "700", lineHeight: "1.5" },
   { tag: tags.heading3, fontSize: "1.15em", fontWeight: "600" },
-  { tag: [tags.heading4, tags.heading5, tags.heading6], fontWeight: "600", color: "var(--text-dim)" },
+  {
+    tag: [tags.heading4, tags.heading5, tags.heading6],
+    fontWeight: "600",
+    color: "var(--text-dim)",
+  },
   { tag: tags.strong, fontWeight: "700" },
   { tag: tags.emphasis, fontStyle: "italic" },
   { tag: tags.strikethrough, textDecoration: "line-through", opacity: "0.6" },
@@ -83,11 +100,25 @@ const editorTheme = EditorView.theme({
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
     background: "color-mix(in srgb, var(--accent) 22%, transparent)",
   },
-  ".cm-panels": { background: "var(--surface-2)", color: "var(--text)", border: "1px solid var(--line)" },
+  ".cm-panels": {
+    background: "var(--surface-2)",
+    color: "var(--text)",
+    border: "1px solid var(--line)",
+  },
   ".cm-searchMatch": { background: "color-mix(in srgb, var(--accent) 28%, transparent)" },
-  ".cm-searchMatch.cm-searchMatch-selected": { background: "color-mix(in srgb, var(--accent) 45%, transparent)" },
-  ".cm-textfield": { background: "var(--bg)", border: "1px solid var(--line)", color: "var(--text)" },
-  ".cm-button": { background: "var(--surface-2)", border: "1px solid var(--line)", color: "var(--text)" },
+  ".cm-searchMatch.cm-searchMatch-selected": {
+    background: "color-mix(in srgb, var(--accent) 45%, transparent)",
+  },
+  ".cm-textfield": {
+    background: "var(--bg)",
+    border: "1px solid var(--line)",
+    color: "var(--text)",
+  },
+  ".cm-button": {
+    background: "var(--surface-2)",
+    border: "1px solid var(--line)",
+    color: "var(--text)",
+  },
 });
 
 function baseExtensions(
@@ -112,7 +143,10 @@ function baseExtensions(
     flashedLine,
     livePreview(onAction, onFollow),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged && !update.transactions.some((tr) => tr.effects.some((e) => e.is(programmaticEdit)))) {
+      if (
+        update.docChanged &&
+        !update.transactions.some((tr) => tr.effects.some((e) => e.is(programmaticEdit)))
+      ) {
         onChange(update.state.doc.toString());
       }
     }),
@@ -135,7 +169,16 @@ interface Props {
   highlightLine?: number | undefined;
 }
 
-export function NoteEditor({ content, onChange, readOnly, scrollTarget, decorations, onAction, onFollow, highlightLine }: Props) {
+export function NoteEditor({
+  content,
+  onChange,
+  readOnly,
+  scrollTarget,
+  decorations,
+  onAction,
+  onFollow,
+  highlightLine,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);

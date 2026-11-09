@@ -117,7 +117,10 @@ describe("task lines", () => {
   });
 
   test("finds the right line when locating a task by block id", async () => {
-    await write("Coding/Tasks.md", "- [ ] First ^aaa111\n- [ ] Second ^bbb222\n- [ ] Third ^ccc333\n");
+    await write(
+      "Coding/Tasks.md",
+      "- [ ] First ^aaa111\n- [ ] Second ^bbb222\n- [ ] Third ^ccc333\n",
+    );
 
     await updateTask(vault, { path: "Coding/Tasks.md", blockId: "ccc333", done: true });
 
@@ -127,7 +130,10 @@ describe("task lines", () => {
   });
 
   test("removes only the requested line", async () => {
-    await write("Coding/Tasks.md", "- [ ] Keep ^aaa111\n- [ ] Drop ^bbb222\n- [ ] Keep too ^ccc333\n");
+    await write(
+      "Coding/Tasks.md",
+      "- [ ] Keep ^aaa111\n- [ ] Drop ^bbb222\n- [ ] Keep too ^ccc333\n",
+    );
 
     expect(await removeTask(vault, { path: "Coding/Tasks.md", blockId: "bbb222" })).toBe(true);
 

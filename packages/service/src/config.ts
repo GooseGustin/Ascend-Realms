@@ -55,7 +55,10 @@ export async function readConfig(configDir: string): Promise<ServiceConfig> {
   const environment = config.environment === "development" ? "development" : "production";
   const vault = typeof config.vault === "string" ? path.resolve(config.vault) : "";
   const portPreferences = Array.isArray(config.portPreferences)
-    ? config.portPreferences.filter((port): port is number => typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535)
+    ? config.portPreferences.filter(
+        (port): port is number =>
+          typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535,
+      )
     : [];
 
   return { environment, vault, portPreferences };
@@ -93,7 +96,11 @@ export async function getConfigValue(configDir: string, keyPath: string): Promis
   return value;
 }
 
-export async function setConfigValue(configDir: string, keyPath: string, value: string): Promise<void> {
+export async function setConfigValue(
+  configDir: string,
+  keyPath: string,
+  value: string,
+): Promise<void> {
   const config = await readConfig(configDir);
   const segments = keyPath.split(".");
   const leaf = segments.pop();

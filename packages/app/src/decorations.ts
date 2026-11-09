@@ -1,5 +1,12 @@
 import { RangeSetBuilder, type EditorState, type Extension, type Range } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import {
+  Decoration,
+  EditorView,
+  ViewPlugin,
+  WidgetType,
+  type DecorationSet,
+  type ViewUpdate,
+} from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
 
@@ -56,7 +63,11 @@ class TaskBoxWidget extends WidgetType {
   }
 
   override eq(other: WidgetType): boolean {
-    return other instanceof TaskBoxWidget && other.taskState === this.taskState && other.line === this.line;
+    return (
+      other instanceof TaskBoxWidget &&
+      other.taskState === this.taskState &&
+      other.line === this.line
+    );
   }
 
   override toDOM(): HTMLElement {
@@ -135,10 +146,12 @@ class LinkWidget extends WidgetType {
   }
 
   override eq(other: WidgetType): boolean {
-    return other instanceof LinkWidget
-      && other.label === this.label
-      && other.link.target === this.link.target
-      && other.link.blockId === this.link.blockId;
+    return (
+      other instanceof LinkWidget &&
+      other.label === this.label &&
+      other.link.target === this.link.target &&
+      other.link.blockId === this.link.blockId
+    );
   }
 
   override toDOM(): HTMLElement {
@@ -160,7 +173,12 @@ class LinkWidget extends WidgetType {
   }
 }
 
-function markNodeSyntax(node: SyntaxNode, state: EditorState, decorations: Range<Decoration>[], focused: boolean): void {
+function markNodeSyntax(
+  node: SyntaxNode,
+  state: EditorState,
+  decorations: Range<Decoration>[],
+  focused: boolean,
+): void {
   // Marks are the punctuation Markdown uses to mean something: #, **, _, ~~.
   // Hidden while the cursor is elsewhere; shown the moment you go to edit.
   const hides = ["HeaderMark", "EmphasisMark", "StrikethroughMark", "CodeMark", "QuoteMark"];
@@ -198,16 +216,22 @@ function lineDecorations(
   const frontmatter = frontmatterRange(state);
   if (frontmatter && !nearCursor(state, frontmatter.from, frontmatter.to, focused)) {
     const after = state.doc.lineAt(frontmatter.to).number;
-    const trailing = after < state.doc.lines && state.doc.line(after + 1).text.trim() === ""
-      ? state.doc.line(after + 1).to
-      : frontmatter.to;
+    const trailing =
+      after < state.doc.lines && state.doc.line(after + 1).text.trim() === ""
+        ? state.doc.line(after + 1).to
+        : frontmatter.to;
     decorations.push(Decoration.replace({}).range(frontmatter.from, trailing));
   }
 
   for (let number = 1; number <= state.doc.lines; number += 1) {
     const line = state.doc.line(number);
-    if (frontmatter && line.from >= frontmatter.from && line.to <= frontmatter.to
-        && !nearCursor(state, frontmatter.from, frontmatter.to, focused)) continue;
+    if (
+      frontmatter &&
+      line.from >= frontmatter.from &&
+      line.to <= frontmatter.to &&
+      !nearCursor(state, frontmatter.from, frontmatter.to, focused)
+    )
+      continue;
     const text = line.text;
     const onCursor = nearCursor(state, line.from, line.to, focused);
 
@@ -220,8 +244,10 @@ function lineDecorations(
       if (!onCursor) {
         const indent = (task[1] ?? "").length;
         decorations.push(
-          Decoration.replace({ widget: new TaskBoxWidget(taskState, number, toggle) })
-            .range(line.from + indent, line.from + (task[0] ?? "").length),
+          Decoration.replace({ widget: new TaskBoxWidget(taskState, number, toggle) }).range(
+            line.from + indent,
+            line.from + (task[0] ?? "").length,
+          ),
         );
       }
     }
@@ -231,14 +257,19 @@ function lineDecorations(
     for (const match of text.matchAll(BLOCK_ID)) {
       if (match.index === undefined) continue;
       decorations.push(
-        Decoration.replace({}).range(line.from + match.index, line.from + match.index + match[0].length),
+        Decoration.replace({}).range(
+          line.from + match.index,
+          line.from + match.index + match[0].length,
+        ),
       );
     }
     for (const match of text.matchAll(CARRIED)) {
       if (match.index === undefined) continue;
       decorations.push(
-        Decoration.replace({ widget: new CarriedWidget(Number(match[1])) })
-          .range(line.from + match.index, line.from + match.index + match[0].length),
+        Decoration.replace({ widget: new CarriedWidget(Number(match[1])) }).range(
+          line.from + match.index,
+          line.from + match.index + match[0].length,
+        ),
       );
     }
     for (const match of text.matchAll(TAG)) {
@@ -258,8 +289,10 @@ function lineDecorations(
       const blockId = fragment.startsWith("^") ? fragment.slice(1) : undefined;
       const label = alias || (fragment && !blockId ? `${target} › ${fragment}` : target);
       decorations.push(
-        Decoration.replace({ widget: new LinkWidget(label, { target, blockId }, follow) })
-          .range(line.from + match.index, line.from + match.index + match[0].length),
+        Decoration.replace({ widget: new LinkWidget(label, { target, blockId }, follow) }).range(
+          line.from + match.index,
+          line.from + match.index + match[0].length,
+        ),
       );
     }
   }
@@ -283,7 +316,8 @@ function build(
 
   decorations.sort((a, b) => a.from - b.from || a.to - b.to);
   const builder = new RangeSetBuilder<Decoration>();
-  for (const decoration of decorations) builder.add(decoration.from, decoration.to, decoration.value);
+  for (const decoration of decorations)
+    builder.add(decoration.from, decoration.to, decoration.value);
   return builder.finish();
 }
 
@@ -292,7 +326,11 @@ function build(
  * becomes done; nothing here ever *sets* deferred, because that is carry-over's
  * decision and not a click's (DESIGN.md §5).
  */
-function toggleTaskLine(view: EditorView, lineNumber: number, onAction?: (change: TaskToggle) => void): void {
+function toggleTaskLine(
+  view: EditorView,
+  lineNumber: number,
+  onAction?: (change: TaskToggle) => void,
+): void {
   const line = view.state.doc.line(lineNumber);
   const task = line.text.match(TASK_LINE);
   if (!task) return;
@@ -328,8 +366,17 @@ export function livePreview(
       }
 
       update(update: ViewUpdate): void {
-        if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged) {
-          this.decorations = build(update.view, (line) => toggleTaskLine(update.view, line, onAction), follow);
+        if (
+          update.docChanged ||
+          update.selectionSet ||
+          update.viewportChanged ||
+          update.focusChanged
+        ) {
+          this.decorations = build(
+            update.view,
+            (line) => toggleTaskLine(update.view, line, onAction),
+            follow,
+          );
         }
       }
     },

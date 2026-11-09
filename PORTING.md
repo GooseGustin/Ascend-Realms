@@ -10,8 +10,10 @@ Bun program and the UI is React served by it (ADR-0006).
 [`projects/webDevelopment/ascend-project/ascend-v3`](../../webDevelopment/ascend-project/ascend-v3) — still in daily use, still not to be
 modified.
 
-As each module is adapted, move it out of `ported/` into its real home. `ported/` should be
-empty by the end of stage 2.
+As each module is adapted, move it out of `ported/` into its real home. At the end of Stage 1,
+the Stage 1 extraction list has moved out and `ported/` retains only Stage 2 DNR blocking logic
+and side-panel scaffolding. `ported/` is empty by the end of Stage 2. `PORTING.md` is updated as
+files move.
 
 Note the shell changed after these files were copied: the app is a **background Service serving a
 browser tab**, not a desktop window (`docs/adr/0005-*`). Anything in the ported code that
@@ -21,18 +23,28 @@ now.
 `git log` cannot follow these files across the repository boundary. This file is the only
 record of where they came from.
 
-| Ported file | Origin in ascend-v3 | What has to change |
+## Extraction boundary
+
+Only the following predecessor material is extracted. Everything else is built new:
+
+- `Heatmap365`, `Heatmap90`, `FocusHeatmap`, `AreaChart` plus `smoothPath`, `BarRow`, `QualityRing`, and `ChartToggle` from `components/progress/ProgressMain.tsx`;
+- `ImageWidget` from `components/notes/NoteEditor.tsx`, if still present after the CodeMirror 6 verification;
+- `FrontmatterService`;
+- `MetadataIndexer`, rewritten to write to SQLite;
+- `DailyNoteService` (the predecessor source name), retargeted to the new `Core/Daily/` vault convention; and
+- `NoteEditor`, verified against the current CodeMirror 6 APIs.
+
+Here, `DailyNoteService` is the predecessor source name; it is not the new vault convention. The new convention is `Core/Daily/`.
+
+| Ported source | Origin in ascend-v3 | What has to change |
 |---|---|---|
-| `components/notes/NoteEditor.tsx` | `src/components/notes/NoteEditor.tsx` | Nothing structural — 965 lines of CodeMirror configuration, the single largest reason not to start from scratch. Must gain inline image rendering. |
-| `services/vault/VaultService.ts` | `src/services/vault/VaultService.ts` | Move filesystem work into the Service. The File System Access API, directory handles, permission prompts and the `showDirectoryPicker` flow all disappear — the UI asks the Service over the WebSocket. |
-| `services/vault/MetadataIndexer.ts` | `src/services/vault/MetadataIndexer.ts` | Extend to index **checklist lines** (the task pool) and **`.realm.md` frontmatter** (Realm config). Gains `removeForPath` and `moveMetadata`, which the old version lacked — the cascade was done ad hoc in a component. Writes to SQLite, not Dexie. |
-| `services/vault/FrontmatterService.ts` | `src/services/vault/FrontmatterService.ts` | Unchanged. |
-| `services/vault/DailyNoteService.ts` | `src/services/vault/DailyNoteService.ts` | Retarget to `/Core/Daily/`. |
-| `services/tracker/VisibilityTracker.ts` | `src/services/tracker/VisibilityTracker.ts` | Interruption tracking for Sessions. Persists to SQLite. |
-| `services/preset/FocusPresetService.ts` | `src/services/preset/FocusPresetService.ts` | Presets become Realm-owned. **Drop `durationMin`** — duration belongs to the Dungeon run, not the Preset. Drop the local `SYNC_PRIORITY = 5` shadow and all sync-queue calls. |
-| `background/index.ts` | `src/background/index.ts` | Reference only. The `declarativeNetRequest` blocking logic becomes the extension limb; the timer/alarm logic is replaced by the Service's own timer. Everything auth-related is deleted — the limb needs no identity. |
-| `components/progress/ProgressMain.tsx` | `src/components/progress/ProgressMain.tsx` | **Reference only — do not port whole.** Take only the chart components: `Heatmap365` (this is the Garden), `Heatmap90`, `FocusHeatmap`, `AreaChart` + `smoothPath`, `BarRow`, `QualityRing`, `ChartToggle`. Pure SVG, prop-driven, zero data coupling. The other ~650 lines are statistics aggregation being replaced. |
-| `styles/tokens.css` | `src/styles/tokens.css` | Starting point for theming. Realms each override these, so the token set has to support per-Realm palettes. |
+| `components/notes/NoteEditor.tsx` | `src/components/notes/NoteEditor.tsx` | Verify against current CodeMirror 6. Inline Markdown image rendering already exists through `ImageWidget`; do not add a duplicate implementation. |
+| `components/progress/ProgressMain.tsx` | `src/components/progress/ProgressMain.tsx` | **Reference only — do not port whole.** Extract only `Heatmap365`, `Heatmap90`, `FocusHeatmap`, `AreaChart` plus `smoothPath`, `BarRow`, `QualityRing`, and `ChartToggle`. The remaining statistics code is built new. |
+| `services/vault/FrontmatterService.ts` | `src/services/vault/FrontmatterService.ts` | Extract unchanged, subject to the v1 vault conventions. |
+| `services/vault/MetadataIndexer.ts` | `src/services/vault/MetadataIndexer.ts` | Rewrite for SQLite. Index checklist lines and `.realm.md` frontmatter; add path removal and metadata moves. |
+| `services/vault/DailyNoteService.ts` | `src/services/vault/DailyNoteService.ts` | Retarget the predecessor `DailyNoteService` source to the new `Core/Daily/` vault convention. |
+
+`VaultService`, `VisibilityTracker`, `FocusPresetService`, `background/index.ts`, `styles/tokens.css`, and all other predecessor modules are not extracted by H-7. In particular, the old Realm-owned Preset service is replaced by the user-level `Core/Presets.md` contract; the old desktop/background limb is replaced by the Service and MV3 extension packages.
 
 ## Deliberately not ported
 

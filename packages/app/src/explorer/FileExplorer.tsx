@@ -42,7 +42,10 @@ import type { RelocateMode } from "./DestinationPicker";
  * one of them simply shows fewer rows.
  */
 const STANDING_CONTEXT: Array<{ file: string; icon: React.ReactNode }> = [
-  { file: "Presets.md", icon: <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-amber-500" /> },
+  {
+    file: "Presets.md",
+    icon: <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-amber-500" />,
+  },
   { file: "Profile.md", icon: <User className="w-3.5 h-3.5 shrink-0 text-sky-400" /> },
   { file: "Schedule.md", icon: <Calendar className="w-3.5 h-3.5 shrink-0 text-yellow-500" /> },
   { file: "Goals.md", icon: <Target className="w-3.5 h-3.5 shrink-0 text-emerald-400" /> },
@@ -56,7 +59,10 @@ const STANDING_FILES = new Set(STANDING_CONTEXT.map((entry) => `Core/${entry.fil
  * route its only entries duplicated the two buttons beside it; now that the
  * Service has one, it carries what cannot be a button on every row.
  */
-function Overflow({ target, onRelocate }: {
+function Overflow({
+  target,
+  onRelocate,
+}: {
   target: string;
   onRelocate: (mode: RelocateMode, source: string) => void;
 }) {
@@ -68,7 +74,9 @@ function Overflow({ target, onRelocate }: {
     const dismiss = (event: MouseEvent) => {
       if (!holder.current?.contains(event.target as Node)) setOpen(false);
     };
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
     window.addEventListener("mousedown", dismiss);
     window.addEventListener("keydown", onKey);
     return () => {
@@ -85,7 +93,10 @@ function Overflow({ target, onRelocate }: {
   return (
     <span className="overflow" ref={holder}>
       <button
-        onClick={(event) => { event.stopPropagation(); setOpen((value) => !value); }}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((value) => !value);
+        }}
         title={`More for ${target.split("/").pop()}`}
         aria-label="More actions"
         aria-haspopup="menu"
@@ -163,7 +174,16 @@ function buildTree(files: string[], realm: string): ExplorerNode[] {
   return order(root.children);
 }
 
-function Row({ icon, text, active, depth, onClick, action, badge, mono }: {
+function Row({
+  icon,
+  text,
+  active,
+  depth,
+  onClick,
+  action,
+  badge,
+  mono,
+}: {
   icon: React.ReactNode;
   text: string;
   active?: boolean;
@@ -202,7 +222,15 @@ function Row({ icon, text, active, depth, onClick, action, badge, mono }: {
   );
 }
 
-function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder, onRelocate }: {
+function Branch({
+  node,
+  depth,
+  selected,
+  onSelect,
+  onNewNote,
+  onNewFolder,
+  onRelocate,
+}: {
   node: ExplorerNode;
   depth: number;
   selected: string | null;
@@ -234,12 +262,16 @@ function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder, onRel
         mono
         icon={
           <>
-            {open
-              ? <ChevronDown className="w-3 h-3 text-[var(--ink-dim)] shrink-0" />
-              : <ChevronRight className="w-3 h-3 text-[var(--ink-dim)] shrink-0" />}
-            {open
-              ? <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-              : <Folder className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />}
+            {open ? (
+              <ChevronDown className="w-3 h-3 text-[var(--ink-dim)] shrink-0" />
+            ) : (
+              <ChevronRight className="w-3 h-3 text-[var(--ink-dim)] shrink-0" />
+            )}
+            {open ? (
+              <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            ) : (
+              <Folder className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            )}
           </>
         }
         text={`${node.name}/`}
@@ -247,7 +279,10 @@ function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder, onRel
         action={
           <>
             <button
-              onClick={(event) => { event.stopPropagation(); onNewNote(node.path); }}
+              onClick={(event) => {
+                event.stopPropagation();
+                onNewNote(node.path);
+              }}
               title={`New note in ${node.name}/`}
               aria-label={`New note in ${node.name}`}
               type="button"
@@ -256,7 +291,10 @@ function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder, onRel
               <FilePlus className="w-3 h-3" />
             </button>
             <button
-              onClick={(event) => { event.stopPropagation(); onNewFolder(node.path); }}
+              onClick={(event) => {
+                event.stopPropagation();
+                onNewFolder(node.path);
+              }}
               title={`New folder in ${node.name}/`}
               aria-label={`New folder in ${node.name}`}
               type="button"
@@ -268,23 +306,31 @@ function Branch({ node, depth, selected, onSelect, onNewNote, onNewFolder, onRel
           </>
         }
       />
-      {open && node.children.map((child) => (
-        <Branch
-          key={child.path}
-          node={child}
-          depth={depth + 1}
-          selected={selected}
-          onSelect={onSelect}
-          onNewNote={onNewNote}
-          onNewFolder={onNewFolder}
-          onRelocate={onRelocate}
-        />
-      ))}
+      {open &&
+        node.children.map((child) => (
+          <Branch
+            key={child.path}
+            node={child}
+            depth={depth + 1}
+            selected={selected}
+            onSelect={onSelect}
+            onNewNote={onNewNote}
+            onNewFolder={onNewFolder}
+            onRelocate={onRelocate}
+          />
+        ))}
     </div>
   );
 }
 
-function DatedGroup({ title, icon, paths, selected, onSelect, startOpen }: {
+function DatedGroup({
+  title,
+  icon,
+  paths,
+  selected,
+  onSelect,
+  startOpen,
+}: {
   title: string;
   icon: React.ReactNode;
   paths: string[];
@@ -302,26 +348,29 @@ function DatedGroup({ title, icon, paths, selected, onSelect, startOpen }: {
         mono
         icon={
           <>
-            {open
-              ? <ChevronDown className="w-3 h-3 text-[var(--ink-dim)] shrink-0" />
-              : <ChevronRight className="w-3 h-3 text-[var(--ink-dim)] shrink-0" />}
+            {open ? (
+              <ChevronDown className="w-3 h-3 text-[var(--ink-dim)] shrink-0" />
+            ) : (
+              <ChevronRight className="w-3 h-3 text-[var(--ink-dim)] shrink-0" />
+            )}
             {icon}
           </>
         }
         text={`${title}/`}
         onClick={() => setOpen((value) => !value)}
       />
-      {open && paths.map((path) => (
-        <Row
-          key={path}
-          depth={2}
-          mono
-          icon={null}
-          text={label(path.split("/").pop() ?? path)}
-          active={selected === path}
-          onClick={() => onSelect(path)}
-        />
-      ))}
+      {open &&
+        paths.map((path) => (
+          <Row
+            key={path}
+            depth={2}
+            mono
+            icon={null}
+            text={label(path.split("/").pop() ?? path)}
+            active={selected === path}
+            onClick={() => onSelect(path)}
+          />
+        ))}
     </div>
   );
 }
@@ -347,13 +396,26 @@ function WorkspaceHeader({ realm, purpose }: { realm: string; purpose: string | 
         <h2 className="text-sm font-semibold text-[var(--ink)] truncate">{realm} Workspace</h2>
       </div>
       {purpose && (
-        <p className="mt-1.5 text-[11px] leading-snug text-[var(--ink-dim)] line-clamp-2">{purpose}</p>
+        <p className="mt-1.5 text-[11px] leading-snug text-[var(--ink-dim)] line-clamp-2">
+          {purpose}
+        </p>
       )}
     </div>
   );
 }
 
-export function FileExplorer({ realm, purpose, files, selected, inboxCount, loading, onSelect, onNewNote, onNewFolder, onRelocate }: {
+export function FileExplorer({
+  realm,
+  purpose,
+  files,
+  selected,
+  inboxCount,
+  loading,
+  onSelect,
+  onNewNote,
+  onNewFolder,
+  onRelocate,
+}: {
   realm: string;
   purpose?: string | undefined;
   files: string[];
@@ -370,11 +432,19 @@ export function FileExplorer({ realm, purpose, files, selected, inboxCount, load
 
   // Newest first: yesterday's note matters more than one from March.
   const daily = useMemo(
-    () => files.filter((file) => file.startsWith("Core/Daily/")).sort().reverse(),
+    () =>
+      files
+        .filter((file) => file.startsWith("Core/Daily/"))
+        .sort()
+        .reverse(),
     [files],
   );
   const sessions = useMemo(
-    () => files.filter((file) => file.startsWith("Core/Sessions/")).sort().reverse(),
+    () =>
+      files
+        .filter((file) => file.startsWith("Core/Sessions/"))
+        .sort()
+        .reverse(),
     [files],
   );
   const inbox = isCore ? files.find((file) => file === "Core/Inbox.md") : undefined;
@@ -398,9 +468,13 @@ export function FileExplorer({ realm, purpose, files, selected, inboxCount, load
               text="Inbox.md"
               active={selected === inbox}
               onClick={() => onSelect(inbox)}
-              badge={inboxCount
-                ? <span className="inbox-count" title={`${inboxCount} untriaged`}>{inboxCount}</span>
-                : undefined}
+              badge={
+                inboxCount ? (
+                  <span className="inbox-count" title={`${inboxCount} untriaged`}>
+                    {inboxCount}
+                  </span>
+                ) : undefined
+              }
             />
             <div className="h-px bg-[var(--ink-line)] my-1.5" />
           </>

@@ -5,13 +5,18 @@
  * loopback port, then starts Vite with that port in the environment so its
  * `/api` proxy targets the right place. See IMPLEMENTATION.md section 1.
  */
-const vault = process.env.ASCEND_VAULT ?? new URL("../dev-vault", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const vault =
+  process.env.ASCEND_VAULT ??
+  new URL("../dev-vault", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 
-const service = Bun.spawn(["bun", "run", "packages/service/src/cli.ts", "--dev", "--vault", vault], {
-  env: { ...process.env, ASCEND_ENV: "dev" },
-  stdout: "pipe",
-  stderr: "inherit",
-});
+const service = Bun.spawn(
+  ["bun", "run", "packages/service/src/cli.ts", "--dev", "--vault", vault],
+  {
+    env: { ...process.env, ASCEND_ENV: "dev" },
+    stdout: "pipe",
+    stderr: "inherit",
+  },
+);
 
 let vite: Bun.Subprocess | undefined;
 
@@ -25,7 +30,10 @@ function killTree(pid: number | undefined): void {
   if (pid === undefined) return;
   if (process.platform === "win32") {
     try {
-      Bun.spawnSync(["taskkill", "/pid", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+      Bun.spawnSync(["taskkill", "/pid", String(pid), "/T", "/F"], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
     } catch {
       // The process may already be gone; nothing to do.
     }
@@ -73,8 +81,9 @@ for await (const chunk of service.stdout) {
   if (started) continue;
 
   buffered += text;
-  const port = buffered.match(/ASCEND_DEV_PORT=(\d+)/)?.[1]
-    ?? buffered.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/)?.[1];
+  const port =
+    buffered.match(/ASCEND_DEV_PORT=(\d+)/)?.[1] ??
+    buffered.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/)?.[1];
   if (!port) continue;
 
   started = true;

@@ -8,7 +8,11 @@ import { PanelFrame } from "./PanelFrame";
  * docs/stage1-ui-design.md §5 settled that asking is friction already designed
  * away once for Realm creation.
  */
-export function NewProjectPanel({ realm, onCreate, onClose }: {
+export function NewProjectPanel({
+  realm,
+  onCreate,
+  onClose,
+}: {
   realm: string;
   onCreate: (name: string) => Promise<void>;
   onClose: () => void;
@@ -38,7 +42,9 @@ export function NewProjectPanel({ realm, onCreate, onClose }: {
       onClose={onClose}
     >
       <form onSubmit={submit} className="flex flex-col gap-3">
-        <label htmlFor="project-name" className="text-xs text-[var(--ink-dim)]">Name</label>
+        <label htmlFor="project-name" className="text-xs text-[var(--ink-dim)]">
+          Name
+        </label>
         <input
           id="project-name"
           autoFocus

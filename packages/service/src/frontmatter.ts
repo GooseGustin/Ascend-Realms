@@ -66,7 +66,8 @@ function parseSequence(lines: Line[], start: number, indent: number): [unknown[]
 
   while (index < lines.length) {
     const line = lines[index];
-    if (!line || line.indent !== indent || !(line.text === "-" || line.text.startsWith("- "))) break;
+    if (!line || line.indent !== indent || !(line.text === "-" || line.text.startsWith("- ")))
+      break;
 
     const inline = line.text === "-" ? "" : line.text.slice(2).trim();
     index += 1;
@@ -102,7 +103,11 @@ function parseSequence(lines: Line[], start: number, indent: number): [unknown[]
   return [items, index];
 }
 
-function parseMapping(lines: Line[], start: number, indent: number): [Record<string, unknown>, number] {
+function parseMapping(
+  lines: Line[],
+  start: number,
+  indent: number,
+): [Record<string, unknown>, number] {
   const map: Record<string, unknown> = {};
   let index = start;
 

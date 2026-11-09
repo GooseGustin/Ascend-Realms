@@ -11,12 +11,17 @@ import { PanelFrame } from "./PanelFrame";
  */
 
 function iconFor(path: string) {
-  if (path.startsWith("Core/Daily/")) return <Calendar className="w-4 h-4 text-[var(--accent)] shrink-0" />;
-  if (path.includes("/Projects/")) return <Folder className="w-4 h-4 text-[var(--accent)] shrink-0" />;
+  if (path.startsWith("Core/Daily/"))
+    return <Calendar className="w-4 h-4 text-[var(--accent)] shrink-0" />;
+  if (path.includes("/Projects/"))
+    return <Folder className="w-4 h-4 text-[var(--accent)] shrink-0" />;
   return <FileText className="w-4 h-4 text-[var(--ink-dim)] shrink-0" />;
 }
 
-export function SearchPanel({ onSelect, onClose }: {
+export function SearchPanel({
+  onSelect,
+  onClose,
+}: {
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
@@ -31,7 +36,8 @@ export function SearchPanel({ onSelect, onClose }: {
     }
     setSearching(true);
     const timer = window.setTimeout(() => {
-      void api.search(query)
+      void api
+        .search(query)
         .then((result) => setResults(result.results))
         .catch(() => setResults([]))
         .finally(() => setSearching(false));
@@ -60,24 +66,35 @@ export function SearchPanel({ onSelect, onClose }: {
 
       <div className="flex flex-col gap-1.5">
         {query.trim().length < 2 ? (
-          <p className="text-xs text-[var(--ink-dim)] py-6 text-center">Type at least two characters.</p>
+          <p className="text-xs text-[var(--ink-dim)] py-6 text-center">
+            Type at least two characters.
+          </p>
         ) : searching && results.length === 0 ? (
           <p className="text-xs text-[var(--ink-dim)] py-6 text-center">Searching…</p>
         ) : results.length === 0 ? (
-          <p className="text-xs text-[var(--ink-dim)] py-6 text-center">Nothing matches “{query}”.</p>
+          <p className="text-xs text-[var(--ink-dim)] py-6 text-center">
+            Nothing matches “{query}”.
+          </p>
         ) : (
           results.map((note) => (
             <button
               key={note.path}
-              onClick={() => { onSelect(note.path); onClose(); }}
+              onClick={() => {
+                onSelect(note.path);
+                onClose();
+              }}
               type="button"
               className="group w-full p-2.5 rounded-lg border border-[var(--ink-line)] bg-[var(--page-2)] hover:border-[var(--accent)] text-left transition-colors flex items-center justify-between gap-3 cursor-pointer"
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 {iconFor(note.path)}
                 <span className="min-w-0">
-                  <span className="block text-sm font-semibold text-[var(--ink)] truncate">{note.title}</span>
-                  <span className="block text-[10px] font-mono text-[var(--ink-dim)] truncate">{note.path}</span>
+                  <span className="block text-sm font-semibold text-[var(--ink)] truncate">
+                    {note.title}
+                  </span>
+                  <span className="block text-[10px] font-mono text-[var(--ink-dim)] truncate">
+                    {note.path}
+                  </span>
                 </span>
               </span>
               <span className="flex items-center gap-1.5 shrink-0">

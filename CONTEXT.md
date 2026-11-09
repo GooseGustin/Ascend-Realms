@@ -1,8 +1,6 @@
 # Ascend
 
-Ascend is a local-first workspace for focused work, organised around Realms, served to a browser tab by a background Service. Markdown files
-the user owns are the only source of truth. This file fixes the language of that model. It is
-a glossary and nothing else — no specs, no implementation notes.
+Ascend is a local-first workspace for focused work, organised around Realms, served to a browser tab by a background Service. Markdown files the user owns are the only source of truth. This file fixes the language of that model. It is a glossary and nothing else — no specs, no implementation notes.
 
 The full design is in [`DESIGN.md`](./DESIGN.md).
 
@@ -11,128 +9,115 @@ The full design is in [`DESIGN.md`](./DESIGN.md).
 ### Structure
 
 **Realm**:
-An area of the user's work — Coding, Studying, Writing. Owns a vault folder, a view,
-a widget set, a set of Presets, and bound sources. Switching Realm changes the whole interface.
+An area of the user's work or life — Coding, Studying, Writing, Prayer, or any other long-lived area. Owns a vault folder, a view, a widget set, and bound sources. Switching Realm changes the whole interface.
 _Avoid_: Domain (means a website hostname), area, field, track, space, mode
 
 **Core**:
-The scope above every Realm, holding notes about the user rather than about a subject —
-long-term plans, a self-profile, a CV, the Daily Notes, and the Steward's knowledge base. Has a
-tab of its own, first in the bar, but is not a Realm.
+The scope above every Realm, holding notes about the user rather than about a subject — Daily Notes, long-term plans, a self-profile, a CV, Sessions, Presets, and the Steward's knowledge base. Has a tab of its own, first in the bar, but is not a Realm.
 _Avoid_: Global, root, personal, home, shared
 
-**Chat**:
-A conversation with the Steward, belonging to the Note it was opened in. Its context is that
-Note and its Realm; it does not follow the user between tabs, and the Note's tab is marked while
-one is anchored.
-_Avoid_: Thread, session, conversation panel
-
-**Flashcard**:
-A `Question :: Answer` line in a Note, reviewable as a deck.
-_Avoid_: Card, quiz item, prompt
-
-**Service**:
-The background program that owns the Vault, the git repo, SQLite, plugins, reminders and the
-WebSocket, and serves the app to a browser tab. It starts at login and the user never looks at
-it. It has no tray icon; its state shows in the app tab.
-_Avoid_: Server, daemon, backend, core process, tray app
-
-**Side Panel**:
-The browser panel hosting the Dungeon countdown beside the user's work.
-_Avoid_: Sidebar, popup, widget
-
-**Vault**:
-The directory of the user's Markdown files, kept as a git repository pushed to a private remote.
-_Avoid_: Notebook, workspace, library
-
 **Note**:
-A single Markdown file in the Vault, belonging to exactly one Realm or to Core.
+A single Markdown file in the Vault, belonging to exactly one Realm or to Core. It has a stable `id:` UUID in frontmatter in addition to its path.
 _Avoid_: Page, document, entry
 
+**Project**:
+A direct child folder of `<Realm>/Projects/`. The folder name is the project name; `<Realm>/Projects/<Project Name>/index.md` is the project note. The path is authoritative. Nested folders are never subprojects, even if they contain their own `index.md`.
+_Avoid_: Quest, epic, initiative, project note
+
 **Daily Note**:
-The Note for one calendar day, held in Core. It is the user's plan for that day.
+The Note for one calendar day, held in `Core/Daily/YYYY-MM-DD.md`. It is the user's plan for that day.
 _Avoid_: Journal, log, daily plan
 
+**Task Widget**:
+The universal capture surface for Tasks. It has a name field, destination picker and submit action, but no completion, removal or editing controls.
+_Avoid_: Quick-add, composer, task input
+
+**Task Pool**:
+The read-and-act view of unchecked Tasks across the current Realm's ordinary Notes, excluding Daily Notes, Sessions, dotfile notes and notes with `tasks: false`. It has commit, complete, remove and nesting controls, but no input of its own.
+_Avoid_: Backlog, inbox, queue
+
+**Inbox**:
+The Note in each Realm that web Captures are appended to, pending triage. It is distinct from `Tasks.md`.
+_Avoid_: Scratchpad, drafts, unsorted
+
+**Tasks.md**:
+The Realm task home Note. The Task Widget's default destination and the Pool quick-input fallback write here. It is not the web-Capture destination.
+_Avoid_: Task Pool, Inbox
+
+**Realm Tab**:
+One Realm's entry in the tab bar that switches between them. Selecting it shows that Realm's Notes.
+_Avoid_: Board, workspace switcher, section
+
 **Widget**:
-One panel a Realm can display, chosen from a catalogue. Some are fixed in behaviour, such as the
-Task Pool; the generic ones — Chart, Gallery, Query List, Embed — are pointed at a source and
-render whatever a Data Contract describes. A Realm's widget order, grouping and colours are
-declared in its `.realm.md`.
+One panel a Realm can display, chosen from the universal, specialised or generic taxonomy. A Realm's widget order, grouping and colours are declared in its `.realm.md`.
 _Avoid_: Component, card, module, tool
 
+**Universal Widget**:
+A Widget available in every Realm; order and visibility are configurable. Stage 1 implements Notes, Task Widget, Task Pool, Projects, Yesterday's Review and the Garden stub.
+_Avoid_: Universal panel
+
+**Specialised Widget**:
+A purpose-built presentation for a media type or workflow that generic configuration cannot express well, such as Flashcards, Repo Status, Word Count or Video Spot.
+_Avoid_: Special widget
+
+**Generic Widget**:
+A Chart, Gallery, Query List or Embed that reads a versioned data contract and gains character through configuration rather than new UI code.
+_Avoid_: Generic panel
+
 **Data Contract**:
-The versioned shape a generic Widget expects from the source it is pointed at. Plugins write it,
-Widgets read it, and neither ships UI code to the other.
+The versioned shape a generic Widget expects from the source it is pointed at. Plugins write it, Widgets read it, and neither ships UI code to the other.
 _Avoid_: Schema, format, API, spec
 
 **Pin**:
 A Note kept open across every Realm switch. Global, never per-Realm; at most three.
 _Avoid_: Favourite, bookmark, starred
 
-**Inbox**:
-The Note in each Realm that Captures are appended to, pending triage.
-_Avoid_: Scratchpad, drafts, unsorted
-
-**Realm Tab**:
-One Realm's entry in the tab bar that switches between them. Selecting it shows that Realm's
-Notes.
+One Realm's entry in the tab bar that switches between them. Selecting it shows that Realm's Notes.
 _Avoid_: Board, workspace switcher, section
+
 
 ### Work
 
 **Task**:
-An unchecked checklist line in a Note. Available work when it sits in an ordinary Note,
-committed work once it is in a Daily Note.
-_Avoid_: Todo, item, subtask, quest
+A top-level unchecked checklist line in a Note. Available work when it sits in an ordinary Note; committed work once it is in a Daily Note. A Task is not a Subtask.
+_Avoid_: Todo, item, quest
 
-**Project**:
-A Note tagged `#project`. Not a file type and not a table — projects are notes, like everything
-else.
-_Avoid_: Quest, epic, initiative
+**Subtask**:
+A nested checklist line inside a Task line. It has its own block ID, participates in parent completion, and is flattened at the third nesting level.
+_Avoid_: Child task, child item
 
 **Repeating Task**:
-A Task tagged `#daily` or `#weekly` in its own line, which stays in the Task Pool after being
-committed.
+A Task tagged `#daily` or `#weekly` in its own line, which stays in the Task Pool after being committed. It is still linked to its Daily Note copy and can be completed.
 _Avoid_: Recurring task, habit, routine
 
 **Carry-over**:
-Yesterday's uncompleted Tasks, offered in the morning brief for re-commitment. Never automatic.
+Yesterday's uncompleted Tasks offered in Yesterday's Review for re-commitment. Never automatic.
 _Avoid_: Rollover, backlog, inherited
 
-**Task Pool**:
-The unchecked Tasks across the current Realm's Notes, excluding Daily Notes — the work
-available to commit to today.
-_Avoid_: Backlog, inbox, queue
-
 **Reminder**:
-A desktop notification scheduled by a time written at the start of a Task line.
+A notification scheduled by a time written at the start of a Task line.
 _Avoid_: Alarm, notification, alert
 
 **Capture**:
-Text or an image saved into a Realm from any browser tab.
+Text or an image saved into a Realm from any browser tab. Text goes to `Inbox.md`; images go to `attachments/`. Capture is Stage 3, not Stage 1 task capture.
 _Avoid_: Clip, snip, save
 
 **Attachment**:
-An image stored in a Realm's `attachments/` folder, re-encoded and named by the hash of its
-contents.
+An image stored in a Realm's `attachments/` folder, recompressed and named by the hash of its contents.
 _Avoid_: Asset, media, upload, file
 
 ### Focus
 
 **Preset**:
-A named, reusable blocking configuration owned by a Realm — allowlist, blocklist, and the
-phrase required to leave early. It may suggest a duration but does not own one.
+A named, reusable blocking configuration owned by the user in `Core/Presets.md`, not by a Realm. A Realm surfaces and selects Presets. It contains allowlist, blocklist, hard/soft classification, confirmation phrase and a suggested duration; the Dungeon owns the actual duration.
 _Avoid_: Profile, mode, config
 
 **Dungeon**:
-A focus run of a chosen duration, with an optional Preset. With a Preset, its blocking is
-enforced across every browser; without one, only the global default blocklist applies.
+A focus run of a chosen duration, with an optional Preset. Blocking is enforced by the extension when a Preset is active.
 _Avoid_: Focus mode, deep work mode, lockdown
 
 **Session**:
-The record of one Dungeon run — start, end, focus minutes, Realm, Preset, Interruption and
-Override counts — appended to a dated note in `Core/Sessions/`. Aggregates only; the Tab Log is
-not part of it.
+A delimited Markdown record of one Dungeon run in `Core/Sessions/YYYY-MM-DD.md`: start, end, focus minutes, Realm, Preset, interruption count and override count. Aggregates only; the Tab Log is not part of it.
 _Avoid_: Sitting, block, work period
 
 **Interruption**:
@@ -152,55 +137,57 @@ A site that interrupts with a challenge the user can pass to continue.
 _Avoid_: Warning, greylist
 
 **Tab Log**:
-The record of sites visited during one Session, kept with that Session and no longer. It lives in
-SQLite, never in the Vault, and is never committed.
+The record of sites visited during one Session, kept in SQLite, never in the Vault, and never committed.
 _Avoid_: History, browsing log
 
 ### Progress
 
 **Garden**:
-A Realm's heatmap grid, one cell per day, filled by Tasks completed — or by focus minutes when
-toggled.
+A Realm's heatmap grid, one cell per day, filled by Tasks completed or by focus minutes when toggled.
 _Avoid_: Forest, grid, contribution graph, heatmap
 
 **Streak**:
-Consecutive days of qualifying activity in one Realm. Streaks are always per Realm, never
-global.
+Consecutive days of qualifying activity in one Realm. Streaks are always per Realm, never global.
 _Avoid_: Chain, run
+
+**Analytics**:
+Focus minutes as the time spine, with session counts, interruptions, blocked attempts and completed tasks as texture.
+_Avoid_: Score, quality score, metrics dashboard
+
+**Yesterday's Review**:
+A Stage 1, Steward-free widget that lists yesterday's unchecked lines with complete, defer, carry and remove actions. It excludes repeating `#daily` and `#weekly` lines.
+_Avoid_: Morning brief, review summary
 
 ### People and agents
 
 **Steward**:
-The AI persona that reads the user's Notes, goals and repositories, briefs them each morning,
-reviews each evening, and pushes them toward their goals. Always aware of the current Realm.
+The AI persona that reads the user's Notes, goals and repositories, briefs each morning, reviews each evening and pushes toward goals. It is an assistant with app-driven retrieval, not an agent. Always aware of the current Realm.
 _Avoid_: GM, AI, assistant, coach, agent, bot, Operations Partner, Warden
 
 **Accountability Partner**:
-A person who receives a daily summary of the user's Realms worked, focus minutes and completion
-percentage. A human, never the AI.
+A person who receives a daily summary of the user's Realms worked, focus minutes and completion percentage. A human, never the AI.
 _Avoid_: Watcher, buddy, friend
 
 **Check-in**:
-The daily summary the app generates for an Accountability Partner, which the user copies and
-sends themselves. Distinct from the Steward's evening **review**, which is for the user alone.
+The daily summary the app generates for an Accountability Partner, which the user copies and sends themselves. Distinct from the Steward's evening **review**, which is for the user alone.
 _Avoid_: Report, standup, update, digest
 
 **Account**:
-Optional sign-in, buying exactly three things — billing identity, hosted storage, and a managed
-inference quota. The app is fully usable without one, forever.
+Optional sign-in, buying exactly three things — billing identity, hosted storage, and a managed inference quota. The app is fully usable without one, forever.
 _Avoid_: Login, profile (means `Core/Profile.md`), user, subscription
 
 **Bound Repo**:
-A code repository a Realm reports on, identified by a remote URL and a local path. Ascend reads
-its state; the user codes elsewhere.
+A code repository a Realm reports on, identified by a remote URL and a local path. Ascend reads its state; the user codes elsewhere.
 _Avoid_: Project, linked repo
 
 **Plugin**:
-A user-authored script the app runs on a trigger, declared in `plugins.json`. It produces data a
-Widget reads — never interface code the app executes.
+A user-authored script the app runs on a trigger, declared in `plugins.json`. It produces Markdown or other data a Widget reads — never interface code the app executes.
 _Avoid_: Extension (means the browser limb), integration, script
 
 **Bound Source**:
-Anything outside the Vault that a Realm reports on — a Bound Repo, a Plugin's output, a feed.
-Work shared with other people enters this way; Ascend is single-user and the Vault has one writer.
+Anything outside the Vault that a Realm reports on — a Bound Repo, a Plugin's output, or a feed. Work shared with other people enters this way; Ascend is single-user and the Vault has one writer.
 _Avoid_: Integration, connection, sync
+
+**Video Spot**:
+A specialised Stage 5 Widget showing one YouTube video at a time from a fixed URL, channel or playlist, advancing on a configured frequency. The Service writes `<Realm>/data/video-spot.md`; the data contract is `spot-v1`.
+_Avoid_: Video feed, video list

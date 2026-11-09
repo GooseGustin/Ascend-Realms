@@ -36,11 +36,13 @@ export function widgetsFor(realm: SharedRealm | undefined): WidgetConfig[] {
     if (typeof entry !== "object" || entry === null) return [];
     const { id, open, span } = entry as Record<string, unknown>;
     if (typeof id !== "string") return [];
-    return [{
-      id,
-      open: open !== false,
-      span: span === "half" || span === "third" ? span : "full",
-    }];
+    return [
+      {
+        id,
+        open: open !== false,
+        span: span === "half" || span === "third" ? span : "full",
+      },
+    ];
   });
 }
 
@@ -57,7 +59,10 @@ function GitIndicator({ state }: { state: string }) {
   const dirty = Number.isFinite(pending) && pending > 0;
   const label = state === "clean" ? "Synced" : dirty ? `${pending} uncommitted` : "No git";
   return (
-    <span className={`git-indicator ${state === "clean" ? "clean" : dirty ? "dirty" : "off"}`} title={`git: ${state}`}>
+    <span
+      className={`git-indicator ${state === "clean" ? "clean" : dirty ? "dirty" : "off"}`}
+      title={`git: ${state}`}
+    >
       <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       {label}
       <span className="git-dot" aria-hidden="true" />
@@ -65,7 +70,13 @@ function GitIndicator({ state }: { state: string }) {
   );
 }
 
-export function RealmTabs({ realms, selected, gitState, onSelect, onCreate }: {
+export function RealmTabs({
+  realms,
+  selected,
+  gitState,
+  onSelect,
+  onCreate,
+}: {
   realms: SharedRealm[];
   selected: string;
   gitState: string;
@@ -75,7 +86,9 @@ export function RealmTabs({ realms, selected, gitState, onSelect, onCreate }: {
   return (
     <header className="topbar">
       <div className="brand">
-        <div className="brand-mark" aria-hidden="true">A</div>
+        <div className="brand-mark" aria-hidden="true">
+          A
+        </div>
         <span className="brand-name">Ascend</span>
       </div>
       <nav className="realm-tabs" role="tablist" aria-label="Realms">
@@ -93,9 +106,17 @@ export function RealmTabs({ realms, selected, gitState, onSelect, onCreate }: {
               role="tab"
               aria-selected={active}
               className={`realm-tab ${active ? "active" : ""}`}
-              style={active && accent
-                ? { borderColor: accent, backgroundColor: `${accent}22`, ...({ "--accent": accent } as CSSProperties) }
-                : accent ? ({ "--accent": accent } as CSSProperties) : undefined}
+              style={
+                active && accent
+                  ? {
+                      borderColor: accent,
+                      backgroundColor: `${accent}22`,
+                      ...({ "--accent": accent } as CSSProperties),
+                    }
+                  : accent
+                    ? ({ "--accent": accent } as CSSProperties)
+                    : undefined
+              }
               onClick={() => onSelect(realm.path)}
               type="button"
             >
@@ -105,7 +126,15 @@ export function RealmTabs({ realms, selected, gitState, onSelect, onCreate }: {
             </button>
           );
         })}
-        <button className="realm-add" onClick={onCreate} title="New Realm" aria-label="New Realm" type="button">+</button>
+        <button
+          className="realm-add"
+          onClick={onCreate}
+          title="New Realm"
+          aria-label="New Realm"
+          type="button"
+        >
+          +
+        </button>
       </nav>
       <div className="topbar-right">
         <GitIndicator state={gitState} />
@@ -119,7 +148,14 @@ export function RealmTabs({ realms, selected, gitState, onSelect, onCreate }: {
 
 // -------------------------------------------------------------- widget frame
 
-export function Widget({ title, span, children, defaultOpen = true, action, head }: {
+export function Widget({
+  title,
+  span,
+  children,
+  defaultOpen = true,
+  action,
+  head,
+}: {
   title: string;
   span: Span;
   children: ReactNode;
@@ -135,8 +171,13 @@ export function Widget({ title, span, children, defaultOpen = true, action, head
   const [open, setOpen] = useState(defaultOpen);
   const toggle = () => setOpen((value) => !value);
   return (
-    <section className={`widget ${open ? "" : "collapsed"} ${head ? "headless" : ""}`} style={{ gridColumn: SPANS[span] }}>
-      {head ? head({ open, toggle }) : (
+    <section
+      className={`widget ${open ? "" : "collapsed"} ${head ? "headless" : ""}`}
+      style={{ gridColumn: SPANS[span] }}
+    >
+      {head ? (
+        head({ open, toggle })
+      ) : (
         <div className="widget-head">
           <h2>{title}</h2>
           <div className="widget-head-actions">

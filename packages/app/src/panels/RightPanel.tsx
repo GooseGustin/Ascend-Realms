@@ -15,7 +15,15 @@ import type { PanelId } from "./Rail";
  * has all three built, and they are lifted when Stages 2 and 6 arrive. Saying
  * so here is better than a rail button that silently does nothing.
  */
-export function RightPanel({ panel, realm, note, draft, onSelect, onCreateProject, onClose }: {
+export function RightPanel({
+  panel,
+  realm,
+  note,
+  draft,
+  onSelect,
+  onCreateProject,
+  onClose,
+}: {
   panel: PanelId;
   realm: string;
   note: Note;
@@ -73,7 +81,8 @@ export function RightPanel({ panel, realm, note, draft, onSelect, onCreateProjec
         >
           <p className="text-xs text-[var(--ink-dim)] leading-relaxed">
             Arrives at Stage 2, with the extension. Presets and the timer are configured here; the
-            countdown itself lives in the browser&rsquo;s Side Panel so it survives leaving this tab.
+            countdown itself lives in the browser&rsquo;s Side Panel so it survives leaving this
+            tab.
           </p>
         </PanelFrame>
       )}
