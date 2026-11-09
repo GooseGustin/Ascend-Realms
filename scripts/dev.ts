@@ -4,6 +4,11 @@
  * Starts the Service in development mode, waits for it to report its random
  * loopback port, then starts Vite with that port in the environment so its
  * `/api` proxy targets the right place. See IMPLEMENTATION.md section 1.
+ *
+ * On Windows, killing the child is not enough: bun spawns through a shell, so
+ * the Vite process is a grandchild and survives, keeps port 5173, and goes on
+ * proxying to a Service that has already exited. The next run then fails with
+ * "port in use" and the stale tab shows 502s. We kill the whole process tree.
  */
 const vault =
   process.env.ASCEND_VAULT ??
@@ -20,20 +25,11 @@ const service = Bun.spawn(
 
 let vite: Bun.Subprocess | undefined;
 
-/**
- * Killing the child is not enough on Windows: bun spawns through a shell, so
- * the Vite process is a grandchild and survives, keeps port 5173, and goes on
- * proxying to a Service that has already exited. The next run then fails with
- * "port in use" and the stale tab shows 502s.
- */
 function killTree(pid: number | undefined): void {
   if (pid === undefined) return;
   if (process.platform === "win32") {
     try {
-      Bun.spawnSync(["taskkill", "/pid", String(pid), "/T", "/F"], {
-        stdout: "ignore",
-        stderr: "ignore",
-      });
+      Bun.spawnSync(["taskkill", "/pid", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
     } catch {
       // The process may already be gone; nothing to do.
     }
@@ -51,10 +47,11 @@ function killTree(pid: number | undefined): void {
 }
 
 let stopped = false;
-const shutdown = () => {
+const shutdown = async () => {
   if (stopped) return;
   stopped = true;
   killTree(vite?.pid);
+  if (vite) await vite.exited;
   killTree(service.pid);
   process.exit(0);
 };
@@ -101,4 +98,4 @@ if (!started) {
 }
 
 await service.exited;
-shutdown();
+await shutdown();
