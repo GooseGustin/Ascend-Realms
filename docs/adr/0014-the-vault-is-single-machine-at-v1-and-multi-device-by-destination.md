@@ -55,3 +55,13 @@ user who edits the remote by hand.
 
 **The pull-rebase is dead code in v1** and should stay anyway. Adding it later means touching the
 most dangerous code in the app, after users depend on it.
+
+## Consent
+
+The Service never runs `git init` and never auto-commits without an explicit user action. A vault
+counts as a repository only if `git rev-parse --show-toplevel` equals the vault path; a vault
+nested in another repository is reported as nested and the parent is never touched. Consent is
+given by `POST /api/git/init` (init + gitignore + first snapshot, only if no repo) or `POST
+/api/git/enable` (existing repo). `POST /api/git/decline` records "declined" and stops asking.
+Commit messages: `ascend: save YYYY-MM-DD HH:mm (N files)`, `ascend: save on quit ...`,
+`ascend: initial vault snapshot`. The Service pushes only when the vault's OWN repo has a remote.

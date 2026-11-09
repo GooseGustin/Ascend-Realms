@@ -158,6 +158,22 @@ _Avoid_: Score, quality score, metrics dashboard
 A Stage 1, Steward-free widget that lists yesterday's unchecked lines with complete, defer, carry and remove actions. It excludes repeating `#daily` and `#weekly` lines.
 _Avoid_: Morning brief, review summary
 
+**Repeating Task**:
+A task tagged `#daily` or `#weekly` in its source line. `#daily` means every day; `#weekly` carries an inline `%%days:mon,wed%%` marker listing the due weekdays (lowercase, comma-separated; no marker = every day). The marker travels with the line. "Committed today" is derived (a copy with this block id exists in today's local Daily Note), so it resets at local midnight with no stored state. The pool never hides a repeating task: non-due ones are dimmed with "next: Wed".
+_Avoid_: Recurring task, scheduled task
+
+**Trash**:
+A machine-local holding area in the cache directory (`<cache>/trash/<yyyymmddThhmmss>-<slug>/`) where deleted notes, folders, and inbox blocks go before being sent to the OS trash after 15 days (configurable). Each entry has a `manifest.json` with `originalPath`, `deletedAt`, `kind`, and `noteId`. Restore returns to `originalPath` or a unique name. The Service never silently hard-deletes; failed OS-trash attempts are retried.
+_Avoid_: Recycle bin, deleted items
+
+**Reviewed (Inbox)**:
+An inbox item that has been marked with `%%reviewed:YYYY-MM-DDTHH:mm%%` (local time) via the Keep action. Reviewed items drop out of the inbox after 24 hours (to the trash, kind inbox-block) and are not counted in the explorer badge. The sweep runs on startup, on the 30s poll, and on `GET /api/inbox`.
+_Avoid_: Processed, archived, done
+
+**Nested vault**:
+A vault whose directory sits inside another Git repository. Detected by comparing `git rev-parse --show-toplevel` to the realpath'd vault path. Reported as `nestedIn` with the parent's toplevel; the parent is never touched. The nested vault needs its own `git init` (with explicit consent) and its own private remote.
+_Avoid_: Submodule, repo in repo
+
 ### People and agents
 
 **Steward**:

@@ -98,6 +98,27 @@ Pin the latest stable Bun release in `package.json` and add `.bun-version`; pre-
 
 Committed application code uses `unknown` plus narrowing helpers instead of `any`.
 
+### Git consent and vault scoping
+
+The Service never runs `git init` and never auto-commits without explicit user consent. A vault counts as a repository only if `git rev-parse --show-toplevel` equals the realpath'd vault path (normalised, case-insensitive on Windows). If the vault sits inside a parent repository, it is reported as `nestedIn` and the parent is never touched.
+
+Consent is stored in the SQLite `meta` table as one of `unasked | granted | declined`. It is given by:
+
+- `POST /api/git/init` — initialises a new repo, writes `.gitignore` (`.ascend/` and `.ascend-dev/`), and creates the first snapshot (`ascend: initial vault snapshot`).
+- `POST /api/git/enable` — enables auto-commit on an existing repo.
+- `POST /api/git/decline` — records "declined" and stops asking.
+
+Commit messages use local time:
+- `ascend: save YYYY-MM-DD HH:mm (N files)` — timer-driven
+- `ascend: save on quit YYYY-MM-DD HH:mm (N files)` — graceful shutdown
+- `ascend: initial vault snapshot` — first commit
+
+Auto-commit runs every 15 minutes (`AUTO_COMMIT_INTERVAL_MS`, overridable for tests) when `consent === "granted"` and not `halted`. A mutex ensures the timer and shutdown never overlap. On conflict, `git rebase --abort` leaves both versions, sets `halted=true`, and never resolves silently. Push failure retries at 30s, 2m, 10m, then shows as failed. `POST /api/git/resume` clears `halted`.
+
+`/api/status` returns `gitState` as `clean` | `<N>` (dirty count) | `conflict` | `unavailable`.
+
+All git calls use `Bun.spawn(["git", "-c", "core.autocrlf=false", ...args], { cwd: vault })`. If `user.name`/`user.email` are unset, Ascend commits use `-c user.name=Ascend -c user.email=ascend@localhost`.
+
 ## 5. Vault conventions
 
 ### File format policy
@@ -206,13 +227,35 @@ Reminder syntax is a leading `HH:MM` at the start of a task line, for example `-
 
 Block IDs use `^` followed by six base-36 characters, for example `^t7f3a2`. They are generated on first commit when absent, regenerated on collision, and copied to the Daily Note counterpart. A source rename or move does not change the ID; if the source is deleted, the Daily copy remains completable but has no write-back target.
 
-`- [>]` is a distinct deferred state, separate from unchecked `- [ ]` and completed `- [x]`. Completion is transactional: one SQLite write, both files written, and both reverted if anything fails. The Daily Note boundary is local midnight, configurable later.
+`- [>]` is a distinct deferred state, separate from unchecked `- [ ]` and completed `- [x]`. Completion is transactional: one SQLite write, both files written, and both reverted if anything fails. The Daily Note boundary is local midnight.
 
 Carry count lives inline as `%%carried:N%%`, for example `- [ ] Write the launch email %%carried:3%% ^t7f3a2`. Repeating tasks may be committed twice; both Daily copies carry the same ID, and completion is deduplicated by ID and current state.
 
+**Repeating tasks** carry an inline `%%days:mon,wed%%` marker that names exactly which weekdays the task is due. `#daily` has no marker and means every day. The marker is part of the line so the rule travels with the task. Tail tokens (`%%days%%`, `%%carried%%`, `^id`) may appear in any order when READ; RENDER emits days, carried, id in that order. Day tokens: `mon tue wed thu fri sat sun`, lowercase, comma-separated. No marker = every day. `#daily` has no marker (always every day). The days marker is meaningful only with `#weekly`.
+
 A Task Widget submission creates a top-level task in the selected destination. The destination is exactly one of current Realm `Tasks.md`, another Realm's `Tasks.md`, or a project `index.md` under `## Tasks`. It never writes a mirror to both `Tasks.md` and a project index.
 
-### Subtasks
+### Trash
+
+Deleted notes, folders, and inbox blocks are moved to `<cache dir>/trash/<yyyymmddThhmmss>-<slug>/` with a `manifest.json` recording `originalPath`, `deletedAt`, `kind` (note|folder|inbox-block), and `noteId` (when applicable). The cache directory is gitignored, so the trash is machine-local.
+
+Retention is configurable via `trashRetentionDays` (default 15). After expiry, the entry is sent to the OS trash (Windows: PowerShell with `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile/DeleteDirectory` and `RecycleOption.SendToRecycleBin` via environment variable `ASCEND_TRASH_PATH` — never interpolated; macOS: `osascript`; Linux: `gio trash`). If OS trash fails, the entry stays and is retried; the Service never silently hard-deletes.
+
+Purge runs at startup and every 6 hours. Restore is a service function and a Settings action: restores to `originalPath`, or to a unique name via `uniquePath` if that path now exists; never overwrites.
+
+Inbound links to a deleted note are left broken (the backlink index already keeps a null target).
+
+### Inbox and reviewed items
+
+The Inbox is a single note at `Core/Inbox.md`. Items are blank-line-separated blocks; headings and the seed sentence "Captured links and text land here." are not items. Each item is identified by a content hash (SHA-256 of the block's trimmed text WITHOUT the reviewed marker), not by line number.
+
+Keep appends `%%reviewed:YYYY-MM-DDTHH:mm%%` (local time) to the block's last line. Reviewed blocks leave the inbox 24 hours later (to the trash, kind inbox-block) and are not counted in the explorer badge. Drop moves the block immediately to the trash (kind inbox-block). File writes the destination first (task, note, or project), then removes the block; a failed destination write leaves the inbox byte-identical.
+
+Sweep runs on startup, on the 30s poll, and on `GET /api/inbox`. The Service rewrites a user-authored file unattended on the expiry sweep — accepted because the user set the policy and it is recoverable for 15 days.
+
+### Nested vault
+
+A vault nested inside another Git repository is detected by comparing `git rev-parse --show-toplevel` to the realpath'd vault path (normalised, case-insensitive on Windows). If they differ, the vault is reported as `nestedIn: <parent toplevel>` and `repo: false`. The parent repository is never touched. The vault needs its own `git init` (with explicit consent) and its own private remote for backup.
 
 A Subtask is a nested checklist line inside a Task line. The parser handles up to three levels; deeper nesting is flattened to level three.
 
