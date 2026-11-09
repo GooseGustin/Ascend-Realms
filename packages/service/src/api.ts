@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { Database } from "bun:sqlite";
 import type { ServiceConfig } from "@ascend/shared";
+import { localDateString, shiftDate } from "@ascend/shared";
 import {
   commitTask,
   countInboxItems,
@@ -484,7 +485,7 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson({ ok: removed }, {}, request, port);
     }
     if (url.pathname === "/api/daily" && request.method === "GET") {
-      const date = url.searchParams.get("date") ?? new Date().toISOString().slice(0, 10);
+      const date = url.searchParams.get("date") ?? localDateString();
       const dailyPath = await createDailyNote(context.vault, date);
       const dailyNote = await readNote(context.vault, dailyPath);
       return sendJson(dailyNote, {}, request, port);
@@ -508,7 +509,7 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(result, {}, request, port);
     }
     if (url.pathname === "/api/yesterday" && request.method === "GET") {
-      const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      const yesterday = shiftDate(localDateString(), -1);
       const date = url.searchParams.get("date") ?? yesterday;
       return sendJson({ date, tasks: queryDailyTasks(context.database, date) }, {}, request, port);
     }

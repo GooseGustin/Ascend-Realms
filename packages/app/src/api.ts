@@ -1,4 +1,5 @@
 import type { Note, Project, Realm, Task } from "@ascend/shared";
+import { localDateString } from "@ascend/shared";
 
 export class ApiError extends Error {
   constructor(
@@ -106,9 +107,9 @@ export const api = {
       body: JSON.stringify(body),
     });
   },
-  daily: (date = new Date().toISOString().slice(0, 10)) =>
+  daily: (date = localDateString()) =>
     request<Note>(`/api/daily?date=${encodeURIComponent(date)}`),
-  commitTask: (task: Task, date = new Date().toISOString().slice(0, 10)) => {
+  commitTask: (task: Task, date = localDateString()) => {
     const body: { path: string; line: number; blockId?: string; date: string } = {
       path: task.path,
       line: task.line,

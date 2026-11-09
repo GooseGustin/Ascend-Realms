@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import type { Database } from "bun:sqlite";
+import { localDateString } from "@ascend/shared";
 import {
   createDailyNote,
   parseTaskLine,
@@ -242,7 +243,7 @@ export async function deferTask(
 export async function carryTask(
   vault: string,
   target: { path: string; line?: number; blockId?: string },
-  date = new Date().toISOString().slice(0, 10),
+  date = localDateString(),
 ): Promise<CarryResult> {
   const filePath = resolveInside(vault, target.path);
   const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { mkdir, readdir, rename, rm, readFile, stat, writeFile } from "node:fs/promises";
 import type { Note, Project, Realm, Task, VaultLayout } from "@ascend/shared";
+import { localDateString } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
 import { parseFrontmatter } from "./frontmatter.js";
 
@@ -494,7 +495,7 @@ export async function removeTask(vault: string, update: TaskUpdate): Promise<boo
 }
 export async function createDailyNote(
   vault: string,
-  date = new Date().toISOString().slice(0, 10),
+  date = localDateString(),
 ): Promise<string> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid daily note date");
   const daily = path.join(vault, "Core", "Daily", `${date}.md`);
@@ -505,7 +506,7 @@ export async function createDailyNote(
 export async function commitTask(
   vault: string,
   update: TaskUpdate,
-  date = new Date().toISOString().slice(0, 10),
+  date = localDateString(),
 ): Promise<string> {
   const task = (await listTasks(vault, path.dirname(resolveInside(vault, update.path)))).find(
     (item) => item.line === update.line || item.blockId === update.blockId,
