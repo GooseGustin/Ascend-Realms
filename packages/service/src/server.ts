@@ -16,6 +16,8 @@ import { acquireLock, clearLock, writeLock } from "./lock.js";
 import { migrateDatabase } from "./migrate.js";
 import { rebuildIndex, scanVault } from "./indexer.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
+import * as git from "./git.js";
+
 
 export interface RunningService {
   server: Bun.Server<undefined>;
@@ -32,6 +34,7 @@ export interface RunningService {
 export interface StartServiceOptions {
   configDir?: string;
   environment?: Environment;
+  autoCommitInterval?: number;
   vault?: string;
   bootstrap?: boolean;
 }
@@ -99,12 +102,37 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     );
   }, 30_000);
 
+  const AUTO_COMMIT_INTERVAL_MS = options.autoCommitInterval ?? 15 * 60 * 1000;
+  let commitInProgress = false;
+  const autoCommit = async () => {
+    if (commitInProgress) return;
+    commitInProgress = true;
+    try {
+      const status = git.gitStatus(vault, database.database);
+      if (status.dirty > 0) {
+        await git.gitCommitAll(vault, database.database, git.buildCommitMessage(status.dirty));
+        await git.gitSync(vault, database.database);
+      }
+    } catch (error) {
+      logger.log("warn", `Auto-commit failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      commitInProgress = false;
+    }
+  };
+  const commitTimer = setInterval(() => {
+    void autoCommit();
+  }, AUTO_COMMIT_INTERVAL_MS);
   let server: Bun.Server<undefined> | undefined;
   let stopped = false;
   const stop = async (): Promise<void> => {
     if (stopped) return;
     stopped = true;
     clearInterval(poll);
+    clearInterval(commitTimer);
+
+    // Commit on quit
+    await autoCommit();
+
     if (server) await server.stop(false);
     database.close();
     await clearLock(configDir, process.pid);

@@ -28,6 +28,9 @@ import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
 import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
 
+import { GitConsentPanel } from "./GitConsent";
+import type { GitStatus } from "@ascend/shared";
+
 const EMPTY_NOTE: SharedNote = {
   path: "",
   id: undefined,
@@ -57,6 +60,8 @@ export function App() {
   const [realmDraft, setRealmDraft] = useState({ name: "", purpose: "" });
   const [creatingRealm, setCreatingRealm] = useState(false);
   const [status, setStatus] = useState({ ok: false, port: 0, gitState: "unavailable" });
+  const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
+  const [showGitConsent, setShowGitConsent] = useState(false);
   const [inboxCount, setInboxCount] = useState(0);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   /**
@@ -152,11 +157,16 @@ export function App() {
       setLoading(true);
       setError(null);
       try {
-        const [bootstrap, statusData] = await Promise.all([api.bootstrap(), api.status()]);
+        const [bootstrap, statusData, gitStatusData] = await Promise.all([
+          api.bootstrap(),
+          api.status(),
+          api.git.status(),
+        ]);
         setFiles(bootstrap.files);
         setRealms(bootstrap.realms);
         setInboxCount(bootstrap.inboxCount ?? 0);
         setStatus({ ok: statusData.ok, port: statusData.port, gitState: statusData.gitState });
+        setGitStatus(gitStatusData);
 
         const realmPath = bootstrap.realms.some((item) => item.path === nextRealm)
           ? nextRealm
@@ -279,6 +289,42 @@ export function App() {
       setError(caught instanceof Error ? caught.message : message);
     }
   };
+
+  const handleGitInitialize = () =>
+    void guard(async () => {
+      await api.git.init();
+      await load(selectedRealm, selectedPath);
+    }, "Unable to initialize Git repository");
+
+  const handleGitEnable = () =>
+    void guard(async () => {
+      await api.git.enable();
+      await load(selectedRealm, selectedPath);
+    }, "Unable to enable Git");
+
+  const handleGitDecline = () =>
+    void guard(async () => {
+      await api.git.decline();
+      await load(selectedRealm, selectedPath);
+    }, "Unable to decline Git");
+
+  const handleGitCommit = () =>
+    void guard(async () => {
+      await api.git.commit("");
+      await load(selectedRealm, selectedPath);
+    }, "Unable to commit");
+
+  const handleGitSync = () =>
+    void guard(async () => {
+      await api.git.sync();
+      await load(selectedRealm, selectedPath);
+    }, "Unable to sync");
+
+  const handleGitResume = () =>
+    void guard(async () => {
+      await api.git.resume();
+      await load(selectedRealm, selectedPath);
+    }, "Unable to resume");
 
   const selectRealm = (next: string) =>
     void guard(() => load(next, null), "Unable to switch Realm");
@@ -609,7 +655,24 @@ export function App() {
         gitState={status.gitState}
         onSelect={selectRealm}
         onCreate={() => setCreatingRealm(true)}
+        onGitIndicatorClick={() => setShowGitConsent(true)}
       />
+
+      {showGitConsent && gitStatus && (
+        <div className="overlay" role="dialog" aria-modal="true" aria-label="Git Consent">
+          <div className="overlay-card" style={{ maxWidth: 480 }}>
+            <GitConsentPanel
+              status={gitStatus}
+              onInitialize={handleGitInitialize}
+              onEnable={handleGitEnable}
+              onDecline={handleGitDecline}
+              onCommit={handleGitCommit}
+              onResume={handleGitResume}
+              onClose={() => setShowGitConsent(false)}
+            />
+          </div>
+        </div>
+      )}
 
       {relocating && (
         <DestinationPicker

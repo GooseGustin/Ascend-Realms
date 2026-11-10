@@ -34,6 +34,8 @@ import {
   scanVault,
   searchIndexedNotes,
 } from "./indexer.js";
+import * as git from "./git.js";
+
 
 interface RequestContext {
   config: ServiceConfig;
@@ -260,7 +262,16 @@ export async function handleRequest(request: Request, context: RequestContext): 
         request,
         port,
       );
-    if (url.pathname === "/api/status")
+    if (url.pathname === "/api/status") {
+      const status = git.gitStatus(context.vault, context.database);
+      const gitState =
+        status.conflicted.length > 0
+          ? "conflict"
+          : status.dirty > 0
+            ? String(status.dirty)
+            : status.repo
+              ? "clean"
+              : "unavailable";
       return sendJson(
         {
           ok: true,
@@ -268,13 +279,14 @@ export async function handleRequest(request: Request, context: RequestContext): 
           vault: context.vault,
           environment: context.config.environment,
           uptimeSeconds: Math.max(0, Math.floor((Date.now() - context.startedAt) / 1000)),
-          gitState: "unavailable",
+          gitState,
           indexCount: countIndexedNotes(context.database),
         },
         {},
         request,
         port,
       );
+    }
     if (url.pathname === "/api/bootstrap")
       return sendJson(
         {
@@ -560,6 +572,35 @@ export async function handleRequest(request: Request, context: RequestContext): 
         request,
         port,
       );
+    // Git routes
+    if (url.pathname === "/api/git" && request.method === "GET") {
+      return sendJson(git.gitStatus(context.vault, context.database), {}, request, port);
+    }
+    if (url.pathname === "/api/git/init" && request.method === "POST") {
+      const result = await git.gitInit(context.vault, context.database);
+      return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
+    }
+    if (url.pathname === "/api/git/enable" && request.method === "POST") {
+      const result = await git.gitEnable(context.vault, context.database);
+      return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
+    }
+    if (url.pathname === "/api/git/decline" && request.method === "POST") {
+      return sendJson(git.gitDecline(context.database), {}, request, port);
+    }
+    if (url.pathname === "/api/git/commit" && request.method === "POST") {
+      const { message } = await readBody<{ message?: string }>(request);
+      const result = await git.gitCommitAll(context.vault, context.database, message || git.buildCommitMessage(0));
+      return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
+    }
+    if (url.pathname === "/api/git/sync" && request.method === "POST") {
+      const result = await git.gitSync(context.vault, context.database);
+      return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
+    }
+    if (url.pathname === "/api/git/resume" && request.method === "POST") {
+      return sendJson(git.gitResume(context.database), {}, request, port);
+    }
+
+
     if (url.pathname === "/api/backlinks") {
       const target = decodePath(url.searchParams.get("path") ?? "");
       return sendJson(

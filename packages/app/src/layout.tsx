@@ -54,19 +54,41 @@ export function widgetsFor(realm: SharedRealm | undefined): WidgetConfig[] {
  * says so rather than claiming a clean tree. A sync button appears only once
  * there is something it could do.
  */
-function GitIndicator({ state }: { state: string }) {
+function GitIndicator({ state, onClick }: { state: string; onClick: () => void }) {
   const pending = Number.parseInt(state, 10);
   const dirty = Number.isFinite(pending) && pending > 0;
-  const label = state === "clean" ? "Synced" : dirty ? `${pending} uncommitted` : "No git";
+  const conflicted = state === "conflict";
+  const clean = state === "clean";
+  const unavailable = state === "unavailable";
+  
+  let label: string;
+  let cssClass: string;
+
+  if (conflicted) {
+    label = "Conflict";
+    cssClass = "conflict";
+  } else if (dirty) {
+    label = `${pending} unsaved`;
+    cssClass = "dirty";
+  } else if (clean) {
+    label = "Saved";
+    cssClass = "clean";
+  } else {
+    label = "No git";
+    cssClass = "off";
+  }
+
   return (
-    <span
-      className={`git-indicator ${state === "clean" ? "clean" : dirty ? "dirty" : "off"}`}
-      title={`git: ${state}`}
+    <button
+      onClick={onClick}
+      className={`git-indicator ${cssClass}`}
+      title={`Git: ${state}`}
+      type="button"
     >
       <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       {label}
       <span className="git-dot" aria-hidden="true" />
-    </span>
+    </button>
   );
 }
 
@@ -76,12 +98,14 @@ export function RealmTabs({
   gitState,
   onSelect,
   onCreate,
+  onGitIndicatorClick,
 }: {
   realms: SharedRealm[];
   selected: string;
   gitState: string;
   onSelect: (realm: string) => void;
   onCreate: () => void;
+  onGitIndicatorClick: () => void;
 }) {
   return (
     <header className="topbar">
@@ -137,7 +161,7 @@ export function RealmTabs({
         </button>
       </nav>
       <div className="topbar-right">
-        <GitIndicator state={gitState} />
+        <GitIndicator state={gitState} onClick={onGitIndicatorClick} />
         <button className="icon-button" title="Settings" aria-label="Settings" type="button">
           <Settings className="w-4 h-4" />
         </button>

@@ -25,6 +25,19 @@ export interface ServiceStatus {
   indexCount: number;
 }
 
+export interface GitStatus {
+  repo: boolean;
+  nestedIn: string | undefined;
+  dirty: number;
+  ahead: number;
+  behind: number;
+  conflicted: string[];
+  remote: string | undefined;
+  halted: boolean;
+  lastCommitAt: string | undefined;
+  consent: "unasked" | "granted" | "declined";
+}
+
 export interface ProtocolEnvelope<P = unknown> {
   v: 1;
   id: string;

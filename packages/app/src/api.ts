@@ -1,4 +1,4 @@
-import type { Note, Project, Realm, Task } from "@ascend/shared";
+import type { GitStatus, Note, Project, Realm, Task } from "@ascend/shared";
 import { localDateString } from "@ascend/shared";
 
 export class ApiError extends Error {
@@ -204,4 +204,20 @@ export const api = {
       "/api/rescan",
     ),
   stop: () => request<{ ok: true }>("/api/stop", { method: "POST" }),
+
+  // Git
+  git: {
+    status: () => request<GitStatus>("/api/git"),
+    init: () => request<{ ok: boolean; message: string }>("/api/git/init", { method: "POST" }),
+    enable: () => request<{ ok: boolean; message: string }>("/api/git/enable", { method: "POST" }),
+    decline: () => request<{ ok: boolean; message: string }>("/api/git/decline", { method: "POST" }),
+    commit: (message: string) =>
+      request<{ ok: boolean; message: string; committed: boolean }>("/api/git/commit", {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      }),
+    sync: () => request<{ ok: boolean; message: string }>("/api/git/sync", { method: "POST" }),
+    resume: () => request<{ ok: boolean; message: string }>("/api/git/resume", { method: "POST" }),
+  },
+
 };
