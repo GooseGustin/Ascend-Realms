@@ -34,8 +34,8 @@ import {
   scanVault,
   searchIndexedNotes,
 } from "./indexer.js";
+import * as relocate from "./relocate.js";
 import * as trash from "./trash.js";
-
 import * as git from "./git.js";
 
 interface RequestContext {
@@ -616,6 +616,23 @@ export async function handleRequest(request: Request, context: RequestContext): 
     if (url.pathname === "/api/trash/purge" && request.method === "POST") {
       const result = await trash.purgeExpired({ vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database });
       return sendJson(result, {}, request, port);
+    }
+
+    // Relocate routes
+    if (url.pathname === "/api/rename" && request.method === "POST") {
+      const { source, newName } = await readBody<{ source: string; newName: string }>(request);
+      const result = await relocate.renameEntry(context.vault, source, newName);
+      return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
+    }
+    if (url.pathname === "/api/move" && request.method === "POST") {
+      const { source, destination } = await readBody<{ source: string; destination: string }>(request);
+      const result = await relocate.moveEntry(context.vault, source, destination);
+      return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
+    }
+    if (url.pathname === "/api/copy" && request.method === "POST") {
+      const { source, destination } = await readBody<{ source: string; destination: string }>(request);
+      const result = await relocate.copyEntry(context.vault, source, destination);
+      return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
     }
 
 

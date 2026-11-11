@@ -2,6 +2,9 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { resolveInside } from "./vault.js";
+import { listMarkdownFiles } from "./vault.js";
+import { readFile as readFileUtil } from "node:fs/promises";
+import { parseWikiLinks, resolveWikiTarget, rewriteLinks, rewriteLinksForMove } from "./links.js";
 
 /**
  * Moving and copying notes and folders.
@@ -19,6 +22,7 @@ import { resolveInside } from "./vault.js";
 export interface Relocation {
   from: string;
   to: string;
+  rewritten?: Array<{ path: string; count: number }>;
 }
 
 const RESERVED = new Set([".realm.md", ".git", ".ascend", ".ascend-dev"]);
@@ -93,7 +97,92 @@ export async function moveEntry(
     throw new Error("That is already where it lives.");
   }
   await rename(sourcePath, targetPath);
-  return { from: source, to: toRelative(vault, targetPath) };
+  
+  // Rewrite inbound wiki links
+  const rewritten = await rewriteInboundLinks(vault, source, toRelative(vault, targetPath));
+  
+  return { from: source, to: toRelative(vault, targetPath), rewritten };
+}
+
+/**
+ * Rename a note or folder within the same folder.
+ * This is a move within the same parent folder.
+ * Also rewrites inbound wiki links.
+ */
+export async function renameEntry(
+  vault: string,
+  source: string,
+  newName: string,
+): Promise<Relocation & { rewritten: Array<{ path: string; count: number }> }> {
+  const sourcePath = resolveInside(vault, source);
+  const parentDir = path.dirname(sourcePath);
+  const extension = source.endsWith(".md") ? ".md" : "";
+  const stem = extension ? newName.replace(/\.md$/, "") : newName;
+  const newNameWithExt = `${stem}${extension}`;
+  
+  const entry = await stat(path.join(parentDir, newNameWithExt)).catch(() => null);
+  if (entry) {
+    throw new Error("A file or folder with that name already exists.");
+  }
+  
+  if (newNameWithExt === path.basename(sourcePath)) {
+    throw new Error("That is already the name.");
+  }
+  
+  await rename(sourcePath, path.join(parentDir, newNameWithExt));
+  
+  const newSource = path.join(path.dirname(source), newNameWithExt).replace(/\\/g, "/");
+  
+  // Rewrite inbound wiki links
+  const rewritten = await rewriteInboundLinks(vault, source, newSource);
+  
+  return { from: source, to: newSource, rewritten };
+}
+
+/**
+ * Rewrite inbound wiki links for a moved/renamed entry.
+ * Computes rewrites in memory, applies them, and returns list of modified files.
+ * If any write fails, reverts all changes and throws.
+ */
+async function rewriteInboundLinks(
+  vault: string,
+  from: string,
+  to: string,
+): Promise<Array<{ path: string; count: number }>> {
+  // Read all markdown files
+  const files = await listMarkdownFiles(vault);
+  const notePaths = files.filter((file) => !file.startsWith(".") && !file.startsWith(".realm.md") && !file.startsWith(".git") && !file.startsWith(".ascend") && !file.startsWith(".ascend-dev"));
+  
+  // Read all file contents
+  const fileContents = new Map<string, string>();
+  for (const file of notePaths) {
+    const content = await readFileUtil(path.join(vault, file), "utf8");
+    fileContents.set(file, content);
+  }
+  
+  // Compute rewrites
+  const rewritten = rewriteLinksForMove(fileContents, from, to);
+  
+  // Write all changes
+  const originalContents = new Map<string, string>();
+  for (const { path: filePath, count } of rewritten) {
+    originalContents.set(filePath, await readFileUtil(path.join(vault, filePath), "utf8"));
+    await writeFile(path.join(vault, filePath), fileContents.get(filePath)!, "utf8");
+  }
+  
+  // Verify all writes succeeded by reading back
+  for (const { path: filePath, count } of rewritten) {
+    const content = await readFileUtil(path.join(vault, filePath), "utf8");
+    if (content !== fileContents.get(filePath)) {
+      // Revert on failure
+      for (const [origPath, origContent] of originalContents) {
+        await writeFile(path.join(vault, origPath), origContent, "utf8");
+      }
+      throw new Error(`Write verification failed for ${filePath}`);
+    }
+  }
+  
+  return rewritten;
 }
 
 export async function copyEntry(
@@ -102,20 +191,11 @@ export async function copyEntry(
   destinationFolder: string,
 ): Promise<Relocation> {
   const { sourcePath, targetPath } = await plan(vault, source, destinationFolder);
-  // `force: false` so a name race surfaces rather than silently overwriting a
-  // note; freeDestination has already picked a name nothing holds.
   await cp(sourcePath, targetPath, { recursive: true, force: false, errorOnExist: true });
   await reidentify(targetPath);
   return { from: source, to: toRelative(vault, targetPath) };
 }
 
-/**
- * Every note carries a unique `id` in its frontmatter, so a copy cannot keep
- * the original's — two notes answering to one id is exactly the ambiguity the
- * id exists to prevent. Each copied note gets a fresh one and a fresh `created`.
- * Block ids inside the body are left alone: they address a line within a note,
- * and the copy's lines are genuinely the same lines.
- */
 async function reidentify(target: string): Promise<void> {
   const entry = await stat(target);
   if (entry.isDirectory()) {

@@ -232,4 +232,23 @@ export const api = {
       request<{ purged: number; failed: number }>("/api/trash/purge", { method: "POST" }),
   },
 
+  // Relocate
+  relocate: {
+    rename: (source: string, newName: string) =>
+      request<{ from: string; to: string; rewritten?: Array<{ path: string; count: number }> }>(
+        "/api/rename",
+        { method: "POST", body: JSON.stringify({ source, newName }) },
+      ),
+    move: (source: string, destination: string) =>
+      request<{ from: string; to: string; rewritten?: Array<{ path: string; count: number }> }>(
+        "/api/move",
+        { method: "POST", body: JSON.stringify({ source, destination }) },
+      ),
+    copy: (source: string, destination: string) =>
+      request<{ from: string; to: string }>(
+        "/api/copy",
+        { method: "POST", body: JSON.stringify({ source, destination }) },
+      ),
+  },
+
 };

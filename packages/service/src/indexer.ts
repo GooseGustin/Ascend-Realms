@@ -279,6 +279,28 @@ async function basenameMap(vault: string): Promise<Map<string, string>> {
   return map;
 }
 
+/**
+ * Resolve a wiki link target to a note path using the same logic as the indexer.
+ * Returns the resolved note path or undefined if not found.
+ */
+export function resolveWikiTarget(rawTarget: string, notePaths: string[]): string | undefined {
+  // Build basename map from notePaths
+  const byBasename = new Map<string, string>();
+  for (const file of notePaths) {
+    byBasename.set(file, file);
+    const base = path.basename(file);
+    if (!byBasename.has(base)) byBasename.set(base, file);
+  }
+
+  const raw = rawTarget.trim();
+  if (!raw) return undefined;
+  
+  const normalised = raw.endsWith(".md") ? raw : `${raw}.md`;
+  const target = byBasename.get(normalised) ?? byBasename.get(path.basename(normalised)) ?? null;
+  
+  return target ?? undefined;
+}
+
 /** Throws the index away and rebuilds it from the vault. */
 export async function rebuildIndex(database: Database, vault: string): Promise<IndexStats> {
   const realmIds = await indexRealms(database, vault);
