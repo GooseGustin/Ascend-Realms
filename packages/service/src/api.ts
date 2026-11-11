@@ -34,8 +34,9 @@ import {
   scanVault,
   searchIndexedNotes,
 } from "./indexer.js";
-import * as git from "./git.js";
+import * as trash from "./trash.js";
 
+import * as git from "./git.js";
 
 interface RequestContext {
   config: ServiceConfig;
@@ -425,7 +426,11 @@ export async function handleRequest(request: Request, context: RequestContext): 
         return sendJson(saved, {}, request, port);
       }
       if (request.method === "DELETE") {
-        await deleteNote(context.vault, notePath);
+        await trash.moveToTrash(
+          { vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database },
+          notePath,
+          "note",
+        );
         forgetNote(context.database, notePath);
         return sendJson({ ok: true }, {}, request, port);
       }
@@ -598,6 +603,19 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     if (url.pathname === "/api/git/resume" && request.method === "POST") {
       return sendJson(git.gitResume(context.database), {}, request, port);
+    }
+
+    // Trash routes
+    if (url.pathname === "/api/trash" && request.method === "GET") {
+      return sendJson(await trash.listTrash({ vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database }), {}, request, port);
+    }
+    if (url.pathname === "/api/trash/restore" && request.method === "POST") {
+      const { id } = await readBody<{ id: string }>(request);
+      return sendJson(await trash.restoreFromTrash({ vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database }, id), {}, request, port);
+    }
+    if (url.pathname === "/api/trash/purge" && request.method === "POST") {
+      const result = await trash.purgeExpired({ vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database });
+      return sendJson(result, {}, request, port);
     }
 
 

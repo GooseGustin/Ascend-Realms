@@ -1,4 +1,4 @@
-import type { GitStatus, Note, Project, Realm, Task } from "@ascend/shared";
+import type { GitStatus, Note, Project, Realm, Task, TrashEntry } from "@ascend/shared";
 import { localDateString } from "@ascend/shared";
 
 export class ApiError extends Error {
@@ -218,6 +218,18 @@ export const api = {
       }),
     sync: () => request<{ ok: boolean; message: string }>("/api/git/sync", { method: "POST" }),
     resume: () => request<{ ok: boolean; message: string }>("/api/git/resume", { method: "POST" }),
+  },
+
+  // Trash
+  trash: {
+    list: () => request<TrashEntry[]>("/api/trash"),
+    restore: (id: string) =>
+      request<{ ok: boolean; message: string }>("/api/trash/restore", {
+        method: "POST",
+        body: JSON.stringify({ id }),
+      }),
+    purge: () =>
+      request<{ purged: number; failed: number }>("/api/trash/purge", { method: "POST" }),
   },
 
 };

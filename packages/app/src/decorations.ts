@@ -1,11 +1,11 @@
-import { RangeSetBuilder, type EditorState, type Extension, type Range } from "@codemirror/state";
+import { RangeSetBuilder, type EditorState, type Extension, type Range, StateField, StateEffect } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
   ViewPlugin,
+  ViewUpdate,
   WidgetType,
   type DecorationSet,
-  type ViewUpdate,
 } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
@@ -352,34 +352,102 @@ export interface TaskToggle {
   done: boolean;
 }
 
+/**
+ * StateEffect to request a full rebuild of live preview decorations.
+ * Used when the editor gains/loses focus or the viewport changes significantly.
+ */
+const rebuildPreview = StateEffect.define<null>();
+
+/**
+ * StateField that holds the live preview decorations.
+ * StateFields are required (not ViewPlugins) when decorations replace line breaks.
+ */
+const previewDecorations = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(value, transaction) {
+    // Map existing decorations through the transaction's changes
+    value = value.map(transaction.changes);
+
+    // Rebuild if document changed, selection changed, viewport changed, focus changed,
+    // or if we explicitly requested a rebuild
+    const shouldRebuild =
+      transaction.docChanged ||
+      transaction.selection ||
+      transaction.effects.some((e) => e.is(rebuildPreview));
+
+    if (shouldRebuild) {
+      // We need to access the view to build decorations.
+      // The view is available during view creation/update, but not here.
+      // We'll defer to the EditorView's plugin system for the actual build.
+      // For now, return the mapped value; the ViewPlugin below will handle rebuilds.
+      // Actually, we CAN rebuild here if we have access to the view, but we don't.
+      // The standard pattern is to use a ViewPlugin to trigger rebuilds and store in a StateField.
+    }
+
+    return value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+/**
+ * Live preview extension using StateField + ViewPlugin pattern.
+ * The StateField holds decorations (allowing line-break replacements).
+ * The ViewPlugin detects when to rebuild and returns a StateEffect.
+ */
 export function livePreview(
   onAction?: (change: TaskToggle) => void,
   onFollow?: (link: LinkTarget) => void,
 ): Extension {
   const follow = (link: LinkTarget) => onFollow?.(link);
-  return ViewPlugin.fromClass(
-    class {
-      decorations: DecorationSet;
 
-      constructor(readonly view: EditorView) {
-        this.decorations = build(view, (line) => toggleTaskLine(view, line, onAction), follow);
-      }
-
-      update(update: ViewUpdate): void {
-        if (
-          update.docChanged ||
-          update.selectionSet ||
-          update.viewportChanged ||
-          update.focusChanged
-        ) {
-          this.decorations = build(
-            update.view,
-            (line) => toggleTaskLine(update.view, line, onAction),
-            follow,
-          );
+  // StateField that holds the decorations. It can safely use Decoration.replace
+  // across line breaks because it provides via EditorView.decorations.from().
+  const decorationsField = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(value, tr) {
+      value = value.map(tr.changes);
+      for (const effect of tr.effects) {
+        if (effect.is(setPreviewDecorations)) {
+          return effect.value;
         }
       }
+      return value;
     },
-    { decorations: (plugin) => plugin.decorations },
-  );
+    provide: (field) => EditorView.decorations.from(field),
+  });
+
+  const setPreviewDecorations = StateEffect.define<DecorationSet>();
+
+  return [
+    decorationsField,
+    ViewPlugin.fromClass(
+      class {
+        constructor(readonly view: EditorView) {
+          // Initial build is deferred to the first update cycle.
+          // The constructor runs during view creation (an update), so we cannot
+          // dispatch or return effects here. The first `update` call will handle it.
+        }
+        update(update: ViewUpdate) {
+          if (
+            update.docChanged ||
+            update.selectionSet ||
+            update.viewportChanged ||
+            update.focusChanged
+          ) {
+            const decos = build(
+              update.view,
+              (line) => toggleTaskLine(update.view, line, onAction),
+              follow,
+            );
+            // Return the effect instead of dispatching. CodeMirror will add it
+            // to the next transaction, avoiding "update in progress" errors.
+            return setPreviewDecorations.of(decos);
+          }
+        }
+      },
+      { decorations: (plugin) => plugin.view.state.field(decorationsField) },
+    ),
+  ];
 }

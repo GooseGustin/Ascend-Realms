@@ -17,6 +17,7 @@ import { migrateDatabase } from "./migrate.js";
 import { rebuildIndex, scanVault } from "./indexer.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
 import * as git from "./git.js";
+import * as trash from "./trash.js";
 
 
 export interface RunningService {
@@ -122,6 +123,24 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const commitTimer = setInterval(() => {
     void autoCommit();
   }, AUTO_COMMIT_INTERVAL_MS);
+
+  // Trash purge: run at startup and every 6 hours
+  const TRASH_PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+  const runTrashPurge = async () => {
+    try {
+      const result = await trash.purgeExpired({ vault, cacheDirectory, database: database.database });
+      if (result.purged > 0 || result.failed > 0) {
+        await logger.log("info", `Trash purge: ${result.purged} purged, ${result.failed} failed`);
+      }
+    } catch (error) {
+      await logger.log("warn", `Trash purge failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  await runTrashPurge(); // Run at startup
+  const purgeTimer = setInterval(() => {
+    void runTrashPurge();
+  }, TRASH_PURGE_INTERVAL_MS);
+
   let server: Bun.Server<undefined> | undefined;
   let stopped = false;
   const stop = async (): Promise<void> => {
@@ -129,6 +148,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     stopped = true;
     clearInterval(poll);
     clearInterval(commitTimer);
+    clearInterval(purgeTimer);
 
     // Commit on quit
     await autoCommit();

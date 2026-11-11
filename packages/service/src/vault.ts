@@ -5,6 +5,7 @@ import type { Note, Project, Realm, Task, VaultLayout } from "@ascend/shared";
 import { localDateString } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
 import { parseFrontmatter } from "./frontmatter.js";
+import { moveToTrash } from "./trash.js";
 
 export { parseFrontmatter } from "./frontmatter.js";
 
@@ -317,7 +318,8 @@ export async function saveNote(
   return readNote(vault, relativePathValue);
 }
 export async function deleteNote(vault: string, relativePathValue: string): Promise<void> {
-  await rm(resolveInside(vault, relativePathValue), { force: true });
+  const cacheDir = getCacheDirectory(vault, "development");
+  await moveToTrash({ vault, cacheDirectory: cacheDir, database: null as any }, relativePathValue, "note");
 }
 const INBOX_ITEM = /^\s*[-*]\s+\S/;
 

@@ -104,4 +104,13 @@ export interface ServiceState {
   status: ServiceStatus;
 }
 
+export interface TrashEntry {
+  id: string;
+  originalPath: string;
+  deletedAt: string;
+  kind: "note" | "folder" | "inbox-block";
+  noteId: string | undefined;
+  contentPath: string;
+}
+
 export * from "./dates.js";
