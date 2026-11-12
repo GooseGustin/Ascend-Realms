@@ -235,8 +235,19 @@ export async function gitCommitAll(vault: string, db: Database, message: string)
   if (!statusResult.stdout.trim()) return { ok: true, message: "No changes to commit", committed: false };
   const addResult = runGit(vault, ["add", "-A"]);
   if (addResult.exitCode !== 0) return { ok: false, message: `git add failed: ${addResult.stderr}`, committed: false };
-  const commitResult = runGit(vault, ["commit", "-m", message]);
-  if (commitResult.exitCode !== 0) return { ok: false, message: `git commit failed: ${commitResult.stderr}`, committed: false };
+  
+  // SEC-009: Write commit message to temp file to avoid injection via -m
+  const { writeFile, rm } = await import("node:fs/promises");
+  const { randomUUID } = await import("node:crypto");
+  const msgPath = path.join(vault, ".git", "COMMIT_MSG_" + randomUUID());
+  await writeFile(msgPath, message, "utf8");
+  try {
+    const commitResult = runGit(vault, ["commit", "-F", msgPath]);
+    if (commitResult.exitCode !== 0) return { ok: false, message: `git commit failed: ${commitResult.stderr}`, committed: false };
+  } finally {
+    await rm(msgPath, { force: true });
+  }
+  
   setLastCommitMeta(db, new Date().toISOString());
   return { ok: true, message: "Committed", committed: true };
 }
