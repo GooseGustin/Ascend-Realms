@@ -18,6 +18,7 @@ import { rebuildIndex, scanVault } from "./indexer.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
 import * as git from "./git.js";
 import * as trash from "./trash.js";
+import { isAllowedOrigin } from "./api.js";
 
 
 export interface RunningService {
@@ -178,6 +179,13 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
           stop,
         }),
       websocket: {
+        // @ts-expect-error Bun's WebSocketHandler type doesn't include upgrade but runtime supports it
+        upgrade(req) {
+          const origin = req.headers.get("origin");
+          const port = server?.port ?? 0;
+          if (!origin || !isAllowedOrigin(req as unknown as Request, port)) return false;
+          return true;
+        },
         open(ws) {
           ws.send(
             JSON.stringify({
