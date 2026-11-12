@@ -2,7 +2,7 @@ import type { ServiceConfig } from "@ascend/shared";
 import { homedir } from "node:os";
 import path from "node:path";
 import { mkdir, writeFile, chmod, copyFile } from "node:fs/promises";
-import { clearLock, isProcessRunning, readLock, startService } from "./internal.js";
+import { clearLock, isProcessRunning, readLock, readToken, startService } from "./internal.js";
 import { getConfigDir, getEnvironment, readConfig, writeConfig } from "./config.js";
 import { bootstrapVault } from "./vault.js";
 import { VERSION } from "./help.js";
@@ -95,13 +95,15 @@ async function waitForLock(configDir: string, timeoutMs = 10_000): Promise<void>
   throw new Error("Service did not create its lock file in time");
 }
 
-async function stopByHttp(lock: NonNullable<Awaited<ReturnType<typeof readLock>>>): Promise<void> {
+async function stopByHttp(lock: NonNullable<Awaited<ReturnType<typeof readLock>>>, configDir: string): Promise<void> {
+  const token = await readToken(configDir);
+  if (!token) throw new Error("Service token not found");
   const response = await fetch(
-    `http://127.0.0.1:${lock.port}/api/stop?token=${encodeURIComponent(lock.token)}`,
+    `http://127.0.0.1:${lock.port}/api/stop?token=${encodeURIComponent(token)}`,
     {
       method: "POST",
       signal: AbortSignal.timeout(3_000),
-      headers: { "x-ascend-token": lock.token },
+      headers: { "x-ascend-token": token },
     },
   );
   if (!response.ok) throw new Error(`Service stop request failed with ${response.status}`);
@@ -357,7 +359,7 @@ async function stopCommand(configDir: string): Promise<void> {
     return;
   }
   try {
-    await stopByHttp(lock);
+    await stopByHttp(lock, configDir);
     await clearLock(configDir, pid);
     console.log(`Stopped Service on port ${lock.port}`);
   } catch (error) {
@@ -374,11 +376,16 @@ async function statusCommand(configDir: string): Promise<void> {
     console.log(JSON.stringify({ running: false, lock: null }));
     return;
   }
+  const token = await readToken(configDir);
+  if (!token) {
+    console.log(JSON.stringify({ running: false, lock, error: "Service token not found" }, null, 2));
+    return;
+  }
   try {
     const response = await fetch(
-      `http://127.0.0.1:${lock.port}/api/status?token=${encodeURIComponent(lock.token)}`,
+      `http://127.0.0.1:${lock.port}/api/status?token=${encodeURIComponent(token)}`,
       {
-        headers: { "x-ascend-token": lock.token },
+        headers: { "x-ascend-token": token },
         signal: AbortSignal.timeout(3_000),
       },
     );

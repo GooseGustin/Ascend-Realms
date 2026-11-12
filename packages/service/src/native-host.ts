@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { getConfigDir, getEnvironment } from "./config.js";
-import { readLock } from "./lock.js";
+import { readLock, readToken } from "./lock.js";
 
 function candidateConfigDirectories(): string[] {
   const home = homedir();
@@ -57,7 +57,7 @@ async function main(): Promise<void> {
       respond({
         type: "ascend.discover.response",
         port: lock.port,
-        token: lock.token,
+        token: await readToken(configDir) ?? '',
         vault: lock.vault,
       });
       return;
