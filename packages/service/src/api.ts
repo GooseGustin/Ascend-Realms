@@ -1,4 +1,5 @@
 import path from "node:path";
+import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { ServiceConfig } from "@ascend/shared";
 import { localDateString, shiftDate } from "@ascend/shared";
@@ -96,6 +97,45 @@ export function isAllowedOrigin(request: Request, port: number): boolean {
     "http://localhost:5173",
     ...allowedExtensionOrigins(),
   ].includes(origin);
+}
+
+// SEC-008: Simple in-memory rate limiter
+interface RateLimitEntry {
+  count: number;
+  resetAt: number;
+}
+
+const rateLimitMap = new Map<string, RateLimitEntry>();
+const RATE_LIMIT_WINDOW_MS = 60_000; // 1 minute
+const RATE_LIMIT_MAX_REQUESTS = 100; // 100 requests per minute per IP
+
+export function checkRateLimit(ip: string): { allowed: boolean; remaining: number; resetAt: number } {
+  const now = Date.now();
+  const entry = rateLimitMap.get(ip);
+  
+  if (!entry || now > entry.resetAt) {
+    // First request or window expired
+    rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - 1, resetAt: now + RATE_LIMIT_WINDOW_MS };
+  }
+  
+  if (entry.count >= RATE_LIMIT_MAX_REQUESTS) {
+    return { allowed: false, remaining: 0, resetAt: entry.resetAt };
+  }
+  
+  entry.count++;
+  return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - entry.count, resetAt: entry.resetAt };
+}
+
+export function getClientIp(request: Request): string {
+  // Check for forwarded headers (behind proxy)
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0]?.trim() || forwarded;
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp) return realIp;
+  // Fallback: use a hash of the user agent + random for local dev
+  const userAgent = request.headers.get("user-agent") || "";
+  return `local-${createHash("sha256").update(userAgent).digest("hex").slice(0, 8)}`;
 }
 
 export function isAuthorized(request: Request, url: URL, token: string, port: number): boolean {
