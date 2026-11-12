@@ -49,10 +49,25 @@ function relativePath(root: string, filePath: string): string {
   return toPosix(path.relative(root, filePath));
 }
 export function resolveInside(root: string, relativePathValue: string): string {
+  // SEC-002: Reject drive root paths (e.g., "C:\", "/")
+  const normalizedRoot = path.resolve(root);
+  const rootPath = path.parse(normalizedRoot);
+  if (rootPath.root === normalizedRoot) {
+    throw new Error(`Vault cannot be at drive root: ${root}`);
+  }
+
   const candidate = path.resolve(root, relativePathValue.replace(/\\/g, "/").replace(/^\/+/, ""));
-  const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
-  if (candidate !== root && !candidate.startsWith(prefix))
+  
+  // Defense-in-depth: use path.relative to detect traversal
+  const relative = path.relative(root, candidate);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
     throw new Error(`Path is outside the vault: ${relativePathValue}`);
+  }
+
+  const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+  if (candidate !== root && !candidate.startsWith(prefix)) {
+    throw new Error(`Path is outside the vault: ${relativePathValue}`);
+  }
   return candidate;
 }
 function sanitizeName(name: string): string {
