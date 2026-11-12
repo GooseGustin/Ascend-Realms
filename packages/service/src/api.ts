@@ -90,13 +90,12 @@ function allowedExtensionOrigins(): string[] {
 export function isAllowedOrigin(request: Request, port: number): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
-  return [
+  const allowed = [
     `http://127.0.0.1:${port}`,
     `http://localhost:${port}`,
-    "http://127.0.0.1:5173",
-    "http://localhost:5173",
     ...allowedExtensionOrigins(),
-  ].includes(origin);
+  ];
+  return allowed.includes(origin);
 }
 
 // SEC-008: Simple in-memory rate limiter

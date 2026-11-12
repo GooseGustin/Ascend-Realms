@@ -52,7 +52,7 @@ function handshake(headers: Record<string, string>): Promise<Response> {
 
 describe("origin allowlist", () => {
   test("accepts the app's own origin and the dev server", () => {
-    for (const origin of [APP_ORIGIN, `http://localhost:${PORT}`, "http://127.0.0.1:5173"]) {
+    for (const origin of [APP_ORIGIN, `http://localhost:${PORT}`]) {
       expect(isAllowedOrigin(new Request(APP_ORIGIN, { headers: { origin } }), PORT)).toBe(true);
     }
   });
