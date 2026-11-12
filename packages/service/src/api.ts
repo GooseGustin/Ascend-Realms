@@ -130,9 +130,14 @@ function sendError(
   details?: unknown,
   request?: Request,
   port = 0,
+  environment?: "development" | "production",
 ): Promise<Response> {
+  // SEC-007: Don't leak error stacks in production
+  const safeDetails = environment === "production" && details instanceof Error
+    ? undefined
+    : details;
   return sendJson(
-    { code: "error", message, ...(details === undefined ? {} : { details }) },
+    { code: "error", message, ...(safeDetails === undefined ? {} : { details: safeDetails }) },
     { status },
     request,
     port,
@@ -663,7 +668,7 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
-    return sendError(message, 400, error instanceof Error ? error.stack : undefined, request, port);
+    return sendError(message, 400, error instanceof Error ? error.stack : undefined, request, port, context.config.environment);
   }
 
   const staticResponse = await serveStatic(request, context);
