@@ -146,10 +146,18 @@ async function sendToOsTrash(absPath: string): Promise<{ ok: boolean; message: s
     }
     return { ok: true, message: "Sent to Recycle Bin" };
   } else if (process.platform === "darwin") {
-    const proc = spawn(["osascript", "-e", `tell app "Finder" to delete POSIX file "${absPath}"`]);
+    const proc = spawn(
+      ["osascript", "-e", 'tell app "Finder" to delete POSIX file "$ENV:ASCEND_TRASH_PATH"'],
+      {
+        env: { ...process.env, ASCEND_TRASH_PATH: absPath },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     const exitCode = await proc.exited;
     if (exitCode !== 0) {
-      return { ok: false, message: "osascript trash failed" };
+      const stderr = await new Response(proc.stderr).text();
+      return { ok: false, message: `osascript trash failed: ${stderr}` };
     }
     return { ok: true, message: "Sent to Trash" };
   } else {
