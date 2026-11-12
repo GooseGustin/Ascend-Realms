@@ -37,6 +37,7 @@ import {
 import * as relocate from "./relocate.js";
 import * as trash from "./trash.js";
 import * as git from "./git.js";
+import { renameSchema, moveSchema, copySchema, trashRestoreSchema } from "./validation.js";
 
 interface RequestContext {
   config: ServiceConfig;
@@ -620,18 +621,30 @@ export async function handleRequest(request: Request, context: RequestContext): 
 
     // Relocate routes
     if (url.pathname === "/api/rename" && request.method === "POST") {
-      const { source, newName } = await readBody<{ source: string; newName: string }>(request);
-      const result = await relocate.renameEntry(context.vault, source, newName);
+      const body = await readBody(request);
+      const parsed = renameSchema.safeParse(body);
+      if (!parsed.success) {
+        return sendJson({ ok: false, message: "Invalid input", errors: parsed.error.flatten().fieldErrors }, { status: 400 }, request, port);
+      }
+      const result = await relocate.renameEntry(context.vault, parsed.data.source, parsed.data.newName);
       return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
     }
     if (url.pathname === "/api/move" && request.method === "POST") {
-      const { source, destination } = await readBody<{ source: string; destination: string }>(request);
-      const result = await relocate.moveEntry(context.vault, source, destination);
+      const body = await readBody(request);
+      const parsed = moveSchema.safeParse(body);
+      if (!parsed.success) {
+        return sendJson({ ok: false, message: "Invalid input", errors: parsed.error.flatten().fieldErrors }, { status: 400 }, request, port);
+      }
+      const result = await relocate.moveEntry(context.vault, parsed.data.source, parsed.data.destination);
       return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
     }
     if (url.pathname === "/api/copy" && request.method === "POST") {
-      const { source, destination } = await readBody<{ source: string; destination: string }>(request);
-      const result = await relocate.copyEntry(context.vault, source, destination);
+      const body = await readBody(request);
+      const parsed = copySchema.safeParse(body);
+      if (!parsed.success) {
+        return sendJson({ ok: false, message: "Invalid input", errors: parsed.error.flatten().fieldErrors }, { status: 400 }, request, port);
+      }
+      const result = await relocate.copyEntry(context.vault, parsed.data.source, parsed.data.destination);
       return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
     }
 

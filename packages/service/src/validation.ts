@@ -1,0 +1,31 @@
+import { z } from "zod";
+
+// Relocate validation schemas
+export const renameSchema = z.object({
+  source: z.string().min(1, "Source path is required").max(500, "Source path too long"),
+  newName: z.string().min(1, "New name is required").max(255, "Name too long").regex(/^[^<>:"\/\\|?*\u0000-\u001f]+$/, "Invalid characters in name"),
+});
+
+export const moveSchema = z.object({
+  source: z.string().min(1, "Source path is required").max(500, "Source path too long"),
+  destination: z.string().min(1, "Destination is required").max(500, "Destination path too long"),
+});
+
+export const copySchema = z.object({
+  source: z.string().min(1, "Source path is required").max(500, "Source path too long"),
+  destination: z.string().min(1, "Destination is required").max(500, "Destination path too long"),
+});
+
+export const trashRestoreSchema = z.object({
+  id: z.string().min(1, "Trash entry ID is required"),
+});
+
+export const gitCommitSchema = z.object({
+  message: z.string().optional(),
+});
+
+export type RelocateMode = "move" | "copy";
+
+export function validateRelocateMode(mode: string): mode is RelocateMode {
+  return ["move", "copy"].includes(mode);
+}
