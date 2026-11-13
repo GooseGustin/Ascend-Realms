@@ -160,24 +160,42 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     await logger.log("info", "Ascend Service stopped");
   };
 
+  // SEC-011: CSP header for all responses
+  const CSP_HEADER = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+  const withCspHeaders = (response: Response): Response => {
+    const headers = new Headers(response.headers);
+    headers.set("content-security-policy", CSP_HEADER);
+    headers.set("x-content-type-options", "nosniff");
+    headers.set("x-frame-options", "DENY");
+    headers.set("referrer-policy", "strict-origin-when-cross-origin");
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  };
+
   try {
     server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: (request) =>
-        handleRequest(request, {
-          config: { ...config, vault },
-          configDir,
-          vault,
-          cacheDirectory,
-          database: database.database,
-          logger,
-          token,
-          startedAt,
-          appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
-          getPort: () => server?.port ?? 0,
-          stop,
-        }),
+      fetch: async (request) =>
+        withCspHeaders(
+          await handleRequest(request, {
+            config: { ...config, vault },
+            configDir,
+            vault,
+            cacheDirectory,
+            database: database.database,
+            logger,
+            token,
+            startedAt,
+            appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
+            getPort: () => server?.port ?? 0,
+            stop,
+          }),
+        ),
       websocket: {
         // @ts-expect-error Bun's WebSocketHandler type doesn't include upgrade but runtime supports it
         upgrade(req) {
