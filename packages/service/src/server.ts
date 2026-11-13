@@ -129,7 +129,10 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const TRASH_PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
   const runTrashPurge = async () => {
     try {
-      const result = await trash.purgeExpired({ vault, cacheDirectory, database: database.database });
+      const result = await trash.purgeExpired(
+        { vault, cacheDirectory, database: database.database },
+        { retentionDays: config.trashRetentionDays ?? 15 },
+      );
       if (result.purged > 0 || result.failed > 0) {
         await logger.log("info", `Trash purge: ${result.purged} purged, ${result.failed} failed`);
       }

@@ -659,7 +659,10 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(await trash.restoreFromTrash({ vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database }, id), {}, request, port);
     }
     if (url.pathname === "/api/trash/purge" && request.method === "POST") {
-      const result = await trash.purgeExpired({ vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database });
+      const result = await trash.purgeExpired(
+        { vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database },
+        { retentionDays: context.config.trashRetentionDays ?? 15 },
+      );
       return sendJson(result, {}, request, port);
     }
 

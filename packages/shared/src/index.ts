@@ -4,6 +4,7 @@ export interface ServiceConfig {
   environment: Environment;
   vault: string;
   portPreferences: number[];
+  trashRetentionDays?: number;
 }
 
 export interface ServiceInfo {
