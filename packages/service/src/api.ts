@@ -92,9 +92,12 @@ function allowedExtensionOrigins(): string[] {
 export function isAllowedOrigin(request: Request, port: number): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
+  const isDev = process.env.ASCEND_ENV === "dev";
   const allowed = [
     `http://127.0.0.1:${port}`,
     `http://localhost:${port}`,
+    // Vite dev server origin (fixed port 5173 in dev mode)
+    ...(isDev ? ["http://127.0.0.1:5173", "http://localhost:5173"] : []),
     ...allowedExtensionOrigins(),
   ];
   return allowed.includes(origin);
