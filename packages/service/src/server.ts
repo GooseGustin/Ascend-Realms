@@ -176,6 +176,9 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     });
   };
 
+  // SEC-012: Bind to loopback only - local-first architecture, no external exposure.
+  // The Service is designed to run on the user's machine only. To expose remotely,
+  // use a reverse proxy (e.g., Tailscale, ngrok, or SSH tunnel) in front.
   try {
     server = Bun.serve({
       hostname: "127.0.0.1",
