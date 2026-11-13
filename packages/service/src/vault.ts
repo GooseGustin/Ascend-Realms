@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { mkdir, readdir, rename, rm, readFile, stat, writeFile } from "node:fs/promises";
 import type { Note, Project, Realm, Task, VaultLayout } from "@ascend/shared";
+import { PALETTES, paletteForName, validateView, sanitizePurpose, type Palette } from "@ascend/shared";
 import { localDateString } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
 import { parseFrontmatter } from "./frontmatter.js";
@@ -233,47 +234,41 @@ export async function listRealms(vault: string): Promise<Realm[]> {
   });
   return realms;
 }
-const realmPalettes = [
-  { name: "Sapphire Blue", accent: "#3b82f6", background: "#1d4475", typography: "sans" },
-  { name: "Emerald Pine", accent: "#10b981", background: "#185c44", typography: "sans" },
-  { name: "Plum Violet", accent: "#a855f7", background: "#4a2162", typography: "serif" },
-  { name: "Amber Bronze", accent: "#f59e0b", background: "#4d2d14", typography: "serif" },
-  { name: "Crimson Rose", accent: "#f43f5e", background: "#5c1d30", typography: "sans" },
-  { name: "Sunset Orange", accent: "#f97316", background: "#572912", typography: "sans" },
-  { name: "Teal Lagoon", accent: "#14b8a6", background: "#144e4b", typography: "mono" },
-  { name: "Electric Indigo", accent: "#6366f1", background: "#2c3072", typography: "sans" },
-  { name: "Cyan Sky", accent: "#06b6d4", background: "#134e5e", typography: "sans" },
-  { name: "Fuchsia Orchid", accent: "#d946ef", background: "#591d63", typography: "serif" },
-  { name: "Lime Citrus", accent: "#84cc16", background: "#3e5114", typography: "mono" },
-  { name: "Ruby Wine", accent: "#e11d48", background: "#5a1728", typography: "serif" },
-] as const;
-
-export function paletteFor(name: string): {
-  background: string;
-  accent: string;
-  typography: string;
-} {
-  let hash = 0;
-  for (const character of name) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
-  return realmPalettes[hash % realmPalettes.length] ?? realmPalettes[0];
+export function paletteFor(name: string): { background: string; accent: string; typography: string } {
+  return paletteForName(name);
 }
 
-export async function createRealm(vault: string, name: string, purpose = ""): Promise<Realm> {
+export interface CreateRealmOptions {
+  view?: { background: string; accent: string; typography?: string };
+}
+
+export async function createRealm(vault: string, name: string, purpose = "", options: CreateRealmOptions = {}): Promise<Realm> {
   const realm = sanitizeName(name);
   const directory = await uniquePath(vault, realm, "");
-  const palette = paletteFor(realm);
+  
+  // Use provided view or derive from name
+  let palette: { background: string; accent: string; typography: string };
+  if (options.view) {
+    validateView(options.view);
+    palette = {
+      background: options.view.background,
+      accent: options.view.accent,
+      typography: options.view.typography ?? "sans",
+    };
+  } else {
+    palette = paletteForName(realm);
+  }
+  
   const number = (await listRealms(vault)).length + 1;
   const trimmedPurpose = purpose.trim();
-  const purposeLine = trimmedPurpose ? `purpose: "${trimmedPurpose.replace(/"/g, "'")}"\n` : "";
-  await writeIfMissing(
-    path.join(directory, ".realm.md"),
-    `---\nrealm: ${realm}\nkind: realm\nnumber: ${number}\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n  - id: task-widget\n    open: true\n  - id: task-pool\n    open: true\n  - id: projects\n    open: true\n  - id: backlinks\n    open: false\n    span: half\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`,
-  );
+  const purposeLine = trimmedPurpose ? "purpose: \"" + sanitizePurpose(trimmedPurpose) + "\"\n" : "";
+  
+  const frontmatter = `---\nrealm: ${realm}\nkind: realm\nnumber: ${number}\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n    span: full\n  - id: task-widget\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\n  - id: projects\n    open: true\n    span: full\n  - id: backlinks\n    open: false\n    span: half\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`;
+  await writeIfMissing(path.join(directory, ".realm.md"), frontmatter);
   await seedNote(path.join(directory, "Tasks.md"), "- [ ] Add tasks here.\n");
   await mkdir(path.join(directory, "Projects"), { recursive: true });
   return { path: relativePath(vault, directory), name: realm, config: {} };
-}
-export async function createProject(
+}export async function createProject(
   vault: string,
   realmName: string,
   name: string,
