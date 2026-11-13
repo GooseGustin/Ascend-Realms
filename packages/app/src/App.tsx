@@ -164,6 +164,9 @@ export function App() {
       setLoading(true);
       setError(null);
       try {
+        // First, do handshake to get auth token
+        await api.handshake();
+        
         const [bootstrap, statusData, gitStatusData] = await Promise.all([
           api.bootstrap(),
           api.status(),

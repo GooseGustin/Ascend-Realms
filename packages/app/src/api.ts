@@ -12,10 +12,29 @@ export class ApiError extends Error {
   }
 }
 
+let authToken: string | null = null;
+
+function setAuthToken(token: string) {
+  authToken = token;
+}
+
+function getAuthHeaders(): HeadersInit {
+  const headers: Record<string, string> = {};
+  if (authToken) {
+    headers["x-ascend-token"] = authToken;
+  }
+  return headers;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body !== undefined && !headers.has("content-type")) {
     headers.set("content-type", "application/json");
+  }
+  // Add auth token to all requests
+  const authHeaders = getAuthHeaders();
+  for (const [key, value] of Object.entries(authHeaders)) {
+    headers.set(key, value);
   }
   const response = await fetch(path, {
     ...init,
@@ -40,11 +59,16 @@ function withRealm(path: string, realm: string): string {
 }
 
 export const api = {
-  handshake: () =>
-    request<{ ok: true; port: number; vault: string; environment: "development" | "production" }>(
+  handshake: async () => {
+    const result = await request<{ ok: true; token?: string; port: number; vault: string; environment: "development" | "production" }>(
       "/api/handshake",
       { method: "POST" },
-    ),
+    );
+    if (result.token) {
+      setAuthToken(result.token);
+    }
+    return result;
+  },
   bootstrap: () =>
     request<{ ok: true; vault: string; realms: Realm[]; files: string[]; inboxCount: number }>(
       "/api/bootstrap",
