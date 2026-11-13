@@ -18,6 +18,8 @@ import { isDotfileNote, RealmTabs, Widget, widgetsFor, type Span } from "./layou
 import { NoteTabs, type NoteView } from "./notes/NoteTabs";
 import type { LinkTarget } from "./decorations";
 import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
+import { TaskWidget } from "./tasks/TaskWidget";
+import { CaptureOverlay } from "./tasks/CaptureOverlay";
 import { FileExplorer } from "./explorer/FileExplorer";
 import {
   DestinationPicker,
@@ -78,6 +80,11 @@ export function App() {
   const [backlinks, setBacklinks] = useState<
     { path: string; title: string; blockId?: string; blockText?: string; raw: string }[]
   >([]);
+  /** Capture overlay state */
+  const [showCapture, setShowCapture] = useState(false);
+  /** Last task destination for the TaskWidget (session memory) */
+  const [lastTaskDest, setLastTaskDest] = useState<string>("");
+
   /** What is on disk for the open note, so a draft can be told apart from it. */
   const savedContent = useRef<{ path: string | null; content: string }>({
     path: null,
@@ -642,6 +649,20 @@ export function App() {
             />
           </Widget>
         );
+      case "task-widget":
+        return (
+          <Widget key={id} title="Tasks" span={span} defaultOpen={open}>
+            <TaskWidget
+              realms={realms}
+              projects={projects}
+              selectedRealm={selectedRealm}
+              onTaskCreated={() => {
+                setLastTaskDest("");
+                refreshTasks(selectedRealm);
+              }}
+            />
+          </Widget>
+        );
       default:
         return null;
     }
@@ -681,6 +702,17 @@ export function App() {
           realms={realms.map((item) => item.path)}
           onCancel={() => setRelocating(null)}
           onConfirm={(destination) => relocate(relocating.mode, relocating.source, destination)}
+        />
+      )}
+
+      {showCapture && (
+        <CaptureOverlay
+          isOpen={showCapture}
+          onClose={() => setShowCapture(false)}
+          realms={realms}
+          projects={projects}
+          selectedRealm={selectedRealm}
+          onTaskCreated={() => refreshTasks(selectedRealm)}
         />
       )}
 
@@ -728,7 +760,11 @@ export function App() {
         )}
       </div>
 
-      <Rail open={panel} onToggle={(id) => setPanel((current) => (current === id ? null : id))} />
+      <Rail
+        open={panel}
+        onToggle={(id) => setPanel((current) => (current === id ? null : id))}
+        onOpenCapture={() => setShowCapture(true)}
+      />
 
       <div
         className={`service-dot ${status.ok ? "ok" : ""}`}

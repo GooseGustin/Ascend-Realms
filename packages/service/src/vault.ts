@@ -434,17 +434,116 @@ export async function listTasks(
   await walk(root);
   return tasks;
 }
+export interface CreateTaskOptions {
+  heading?: string;
+  isTaken?: (id: string) => boolean;
+}
+
+/**
+ * Generate a unique block ID (^ + 6 base36 chars) that isn't already taken.
+ */
+async function generateUniqueBlockId(isTaken?: (id: string) => boolean): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const blockId = randomUUID().replace(/-/g, "").slice(0, 6).toLowerCase();
+    if (!isTaken || !isTaken(blockId)) {
+      return blockId;
+    }
+  }
+  // Fallback: use timestamp-based ID if all random attempts collide
+  return Date.now().toString(36).padStart(6, "0").slice(-6);
+}
+
+/**
+ * Insert a task line into the content under a specific heading.
+ * If heading is provided, insert at the END OF THAT SECTION (before the next heading
+ * of the same or higher level, after the last non-blank line of the section).
+ * If heading is missing or not found, append "## Tasks\n" then the task at end of file.
+ */
+function insertTaskUnderHeading(
+  content: string,
+  heading: string,
+  line: string,
+): string {
+  const lines = content.split(/\r?\n/);
+  const headingPattern = new RegExp(`^#{1,6}\\s+${heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i");
+  
+  let headingIndex = -1;
+  let headingLevel = 0;
+  
+  // Find the heading
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line) continue;
+    const match = line.match(/^(#{1,6})\s+/);
+    if (match) {
+      if (headingPattern.test(line)) {
+        headingIndex = i;
+        headingLevel = match[1]?.length ?? 0;
+        break;
+      }
+    }
+  }
+  
+  if (headingIndex === -1) {
+    // Heading not found - append heading and task at end
+    const hasContent = content.trim().length > 0;
+    const separator = hasContent && !content.endsWith("\n") ? "\n\n" : "\n";
+    return `${content}${separator}## ${heading}\n${line}`;
+  }
+  
+  // Find the end of the section (next heading of same or higher level)
+  let insertAt = lines.length;
+  for (let i = headingIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line) continue;
+    const match = line.match(/^(#{1,6})\s+/);
+    if (match && match[1]) {
+      if (match[1].length <= headingLevel) {
+        insertAt = i;
+        break;
+      }
+    }
+  }
+  
+  // Find the last non-blank line in the section
+  let lastNonBlank = insertAt - 1;
+  while (lastNonBlank > headingIndex) {
+    const line = lines[lastNonBlank];
+    if (!line || line.trim() !== "") break;
+    lastNonBlank -= 1;
+  }
+  
+  // Insert after the last non-blank line
+  const newLines = [
+    ...lines.slice(0, lastNonBlank + 1),
+    line,
+    ...lines.slice(lastNonBlank + 1),
+  ];
+  
+  return newLines.join("\n");
+}
+
 export async function createTask(
   vault: string,
   relativePathValue: string,
   text: string,
+  options: CreateTaskOptions = {},
 ): Promise<Task> {
   const filePath = resolveInside(vault, relativePathValue);
   await mkdir(path.dirname(filePath), { recursive: true });
   const existing = (await readFile(filePath, "utf8").catch(() => "")) || ensureNoteIdentity("");
-  const blockId = randomUUID().replace(/-/g, "").slice(0, 6).toLowerCase();
+  
+  // Generate unique block ID
+  const blockId = await generateUniqueBlockId(options.isTaken);
   const line = `- [ ] ${text.trim()} ^${blockId}\n`;
-  const final = existing.endsWith("\n") ? `${existing}${line}` : `${existing}\n${line}`;
+  
+  let final: string;
+  if (options.heading) {
+    final = insertTaskUnderHeading(existing, options.heading, line);
+  } else {
+    final = existing.endsWith("\n") ? `${existing}${line}` : `${existing}\n${line}`;
+  }
+  
   await writeFile(filePath, final, "utf8");
   const tasks = await listTasks(vault, path.dirname(filePath));
   return (

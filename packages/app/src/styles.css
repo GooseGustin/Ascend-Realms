@@ -342,7 +342,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   transition: background .3s ease;
 }
 .page-inner {
-  max-width: 64rem;
+  max-width: 80rem;
   margin: 0 auto;
   padding: 24px 24px 64px;
   display: grid;

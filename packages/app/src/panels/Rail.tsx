@@ -6,6 +6,7 @@ import {
   Eye,
   FolderPlus,
   Inbox,
+  Plus,
   Search,
   Timer,
 } from "lucide-react";
@@ -40,10 +41,12 @@ export function Rail({
   open,
   badge,
   onToggle,
+  onOpenCapture,
 }: {
   open: PanelId | null;
   badge?: Partial<Record<PanelId, number>>;
   onToggle: (id: PanelId) => void;
+  onOpenCapture?: () => void;
 }) {
   // With a panel open the rail steps aside rather than floating over it; the
   // panel is the thing being used at that moment.
@@ -111,6 +114,18 @@ export function Rail({
           </button>
         );
       })}
+
+      {onOpenCapture && (
+        <button
+          onClick={onOpenCapture}
+          title="Capture task"
+          aria-label="Capture task"
+          type="button"
+          className="relative w-9 h-9 rounded-full grid place-items-center cursor-pointer transition-colors text-[var(--ink-dim)] hover:text-[var(--accent)] hover:bg-[var(--page-2)]"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+      )}
     </div>
   );
 }

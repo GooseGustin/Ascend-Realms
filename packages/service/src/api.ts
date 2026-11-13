@@ -10,6 +10,7 @@ import {
   createProject,
   createRealm,
   createTask,
+  type CreateTaskOptions,
   deleteNote,
   listMarkdownFiles,
   readNote,
@@ -27,6 +28,7 @@ import {
   queryProjects,
   queryRealms,
   queryTasks,
+  queryTasksByBlockId,
   reindexNote,
   queryBacklinkDetail,
   queryBlocks,
@@ -515,9 +517,31 @@ export async function handleRequest(request: Request, context: RequestContext): 
       );
     }
     if (url.pathname === "/api/tasks" && request.method === "POST") {
-      const body = await readBody<{ path?: string; text: string }>(request);
+      const body = await readBody<{ path?: string; text: string; heading?: string }>(request);
       const destination = body.path ?? `${realmForRequest(url, "Core")}/Tasks.md`;
-      const task = await createTask(context.vault, destination, body.text);
+      
+      // Validate destination path: only <Realm>/Tasks.md or <Realm>/Projects/<Name>/index.md
+      const destParts = destination.split("/");
+      const currentRealm = realmForRequest(url, "Core");
+      const destRealm = destParts[0] ?? "";
+      if (destParts.length < 2 || (destRealm !== currentRealm && !context.vault.includes(destRealm))) {
+        return sendJson({ ok: false, message: "Invalid destination: must be within a Realm" }, { status: 400 }, request, port);
+      }
+      
+      // Check if it's a project index.md (direct child project)
+      let heading = body.heading;
+      if (destParts.length === 4 && destParts[1] === "Projects" && destParts[3] === "index.md") {
+        heading = heading ?? "Tasks";
+      } else if (destParts.length === 2 && destParts[1] === "Tasks.md") {
+        heading = heading ?? "Tasks";
+      } else {
+        return sendJson({ ok: false, message: "Invalid destination: must be <Realm>/Tasks.md or <Realm>/Projects/<Name>/index.md" }, { status: 400 }, request, port);
+      }
+      
+      // isTaken from indexer's block lookup
+      const isTaken = (id: string) => queryTasksByBlockId(context.database, id).length > 0;
+      const options: CreateTaskOptions = { heading, isTaken };
+      const task = await createTask(context.vault, destination, body.text, options);
       await reindexNote(context.database, context.vault, destination);
       return sendJson(task, {}, request, port);
     }

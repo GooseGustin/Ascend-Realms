@@ -79,10 +79,10 @@ export const api = {
   deleteNote: (path: string) =>
     request<{ ok: true }>(`/api/notes/${encodeURIComponent(path)}`, { method: "DELETE" }),
   tasks: (realm: string) => request<{ tasks: Task[] }>(withRealm("/api/tasks", realm)),
-  createTask: (path: string, text: string) =>
+  createTask: (path: string, text: string, heading?: string) =>
     request<Task>("/api/tasks", {
       method: "POST",
-      body: JSON.stringify({ path, text }),
+      body: JSON.stringify({ path, text, heading }),
     }),
   updateTask: (task: Task, done: boolean) => {
     const body: { path: string; line: number; blockId?: string; done: boolean } = {
