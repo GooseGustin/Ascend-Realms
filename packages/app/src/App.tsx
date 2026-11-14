@@ -722,7 +722,7 @@ export function App() {
         />
       )}
 
-      <div className="workspace">
+      <div className="workspace" style={{ gridTemplateColumns: sidebarCollapsed ? "minmax(0, 1fr)" : "236px minmax(0, 1fr)" }}>
         {!sidebarCollapsed && (
           <FileExplorer
             realm={selectedRealm}
@@ -752,7 +752,7 @@ export function App() {
         >
           <ChevronLeft className={`w-5 h-5 text-[var(--ink-dim)] transition-transform ${sidebarCollapsed ? "rotate-180" : ""}`} />
         </button>
-        <main className={`page ${sidebarCollapsed ? "ml-0" : "ml-[236px]"}`}>
+        <main className="page">
           {error && (
             <div className="error-banner">
               {error}
