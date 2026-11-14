@@ -77,19 +77,23 @@ export function NotesWidget({
       <div className="note-paper">
         {view === "raw" ? (
           <>
-            <Properties content={draft} />
+            {/* In raw view, the editor shows frontmatter directly; Properties only in preview */}
             <NoteEditor
               content={draft}
               onChange={onChange}
               onAction={onAction}
               onFollow={onFollow}
               highlightLine={highlightLine}
+              readOnly={false}
             />
           </>
         ) : (
           // The preview is read-only, and `renderMarkdown` escapes everything
           // before adding any markup — the vault holds captured web content too.
-          <div className="note-preview" dangerouslySetInnerHTML={{ __html: preview }} />
+          <>
+            <Properties content={draft} />
+            <div className="note-preview" dangerouslySetInnerHTML={{ __html: preview }} />
+          </>
         )}
       </div>
     </>

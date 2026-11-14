@@ -29,6 +29,7 @@ import {
 import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
 import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
+import { ChevronLeft } from "lucide-react";
 
 import { GitConsentPanel } from "./GitConsent";
 import type { GitStatus } from "@ascend/shared";
@@ -80,6 +81,8 @@ export function App() {
   const [backlinks, setBacklinks] = useState<
     { path: string; title: string; blockId?: string; blockText?: string; raw: string }[]
   >([]);
+  /** Left sidebar collapsed state */
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   /** Capture overlay state */
   const [showCapture, setShowCapture] = useState(false);
   /** Last task destination for the TaskWidget (session memory) */
@@ -720,20 +723,36 @@ export function App() {
       )}
 
       <div className="workspace">
-        <FileExplorer
-          realm={selectedRealm}
-          purpose={typeof realm?.config.purpose === "string" ? realm.config.purpose : undefined}
-          files={files}
-          selected={selectedPath}
-          inboxCount={inboxCount}
-          loading={loading}
-          onSelect={(path) => void openNote(path)}
-          onNewNote={createNote}
-          onNewFolder={createFolder}
-          onRelocate={(mode, source) => setRelocating({ mode, source })}
-        />
-
-        <main className="page">
+        {!sidebarCollapsed && (
+          <FileExplorer
+            realm={selectedRealm}
+            purpose={typeof realm?.config.purpose === "string" ? realm.config.purpose : undefined}
+            files={files}
+            selected={selectedPath}
+            inboxCount={inboxCount}
+            loading={loading}
+            onSelect={(path) => void openNote(path)}
+            onNewNote={createNote}
+            onNewFolder={createFolder}
+            onRelocate={(mode, source) => setRelocating({ mode, source })}
+            onDelete={(source) =>
+              void guard(async () => {
+                await api.deleteNote(source);
+                await load(selectedRealm, selectedPath);
+              }, "Unable to delete note")
+            }
+          />
+        )}
+        <button
+          onClick={() => setSidebarCollapsed((v) => !v)}
+          className={`fixed left-0 top-1/2 -translate-y-1/2 z-30 w-8 h-20 rounded-r-lg border border-[var(--ink-line)] bg-[var(--page)] flex items-center justify-center cursor-pointer transition-all hover:bg-[var(--page-2)] ${sidebarCollapsed ? "translate-x-0" : "-translate-x-full"}`}
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          type="button"
+        >
+          <ChevronLeft className={`w-5 h-5 text-[var(--ink-dim)] transition-transform ${sidebarCollapsed ? "rotate-180" : ""}`} />
+        </button>
+        <main className={`page ${sidebarCollapsed ? "ml-0" : "ml-[236px]"}`}>
           {error && (
             <div className="error-banner">
               {error}

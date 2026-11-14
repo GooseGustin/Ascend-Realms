@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Target,
+  Trash2,
   User,
 } from "lucide-react";
 import { InlineNameInput } from "./InlineNameInput";
@@ -63,9 +64,11 @@ const STANDING_FILES = new Set(STANDING_CONTEXT.map((entry) => `Core/${entry.fil
 function Overflow({
   target,
   onRelocate,
+  onDelete,
 }: {
   target: string;
   onRelocate: (mode: RelocateMode, source: string) => void;
+  onDelete: (source: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const holder = useRef<HTMLSpanElement>(null);
@@ -91,6 +94,11 @@ function Overflow({
     onRelocate(mode, target);
   };
 
+  const handleDelete = () => {
+    setOpen(false);
+    onDelete(target);
+  };
+
   return (
     <span className="overflow" ref={holder}>
       <button
@@ -114,6 +122,15 @@ function Overflow({
           </button>
           <button role="menuitem" onClick={() => choose("copy")} type="button">
             <Copy className="w-3.5 h-3.5" /> Copy to…
+          </button>
+          <hr className="border-[var(--ink-line)] my-0.5" />
+          <button
+            role="menuitem"
+            onClick={handleDelete}
+            type="button"
+            className="text-red-500 hover:bg-red-500/10"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Delete
           </button>
         </div>
       )}
@@ -231,6 +248,7 @@ function Branch({
   onNewNote,
   onNewFolder,
   onRelocate,
+  onDelete,
   creatingNoteIn,
   creatingFolderIn,
   handleNoteCreated,
@@ -244,6 +262,7 @@ function Branch({
   onNewNote: (folder: string, name: string) => void;
   onNewFolder: (folder: string, name: string) => void;
   onRelocate: (mode: RelocateMode, source: string) => void;
+  onDelete: (source: string) => void;
   creatingNoteIn: string | null;
   creatingFolderIn: string | null;
   handleNoteCreated: (folder: string, name: string) => void;
@@ -261,18 +280,17 @@ function Branch({
         text={label(node.name)}
         active={selected === node.path}
         onClick={() => onSelect(node.path)}
-        action={<Overflow target={node.path} onRelocate={onRelocate} />}
+        action={<Overflow target={node.path} onRelocate={onRelocate} onDelete={onDelete} />}
       />
     );
   }
 
   const handleCreateNote = (folder: string) => {
-    // This will be handled by the parent FileExplorer component
-    // We pass the handler through props
+    onNewNote(folder, "");
   };
 
   const handleCreateFolder = (folder: string) => {
-    // This will be handled by the parent FileExplorer component
+    onNewFolder(folder, "");
   };
 
   return (
@@ -322,7 +340,7 @@ function Branch({
             >
               <FolderPlus className="w-3 h-3" />
             </button>
-            <Overflow target={node.path} onRelocate={onRelocate} />
+            <Overflow target={node.path} onRelocate={onRelocate} onDelete={onDelete} />
           </>
         }
       />
@@ -353,6 +371,7 @@ function Branch({
             onNewNote={onNewNote}
             onNewFolder={onNewFolder}
             onRelocate={onRelocate}
+            onDelete={onDelete}
             creatingNoteIn={creatingNoteIn}
             creatingFolderIn={creatingFolderIn}
             handleNoteCreated={handleNoteCreated}
@@ -477,6 +496,7 @@ export function FileExplorer({
   onNewNote,
   onNewFolder,
   onRelocate,
+  onDelete,
 }: {
   realm: string;
   purpose?: string | undefined;
@@ -488,6 +508,7 @@ export function FileExplorer({
   onNewNote: (folder: string, name: string) => void;
   onNewFolder: (folder: string, name: string) => void;
   onRelocate: (mode: RelocateMode, source: string) => void;
+  onDelete: (source: string) => void;
 }) {
   const tree = useMemo(() => buildTree(files, realm), [files, realm]);
   const isCore = realm === "Core";
@@ -629,6 +650,7 @@ export function FileExplorer({
               onNewNote={onNewNote}
               onNewFolder={onNewFolder}
               onRelocate={onRelocate}
+              onDelete={onDelete}
               creatingNoteIn={creatingNoteIn}
               creatingFolderIn={creatingFolderIn}
               handleNoteCreated={handleNoteCreated}
