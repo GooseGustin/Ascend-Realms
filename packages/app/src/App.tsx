@@ -722,7 +722,7 @@ export function App() {
         />
       )}
 
-      <div className="workspace" style={{ gridTemplateColumns: sidebarCollapsed ? "minmax(0, 1fr)" : "236px minmax(0, 1fr)" }}>
+      <div className="workspace" style={{ gridTemplateColumns: `${sidebarCollapsed ? "auto" : "236px"} minmax(0, 1fr)${panel ? " 340px" : ""}` }}>
         {!sidebarCollapsed && (
           <FileExplorer
             realm={selectedRealm}
