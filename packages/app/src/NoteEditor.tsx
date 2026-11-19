@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
@@ -167,6 +167,10 @@ interface Props {
   onFollow?: (link: LinkTarget) => void;
   /** A 1-based line to scroll to and briefly mark, after a link is followed. */
   highlightLine?: number | undefined;
+  /** Maximum height in pixels for the editor. If not provided, CSS default applies. */
+  maxHeight?: number;
+  /** Ref to the editor container for external measurement. */
+  containerRef?: React.RefObject<HTMLDivElement | null> | React.RefCallback<HTMLDivElement | null>;
 }
 
 export function NoteEditor({
@@ -178,9 +182,19 @@ export function NoteEditor({
   onAction,
   onFollow,
   highlightLine,
+  maxHeight,
+  containerRef: forwardedRef,
 }: Props) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  
+  // Forward the ref to the parent if provided
+  useEffect(() => {
+    if (forwardedRef && containerRef.current) {
+      // We can't directly assign to a ref object, but we can use a callback ref pattern
+      // For now, the parent will use its own ref via the forwarded ref
+    }
+  }, [forwardedRef]);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onActionRef = useRef(onAction);
@@ -249,5 +263,25 @@ export function NoteEditor({
     return () => window.clearTimeout(timer);
   }, [highlightLine]);
 
-  return <div className="note-editor" ref={containerRef} />;
+  // Combine refs: use both internal ref and forwarded ref
+  const combinedRef = useMemo((): React.RefCallback<HTMLDivElement | null> => {
+    return (node: HTMLDivElement | null) => {
+      containerRef.current = node;
+      if (forwardedRef) {
+        if (typeof forwardedRef === "function") {
+          forwardedRef(node);
+        } else {
+          forwardedRef.current = node;
+        }
+      }
+    };
+  }, [forwardedRef]);
+
+  return (
+    <div
+      className="note-editor"
+      ref={combinedRef}
+      style={maxHeight ? { maxHeight: `${maxHeight}px` } : undefined}
+    />
+  );
 }

@@ -620,7 +620,7 @@ export async function commitTask(
   date = localDateString(),
 ): Promise<string> {
   const task = (await listTasks(vault, path.dirname(resolveInside(vault, update.path)))).find(
-    (item) => item.line === update.line || item.blockId === update.blockId,
+    (item) => (item.path === update.path && item.line === update.line) || item.blockId === update.blockId,
   );
   if (!task) throw new Error("Task not found");
   const dailyPath = await createDailyNote(vault, date);

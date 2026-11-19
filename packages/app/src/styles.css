@@ -115,7 +115,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
    padding box and the body below it starts at the status row. */
 .note-tabbar {
   display: flex; align-items: center; gap: 8px;
-  margin: -14px -16px 0;
+  margin: -10px -12px 0;
   padding: 6px 10px 0 10px;
   border-bottom: 1px solid var(--line);
 }
@@ -342,12 +342,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   transition: background .3s ease;
 }
 .page-inner {
-  max-width: 80rem;
-  margin: 0 auto;
-  padding: 24px 24px 64px;
+  max-width: none;
+  margin: 0 8px;
+  padding: 12px 0 32px 0;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 24px;
+  gap: 12px;
   align-content: start;
 }
 
@@ -356,7 +356,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   color: var(--text);
-  padding: 14px 16px;
+  padding: 10px 12px;
   min-width: 0;
   box-shadow: 0 1px 2px rgb(0 0 0 / .18), 0 8px 24px rgb(0 0 0 / .12);
 }
@@ -367,14 +367,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 }
 .widget-head-actions { display: flex; align-items: center; gap: 10px; }
 .widget.collapsed .widget-head { align-items: center; }
-.widget-body { margin-top: 12px; }
+.widget-body { margin-top: 8px; }
 /* A headless widget's own header already carries the spacing. */
 .widget.headless > .widget-body { margin-top: 0; }
 
 /* The status row: path on the left, measurements and the view toggle right. */
 .note-status {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin: 0 -16px; padding: 7px 16px;
+  margin: 0 -12px; padding: 7px 12px;
   border-bottom: 1px solid var(--line);
   font-size: 11px; color: var(--text-dim);
 }
@@ -400,7 +400,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 }
 .view-toggle button.active { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
 
-.note-paper { background: var(--bg); margin: 0 -16px -14px; padding: 0 16px 14px; }
+.note-paper { background: var(--bg); margin: 0 -12px -10px; padding: 0 12px 10px; }
 .note-preview { padding: 18px 6px; font-size: 14px; line-height: 1.7; color: var(--text); }
 .note-preview h1 { font-size: 1.6em; font-weight: 700; color: var(--accent); margin: .6em 0 .4em; }
 .note-preview h2 { font-size: 1.3em; font-weight: 700; margin: .9em 0 .35em; }
@@ -420,6 +420,37 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .note-preview th, .note-preview td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; }
 .note-preview hr { border: none; border-top: 1px solid var(--line); margin: 1.1em 0; }
 .note-preview img { max-width: 100%; }
+
+/* Created date at bottom of note widget */
+.note-created-date {
+  margin: 6px -12px -6px;
+  padding: 4px 12px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--text-dim);
+  text-align: right;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+/* Tag pills in Properties component */
+.note-paper .tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.note-paper .tag-pill .tag-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--accent);
+}
+
 .collapse {
   border: none; background: none; color: var(--text-dim);
   cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px;

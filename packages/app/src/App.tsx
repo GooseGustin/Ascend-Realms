@@ -78,6 +78,45 @@ export function App() {
   const [relocating, setRelocating] = useState<RelocateRequest | null>(null);
   /** The line to mark after following a link into a note. */
   const [highlightLine, setHighlightLine] = useState<number | undefined>(undefined);
+
+  // New note/folder modal state
+  const [creatingNote, setCreatingNote] = useState<{ folder: string } | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState<{ folder: string } | null>(null);
+  const [newItemName, setNewItemName] = useState("");
+
+  const handleCreateNoteModal = (folder: string) => {
+    setNewItemName("");
+    setCreatingNote({ folder });
+  };
+
+  const handleCreateFolderModal = (folder: string) => {
+    setNewItemName("");
+    setCreatingFolder({ folder });
+  };
+
+  const handleNewItemSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = newItemName.trim();
+    if (!trimmed) return;
+    const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled";
+
+    if (creatingNote) {
+      const path = `${creatingNote.folder}/${slug}.md`;
+      await createNote(creatingNote.folder, path);
+      setCreatingNote(null);
+    } else if (creatingFolder) {
+      // Folders are created implicitly - just close modal
+      setCreatingFolder(null);
+    }
+    setNewItemName("");
+  };
+
+  const handleNewItemCancel = () => {
+    setCreatingNote(null);
+    setCreatingFolder(null);
+    setNewItemName("");
+  };
+
   const [backlinks, setBacklinks] = useState<
     { path: string; title: string; blockId?: string; blockText?: string; raw: string }[]
   >([]);
@@ -294,6 +333,12 @@ export function App() {
     setYesterday(yesterdayData.tasks);
   }, []);
 
+  const refreshFiles = useCallback(async () => {
+    const bootstrap = await api.bootstrap();
+    setFiles(bootstrap.files);
+    setInboxCount(bootstrap.inboxCount ?? 0);
+  }, []);
+
   const guard = async (work: () => Promise<void>, message: string) => {
     setError(null);
     try {
@@ -370,36 +415,35 @@ export function App() {
     }, "Unable to create Realm");
   };
 
-  const createNote = (folder: string = selectedRealm) =>
+  // createNote receives the full path (already constructed by FileExplorer)
+  // No window.prompt - the name was entered via InlineNameInput in the explorer
+  // Can also be called with no arguments (empty state) or just folder (note tabs)
+  const createNote = (folder?: string, fullPath?: string) =>
     void guard(async () => {
-      const title = window.prompt(`New note in ${folder}/`);
-      const trimmed = title?.trim();
-      if (!trimmed) return;
-      // The folder a note lands in is the folder the user asked from, which is
-      // also how folders come into being: a Markdown vault has no empty ones.
-      const slug =
-        trimmed
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, "") || "untitled";
-      const created = await api.createNote(selectedRealm, trimmed, `${folder}/${slug}.md`);
+      const targetFolder = folder ?? selectedRealm;
+      let path = fullPath;
+      if (!path) {
+        // Called from empty state or note tabs - need to prompt for name
+        // This shouldn't happen with the new InlineNameInput flow, but handle gracefully
+        const title = window.prompt(`New note in ${targetFolder}/`);
+        const trimmed = title?.trim();
+        if (!trimmed) return;
+        const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled";
+        path = `${targetFolder}/${slug}.md`;
+      }
+      // Extract title from path for the note content
+      const title = path.split("/").pop()?.replace(/\.md$/, "") || "Untitled";
+      const created = await api.createNote(selectedRealm, title, path);
       await load(selectedRealm, created.path);
     }, "Unable to create note");
 
-  const createFolder = (parent: string = selectedRealm) =>
+  // createFolder: in a Markdown vault, folders exist only by virtue of containing notes.
+  // Regular folders/subfolders do NOT get an index.md - only Projects do.
+  // This function is kept for API compatibility but does nothing (folder is created implicitly).
+  const createFolder = (_folder: string) =>
     void guard(async () => {
-      const name = window.prompt(`New folder in ${parent}/`);
-      const trimmed = name?.trim();
-      if (!trimmed) return;
-      const slug =
-        trimmed
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, "") || "untitled";
-      // A Markdown vault has no empty folders, so the folder is created by
-      // creating its index note — the same shape ADR-0021 gives a project.
-      const created = await api.createNote(selectedRealm, trimmed, `${parent}/${slug}/index.md`);
-      await load(selectedRealm, created.path);
+      // No-op: folders are created implicitly when notes are added to them.
+      // Projects (which get index.md) are created via the + Project button.
     }, "Unable to create folder");
 
   /**
@@ -578,19 +622,19 @@ export function App() {
               onCommit={(task) =>
                 void guard(async () => {
                   await api.commitTask(task);
-                  await refreshTasks(selectedRealm);
+                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
                 }, "Unable to commit task")
               }
               onToggle={(task, done) =>
                 void guard(async () => {
                   await api.updateTask(task, done);
-                  await refreshTasks(selectedRealm);
+                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
                 }, "Unable to update task")
               }
               onRemove={(task) =>
                 void guard(async () => {
                   await api.removeTask(task);
-                  await refreshTasks(selectedRealm);
+                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
                 }, "Unable to remove task")
               }
             />
@@ -622,7 +666,7 @@ export function App() {
               onComplete={(task) =>
                 void guard(async () => {
                   await api.updateTask(task, true);
-                  await refreshTasks(selectedRealm);
+                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
                 }, "Unable to complete task")
               }
               onCarry={(task) =>
@@ -634,13 +678,13 @@ export function App() {
               onDefer={(task) =>
                 void guard(async () => {
                   await api.deferTask(task);
-                  await refreshTasks(selectedRealm);
+                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
                 }, "Unable to defer task")
               }
               onRemove={(task) =>
                 void guard(async () => {
                   await api.removeTask(task);
-                  await refreshTasks(selectedRealm);
+                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
                 }, "Unable to remove task")
               }
               onCarryAll={() =>
@@ -664,7 +708,7 @@ export function App() {
               selectedRealm={selectedRealm}
               onTaskCreated={() => {
                 setLastTaskDest("");
-                refreshTasks(selectedRealm);
+                Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
               }}
             />
           </Widget>
@@ -718,7 +762,7 @@ export function App() {
           realms={realms}
           projects={projects}
           selectedRealm={selectedRealm}
-          onTaskCreated={() => refreshTasks(selectedRealm)}
+          onTaskCreated={() => Promise.all([refreshTasks(selectedRealm), refreshFiles()])}
         />
       )}
 
@@ -732,13 +776,13 @@ export function App() {
             inboxCount={inboxCount}
             loading={loading}
             onSelect={(path) => void openNote(path)}
-            onNewNote={createNote}
-            onNewFolder={createFolder}
+            onNewNote={handleCreateNoteModal}
+            onNewFolder={handleCreateFolderModal}
             onRelocate={(mode, source) => setRelocating({ mode, source })}
             onDelete={(source) =>
               void guard(async () => {
                 await api.deleteNote(source);
-                await load(selectedRealm, selectedPath);
+                await Promise.all([load(selectedRealm, selectedPath), refreshFiles()]);
               }, "Unable to delete note")
             }
           />
@@ -835,6 +879,49 @@ export function App() {
           </form>
         </div>
       )}
+
+      {creatingNote && (
+        <div className="overlay" role="dialog" aria-modal="true" aria-label="New note">
+          <form className="overlay-card" onSubmit={handleNewItemSubmit}>
+            <h2>New note</h2>
+            <p className="muted">Create a new note in {creatingNote.folder}/</p>
+            <label htmlFor="new-note-name">Name</label>
+            <input
+              id="new-note-name"
+              autoFocus
+              value={newItemName}
+              onChange={(event) => setNewItemName(event.target.value)}
+              placeholder="Meeting notes, Research, Ideas…"
+            />
+            <div className="overlay-actions">
+              <button className="ghost-button" onClick={handleNewItemCancel} type="button">Cancel</button>
+              <button className="primary-button" type="submit">Create note</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {creatingFolder && (
+        <div className="overlay" role="dialog" aria-modal="true" aria-label="New folder">
+          <form className="overlay-card" onSubmit={handleNewItemSubmit}>
+            <h2>New folder</h2>
+            <p className="muted">Create a new folder in {creatingFolder.folder}/</p>
+            <label htmlFor="new-folder-name">Name</label>
+            <input
+              id="new-folder-name"
+              autoFocus
+              value={newItemName}
+              onChange={(event) => setNewItemName(event.target.value)}
+              placeholder="Project name, Topic, Area…"
+            />
+            <div className="overlay-actions">
+              <button className="ghost-button" onClick={handleNewItemCancel} type="button">Cancel</button>
+              <button className="primary-button" type="submit">Create folder</button>
+            </div>
+          </form>
+        </div>
+      )}
+
     </div>
   );
 }

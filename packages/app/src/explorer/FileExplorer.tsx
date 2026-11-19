@@ -18,6 +18,7 @@ import {
   Target,
   Trash2,
   User,
+  X,
 } from "lucide-react";
 import { InlineNameInput } from "./InlineNameInput";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -249,25 +250,17 @@ function Branch({
   onNewFolder,
   onRelocate,
   onDelete,
-  creatingNoteIn,
-  creatingFolderIn,
-  handleNoteCreated,
-  handleFolderCreated,
-  handleCreateCancelled,
+
 }: {
   node: ExplorerNode;
   depth: number;
   selected: string | null;
   onSelect: (path: string) => void;
-  onNewNote: (folder: string, name: string) => void;
-  onNewFolder: (folder: string, name: string) => void;
+  onNewNote: (folder: string) => void;
+  onNewFolder: (folder: string) => void;
   onRelocate: (mode: RelocateMode, source: string) => void;
   onDelete: (source: string) => void;
-  creatingNoteIn: string | null;
-  creatingFolderIn: string | null;
-  handleNoteCreated: (folder: string, name: string) => void;
-  handleFolderCreated: (folder: string, name: string) => void;
-  handleCreateCancelled: () => void;
+
 }) {
   const [open, setOpen] = useState(true);
   const isFolder = node.children.length > 0;
@@ -284,14 +277,6 @@ function Branch({
       />
     );
   }
-
-  const handleCreateNote = (folder: string) => {
-    onNewNote(folder, "");
-  };
-
-  const handleCreateFolder = (folder: string) => {
-    onNewFolder(folder, "");
-  };
 
   return (
     <div>
@@ -319,7 +304,7 @@ function Branch({
             <button
               onClick={(event) => {
                 event.stopPropagation();
-                handleCreateNote(node.path);
+                onNewNote(node.path);
               }}
               title={`New note in ${node.name}/`}
               aria-label={`New note in ${node.name}`}
@@ -331,7 +316,7 @@ function Branch({
             <button
               onClick={(event) => {
                 event.stopPropagation();
-                handleCreateFolder(node.path);
+                onNewFolder(node.path);
               }}
               title={`New folder in ${node.name}/`}
               aria-label={`New folder in ${node.name}`}
@@ -344,22 +329,6 @@ function Branch({
           </>
         }
       />
-      {creatingNoteIn === node.path && (
-        <CreatingInput
-          folder={node.path}
-          mode="note"
-          onSubmit={handleNoteCreated}
-          onCancel={handleCreateCancelled}
-        />
-      )}
-      {creatingFolderIn === node.path && (
-        <CreatingInput
-          folder={node.path}
-          mode="folder"
-          onSubmit={handleFolderCreated}
-          onCancel={handleCreateCancelled}
-        />
-      )}
       {open &&
         node.children.map((child) => (
           <Branch
@@ -372,11 +341,6 @@ function Branch({
             onNewFolder={onNewFolder}
             onRelocate={onRelocate}
             onDelete={onDelete}
-            creatingNoteIn={creatingNoteIn}
-            creatingFolderIn={creatingFolderIn}
-            handleNoteCreated={handleNoteCreated}
-            handleFolderCreated={handleFolderCreated}
-            handleCreateCancelled={handleCreateCancelled}
           />
         ))}
     </div>
@@ -505,50 +469,15 @@ export function FileExplorer({
   inboxCount?: number;
   loading: boolean;
   onSelect: (path: string) => void;
-  onNewNote: (folder: string, name: string) => void;
-  onNewFolder: (folder: string, name: string) => void;
+  /** Called when user wants to create a new note in a folder */
+  onNewNote: (folder: string) => void;
+  /** Called when user wants to create a new folder in a folder */
+  onNewFolder: (folder: string) => void;
   onRelocate: (mode: RelocateMode, source: string) => void;
   onDelete: (source: string) => void;
 }) {
   const tree = useMemo(() => buildTree(files, realm), [files, realm]);
   const isCore = realm === "Core";
-
-  // State for inline new note/folder creation
-  const [creatingNoteIn, setCreatingNoteIn] = useState<string | null>(null);
-  const [creatingFolderIn, setCreatingFolderIn] = useState<string | null>(null);
-
-  const handleCreateNote = (folder: string) => {
-    setCreatingNoteIn(folder);
-  };
-
-  const handleCreateFolder = (folder: string) => {
-    setCreatingFolderIn(folder);
-  };
-
-  const handleNoteCreated = async (folder: string, name: string) => {
-    setCreatingNoteIn(null);
-    const slug =
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "") || "untitled";
-    await onNewNote(folder, `${folder}/${slug}.md`);
-  };
-
-  const handleFolderCreated = async (folder: string, name: string) => {
-    setCreatingFolderIn(null);
-    const slug =
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "") || "untitled";
-    await onNewFolder(folder, `${folder}/${slug}/index.md`);
-  };
-
-  const handleCreateCancelled = () => {
-    setCreatingNoteIn(null);
-    setCreatingFolderIn(null);
-  };
 
   // Newest first: yesterday's note matters more than one from March.
   const daily = useMemo(
@@ -651,24 +580,21 @@ export function FileExplorer({
               onNewFolder={onNewFolder}
               onRelocate={onRelocate}
               onDelete={onDelete}
-              creatingNoteIn={creatingNoteIn}
-              creatingFolderIn={creatingFolderIn}
-              handleNoteCreated={handleNoteCreated}
-              handleFolderCreated={handleFolderCreated}
-              handleCreateCancelled={handleCreateCancelled}
             />
           ))
         )}
       </div>
 
-      <button
-        onClick={() => handleCreateNote(realm)}
-        type="button"
-        className="m-2 mt-0 px-3 py-2 rounded-lg border border-dashed border-[var(--ink-line)] text-[var(--ink-dim)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer flex items-center gap-2 text-xs"
-      >
-        <Plus className="w-3.5 h-3.5" />
-        New note
-      </button>
+      <div className="p-2">
+        <button
+          onClick={() => onNewNote(realm)}
+          type="button"
+          className="w-full px-3 py-2 rounded-lg border border-dashed border-[var(--ink-line)] text-[var(--ink-dim)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer flex items-center gap-2 text-xs"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          New note
+        </button>
+      </div>
     </aside>
   );
 }

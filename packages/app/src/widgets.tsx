@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Note as SharedNote,
   Project as SharedProject,
@@ -6,17 +6,104 @@ import type {
 } from "@ascend/shared";
 import { Check, Clock, CornerDownRight, Link as LinkIcon, Trash2 } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
-import { Properties } from "./notes/Properties";
+import { Properties, parseProperties } from "./notes/Properties";
 import { NoteStatus, type NoteView } from "./notes/NoteTabs";
 import { renderMarkdown } from "./panels/markdown";
 import type { LinkTarget, TaskToggle } from "./decorations";
 import type { SaveState } from "./App";
 
 /**
+ * Hook to calculate the available height for the note editor.
+ * Measures the viewport and subtracts the space used by topbar, widget header,
+ * status row, and other fixed elements.
+ */
+function useNoteEditorHeight() {
+  const [maxHeight, setMaxHeight] = useState(640);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const updateHeight = () => {
+      if (!editorRef.current) return;
+      
+      // Get the editor's position relative to viewport
+      const rect = editorRef.current.getBoundingClientRect();
+      const viewportHeight = window.innerHeight;
+      
+      // Available space from editor top to bottom of viewport
+      // Subtract some padding for the bottom of the page
+      const available = viewportHeight - rect.top - 32; // 32px bottom padding
+      
+      // Clamp to reasonable bounds: at least 300px, at most 90vh
+      const clamped = Math.max(300, Math.min(available, viewportHeight * 0.9));
+      setMaxHeight(Math.floor(clamped));
+    };
+
+    // Initial calculation
+    updateHeight();
+    
+    // Recalculate on resize
+    window.addEventListener("resize", updateHeight);
+    
+    // Also recalculate after a short delay to catch layout shifts
+    const timer = setTimeout(updateHeight, 100);
+    
+    return () => {
+      window.removeEventListener("resize", updateHeight);
+      clearTimeout(timer);
+    };
+  }, []);
+
+  return { editorRef, maxHeight };
+}
+
+/**
  * The widgets a Stage 1 Realm page is made of. Each is a plain component: the
  * frame, the span and the collapse live in `layout.tsx`, so a widget only has
  * to render its own contents.
  */
+
+// ---------------------------------------------------------------- helpers
+
+/** Extract the created date from frontmatter for display at bottom of note widget */
+function getCreatedDate(content: string): string | undefined {
+  const parsed = parseProperties(content);
+  return parsed.created;
+}
+
+/** Format ISO date string for display (e.g., "Nov 12, 2026") */
+function formatCreatedDate(isoString: string): string {
+  try {
+    const date = new Date(isoString);
+    return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  } catch {
+    return isoString;
+  }
+}
+
+/** Update the tags in frontmatter while preserving other frontmatter content */
+function updateFrontmatterTags(content: string, tags: string[], onChange: (value: string) => void) {
+  const frontmatterMatch = content.match(/^(---\r?\n[\s\S]*?\r?\n---)/);
+  if (!frontmatterMatch || !frontmatterMatch[1]) return;
+
+  const frontmatter = frontmatterMatch[1];
+  const rest = content.slice(frontmatter.length);
+
+  // Replace or add tags line
+  const tagsLine = `tags: [${tags.map(t => `"${t}"`).join(", ")}]`;
+  let newFrontmatter = frontmatter;
+
+  if (/^\s*tags:/m.test(frontmatter)) {
+    // Replace existing tags line
+    newFrontmatter = frontmatter.replace(/^\s*tags:.*$/m, tagsLine);
+  } else {
+    // Add tags line before the closing ---
+    newFrontmatter = frontmatter.replace(/^---\r?\n([\s\S]*?)\r?\n---/, (match, inner) => {
+      return `---\n${inner.trimEnd()}\n${tagsLine}\n---`;
+    });
+  }
+
+  onChange(newFrontmatter + rest);
+}
 
 // ---------------------------------------------------------------- the note
 
@@ -52,6 +139,9 @@ export function NotesWidget({
   // Preview is a read, so it is rebuilt only when the text or the mode changes.
   const preview = useMemo(() => (view === "preview" ? renderMarkdown(draft) : ""), [draft, view]);
 
+  // Calculate available height for the note editor
+  const { editorRef, maxHeight } = useNoteEditorHeight();
+
   if (!selectedPath) {
     return (
       <div className="empty-state">
@@ -62,6 +152,9 @@ export function NotesWidget({
       </div>
     );
   }
+
+  // Extract created date for display at bottom of note widget
+  const createdDate = getCreatedDate(draft);
 
   return (
     <>
@@ -77,7 +170,8 @@ export function NotesWidget({
       <div className="note-paper">
         {view === "raw" ? (
           <>
-            {/* In raw view, the editor shows frontmatter directly; Properties only in preview */}
+            {/* In raw view, the editor shows frontmatter directly; Properties shown with edit capability */}
+            <Properties content={draft} view="raw" onTagsChange={(tags) => updateFrontmatterTags(draft, tags, onChange)} />
             <NoteEditor
               content={draft}
               onChange={onChange}
@@ -85,17 +179,25 @@ export function NotesWidget({
               onFollow={onFollow}
               highlightLine={highlightLine}
               readOnly={false}
+              maxHeight={maxHeight}
+              containerRef={editorRef}
             />
           </>
         ) : (
           // The preview is read-only, and `renderMarkdown` escapes everything
           // before adding any markup — the vault holds captured web content too.
           <>
-            <Properties content={draft} />
+            <Properties content={draft} view="preview" />
             <div className="note-preview" dangerouslySetInnerHTML={{ __html: preview }} />
           </>
         )}
       </div>
+      {/* Created date at bottom of note widget, outside the note area border */}
+      {createdDate && (
+        <div className="note-created-date">
+          Created {formatCreatedDate(createdDate)}
+        </div>
+      )}
     </>
   );
 }
