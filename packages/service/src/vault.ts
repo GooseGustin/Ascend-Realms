@@ -331,19 +331,16 @@ export async function deleteNote(vault: string, relativePathValue: string): Prom
   const cacheDir = getCacheDirectory(vault, "development");
   await moveToTrash({ vault, cacheDirectory: cacheDir, database: null as any }, relativePathValue, "note");
 }
-const INBOX_ITEM = /^\s*[-*]\s+\S/;
-
 /**
- * How many untriaged captures sit in `Core/Inbox.md`.
- *
- * One capture is one bullet line. Draining it into a Realm removes the line, so
- * counting bullets counts what Triage has left to do; the seeded prose line is
- * not a bullet and so does not count.
+ * Writes a whole file through a temporary sibling and a rename, so a crash
+ * leaves either the old file or the new one and never half of each
+ * (IMPLEMENTATION.md section 5, "Atomic writes"). Startup sweeps up any
+ * orphaned `.tmp` left behind.
  */
-export async function countInboxItems(vault: string): Promise<number> {
-  const contents = await readFile(path.join(vault, "Core", "Inbox.md"), "utf8").catch(() => "");
-  const { body } = parseFrontmatter(contents);
-  return body.split(/\r?\n/).filter((line) => INBOX_ITEM.test(line)).length;
+export async function writeFileAtomic(filePath: string, contents: string): Promise<void> {
+  const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  await writeFile(temporary, contents, "utf8");
+  await rename(temporary, filePath);
 }
 
 export function parseTaskLine(line: string, lineIndex: number): ParsedTaskLine | undefined {
@@ -504,14 +501,18 @@ function insertTaskUnderHeading(
   let lastNonBlank = insertAt - 1;
   while (lastNonBlank > headingIndex) {
     const line = lines[lastNonBlank];
-    if (!line || line.trim() !== "") break;
+    // A blank line is "", which is falsy: test for undefined, not truthiness,
+    // or the walk stops at the first blank and the task lands after the gap.
+    if (line === undefined || line.trim() !== "") break;
     lastNonBlank -= 1;
   }
   
-  // Insert after the last non-blank line
+  // Insert after the last non-blank line. The line arrives newline-terminated
+  // for the append branches above; spliced into an array that is joined with
+  // newlines, that terminator would leave a blank line under every task.
   const newLines = [
     ...lines.slice(0, lastNonBlank + 1),
-    line,
+    line.replace(/\r?\n$/, ""),
     ...lines.slice(lastNonBlank + 1),
   ];
   
@@ -539,7 +540,7 @@ export async function createTask(
     final = existing.endsWith("\n") ? `${existing}${line}` : `${existing}\n${line}`;
   }
   
-  await writeFile(filePath, final, "utf8");
+  await writeFileAtomic(filePath, final);
   const tasks = await listTasks(vault, path.dirname(filePath));
   return (
     tasks.find((item) => item.blockId === blockId) ?? {
@@ -614,23 +615,66 @@ export async function createDailyNote(
   await writeIfMissing(daily, `# ${date}\n\n## Plan\n\n## Notes\n`);
   return relativePath(vault, daily);
 }
+export interface CommitTaskOptions {
+  /** Whether a block id is already used anywhere in the vault. */
+  isTaken?: (id: string) => boolean;
+}
+
+/**
+ * Commits a pool line to a day's Daily Note (ADR-0008): the line is copied
+ * under `## Plan`, and the source and the copy share one block id so that
+ * completing either reaches the other.
+ *
+ * A source line with no id is stamped with one first. Without it the copy is
+ * an orphan — ticking it would never reach the source — which is the
+ * copy-without-sync design ADR-0008 rejected.
+ *
+ * Committing an ordinary task twice in a day is a no-op: it is already in the
+ * plan. A repeating task (`#daily`, `#weekly`) may be committed twice, and both
+ * copies carry the same id; doing it twice in one day is a deliberate act, such
+ * as two sessions of the same practice.
+ */
 export async function commitTask(
   vault: string,
   update: TaskUpdate,
   date = localDateString(),
+  options: CommitTaskOptions = {},
 ): Promise<string> {
-  const task = (await listTasks(vault, path.dirname(resolveInside(vault, update.path)))).find(
-    (item) => (item.path === update.path && item.line === update.line) || item.blockId === update.blockId,
-  );
-  if (!task) throw new Error("Task not found");
+  const sourceFile = resolveInside(vault, update.path);
+  const sourceLines = (await readFile(sourceFile, "utf8")).split(/\r?\n/);
+  let at = findTaskIndex(sourceLines, update);
+  // A stale line number must not commit whichever task now sits there: when
+  // the caller also named a block id, the id wins.
+  if (
+    update.blockId &&
+    parseTaskLine(sourceLines[at] ?? "", at + 1)?.blockId !== update.blockId
+  ) {
+    at = findTaskIndex(sourceLines, { path: update.path, blockId: update.blockId });
+  }
+  const parsed = at < 0 ? undefined : parseTaskLine(sourceLines[at] ?? "", at + 1);
+  if (!parsed) throw new Error("Task not found");
+
+  if (!parsed.blockId) {
+    parsed.blockId = await generateUniqueBlockId(options.isTaken);
+    sourceLines[at] = renderTaskLine(parsed);
+    await writeFileAtomic(sourceFile, sourceLines.join("\n"));
+  }
+
   const dailyPath = await createDailyNote(vault, date);
   const dailyFile = resolveInside(vault, dailyPath);
   const lines = (await readFile(dailyFile, "utf8")).split(/\r?\n/);
-  const marker = `- [ ] ${task.text}${task.blockId ? ` ^${task.blockId}` : ""}${task.carried !== undefined ? ` %%carried:${task.carried}%%` : ""}`;
+  const alreadyPlanned = lines.some(
+    (line, index) => parseTaskLine(line, index + 1)?.blockId === parsed.blockId,
+  );
+  if (alreadyPlanned && !isRepeating(parsed.text)) return dailyPath;
+
+  // The copy is a top-level, open line whatever the source was: it is today's
+  // instance of the work, not a mirror of the source's nesting or state.
+  const copy = renderTaskLine({ ...parsed, indent: 0, marker: "-", done: false, deferred: false });
   const planIndex = lines.indexOf("## Plan");
   const insertion = planIndex === -1 ? lines.length : planIndex + 1;
-  lines.splice(insertion, 0, marker);
-  await writeFile(dailyFile, lines.join("\n"), "utf8");
+  lines.splice(insertion, 0, copy);
+  await writeFileAtomic(dailyFile, lines.join("\n"));
   return dailyPath;
 }
 

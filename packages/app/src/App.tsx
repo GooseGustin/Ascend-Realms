@@ -821,6 +821,13 @@ export function App() {
               const created = await api.createProject(selectedRealm, name);
               await load(selectedRealm, created.index_path);
             }}
+            realms={realms.map((realm) => realm.path)}
+            files={files}
+            onInboxChanged={(count) => {
+              // Filing writes a task list, so the pool refreshes with the badge.
+              setInboxCount(count);
+              void refreshTasks(selectedRealm).catch(() => undefined);
+            }}
             onClose={() => setPanel(null)}
           />
         )}
@@ -828,6 +835,7 @@ export function App() {
 
       <Rail
         open={panel}
+        badge={{ triage: inboxCount }}
         onToggle={(id) => setPanel((current) => (current === id ? null : id))}
         onOpenCapture={() => setShowCapture(true)}
       />

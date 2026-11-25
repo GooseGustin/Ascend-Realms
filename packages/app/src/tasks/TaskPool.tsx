@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Task as SharedTask } from "@ascend/shared";
-import { ChevronDown, ChevronRight, ListChecks, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ListChecks, Plus, Repeat, Trash2 } from "lucide-react";
+import { api } from "../api";
+
+/** Mirrors the Service's rule: `#daily` or `#weekly` in the line itself. */
+function isRepeating(text: string): boolean {
+  return /(^|\s)#(daily|weekly)(\s|$)/.test(text);
+}
 
 /**
  * The Task Pool: every open checklist line in the Realm, grouped by where it
@@ -26,11 +32,14 @@ function groupOf(task: SharedTask, realm: string): string {
 
 function PoolTask({
   task,
+  committedToday,
   onCommit,
   onToggle,
   onRemove,
 }: {
   task: SharedTask;
+  /** A copy with this block id is in today's Daily Note. */
+  committedToday: boolean;
   onCommit: (task: SharedTask) => void;
   onToggle: (task: SharedTask, done: boolean) => void;
   onRemove: (task: SharedTask) => void;
@@ -60,6 +69,22 @@ function PoolTask({
       {task.carried !== undefined && (
         <span className="badge" title={`Carried ${task.carried}×`}>
           ×{task.carried}
+        </span>
+      )}
+      {/* A committed line is badged, never hidden: a repeating task stays
+          committable (a second session is a second Daily line), and an
+          ordinary one is still the place to tick it from. */}
+      {committedToday && (
+        <span
+          className="badge"
+          title={
+            isRepeating(task.text)
+              ? "Repeating: already in today's Daily Note, and can be committed again"
+              : "Already in today's Daily Note"
+          }
+        >
+          {isRepeating(task.text) && <Repeat className="w-3 h-3 inline -mt-px mr-0.5" />}
+          committed today
         </span>
       )}
       <div className="pool-actions">
@@ -172,6 +197,22 @@ export function TaskPoolWidget({
     [tasks, flat],
   );
 
+  // "Committed today" is derived from today's Daily Note (ADR-0028), so it is
+  // asked for whenever the pool's tasks are reloaded — which every commit does.
+  const [committed, setCommitted] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    let live = true;
+    api
+      .committedToday()
+      .then((result) => {
+        if (live) setCommitted(new Set(result.blockIds));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [tasks]);
+
   const groups = useMemo(() => {
     const byGroup = new Map<string, SharedTask[]>();
     for (const task of visible) {
@@ -202,6 +243,7 @@ export function TaskPoolWidget({
               <PoolTask
                 key={`${task.path}:${task.line}`}
                 task={task}
+                committedToday={task.blockId !== undefined && committed.has(task.blockId)}
                 onCommit={onCommit}
                 onToggle={onToggle}
                 onRemove={onRemove}

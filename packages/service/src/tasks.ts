@@ -11,7 +11,9 @@ import {
   type ParsedTaskLine,
 } from "./vault.js";
 
-export { isRepeating } from "./vault.js";
+import { isRepeating } from "./vault.js";
+
+export { isRepeating };
 import { queryTasksByBlockId } from "./indexer.js";
 
 /**
@@ -146,12 +148,43 @@ async function writeAtomic(filePath: string, contents: string): Promise<void> {
 }
 
 /**
+ * Applies a completion to every line in one file that carries `blockId`,
+ * skipping lines already in the requested state. Two Daily copies of one
+ * repeating task share an id (ADR-0008), so they complete together and never
+ * twice: dedup is by id and by current state, which also keeps a second tick
+ * from toggling a finished line back open.
+ */
+function applyToBlockId(
+  lines: string[],
+  blockId: string,
+  done: boolean,
+): { lines: string[]; changed: number } {
+  let next = lines;
+  let changed = 0;
+  next.forEach((text, index) => {
+    const parsed = parseTaskLine(text, index + 1);
+    if (parsed?.blockId !== blockId || parsed.done === done) return;
+    const result = applyCompletion(next, index, done);
+    next = result.lines;
+    changed += result.changed;
+  });
+  return { lines: next, changed };
+}
+
+/**
  * Completes a task in the file that holds it, and in the other copy of it if
  * the task has been committed to a Daily Note.
  *
  * Either both files land or neither does: the original contents are kept and
  * restored if the second write fails. The vault is the source of truth, so a
  * half-applied completion is the one outcome that must not happen.
+ *
+ * Repeating tasks (`#daily`, `#weekly`) are the exception to write-back. Their
+ * source line is a standing rule and each Daily copy is one day's instance of
+ * it, so completing today's copy must not tick the rule — that would retire it
+ * from the pool after one day — and ticking the rule must not rewrite the
+ * history of days already lived. Copies of the same id inside one Daily Note
+ * are still one instance and complete together.
  */
 export async function completeTask(
   database: Database,
@@ -167,14 +200,28 @@ export async function completeTask(
   const parsed = parseTaskLine(primaryLines[at] ?? "", at + 1);
   if (!parsed) return { written: [], changed: 0 };
 
-  const primary = applyCompletion(primaryLines, at, target.done);
+  let primary = applyCompletion(primaryLines, at, target.done);
+  if (parsed.blockId) {
+    const siblings = applyToBlockId(primary.lines, parsed.blockId, target.done);
+    primary = { lines: siblings.lines, changed: primary.changed + siblings.changed };
+  }
+  // No early return when nothing changed here: an editor tick saves the note
+  // with the box already flipped and then calls this (HANDOFF.md §8, trap 7),
+  // so the primary file is often already in the requested state and the work
+  // that remains is reaching the other copy.
 
-  // The other copy shares the block id. There is at most one: a repeating task
-  // may be committed twice, and both copies carry the same id, so every match
-  // that is not the file we started in gets the same state.
-  const twins = parsed.blockId
-    ? queryTasksByBlockId(database, parsed.blockId).filter((task) => task.path !== target.path)
-    : [];
+  // Every other file holding the block id gets the same state. A repeating
+  // task has no twins in this sense: see the note above.
+  const twins =
+    parsed.blockId && !isRepeating(parsed.text)
+      ? [
+          ...new Set(
+            queryTasksByBlockId(database, parsed.blockId)
+              .map((task) => task.path)
+              .filter((twinPath) => twinPath !== target.path),
+          ),
+        ]
+      : [];
 
   const written: string[] = [];
   await writeAtomic(primaryPath, primary.lines.join("\n"));
@@ -182,15 +229,12 @@ export async function completeTask(
 
   try {
     for (const twin of twins) {
-      const twinPath = resolveInside(vault, twin.path);
+      const twinPath = resolveInside(vault, twin);
       const twinLines = (await readFile(twinPath, "utf8")).split(/\r?\n/);
-      const twinAt = twinLines.findIndex(
-        (text, index) => parseTaskLine(text, index + 1)?.blockId === parsed.blockId,
-      );
-      if (twinAt < 0) continue;
-      const updated = applyCompletion(twinLines, twinAt, target.done);
+      const updated = applyToBlockId(twinLines, parsed.blockId ?? "", target.done);
+      if (updated.changed === 0) continue;
       await writeAtomic(twinPath, updated.lines.join("\n"));
-      written.push(twin.path);
+      written.push(twin);
     }
   } catch (error) {
     // Put the first file back rather than leave one copy ticked and one not.

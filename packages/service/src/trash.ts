@@ -59,6 +59,41 @@ export async function moveToTrash(
   return manifest;
 }
 
+/**
+ * Puts a piece of text in the trash rather than a whole file — an inbox block
+ * that Drop or the reviewed-item sweep is taking out of `Core/Inbox.md`.
+ *
+ * The block never existed as a file of its own, so it is written straight into
+ * the entry. `originalPath` still names the note it came from, so a restore
+ * lands beside the inbox as a note of its own rather than splicing text back
+ * into a file that may have moved on since.
+ */
+export async function trashText(
+  ctx: TrashContext,
+  originalPath: string,
+  content: string,
+  kind: "inbox-block",
+  now = new Date(),
+): Promise<TrashEntry> {
+  const trashDir = getTrashDir(ctx.cacheDirectory);
+  const timestamp = now.toISOString().replace(/[:.]/g, "-");
+  const entryId = `${timestamp}-${slugify(originalPath)}-${randomUUID().slice(0, 8)}`;
+  const entryDir = path.join(trashDir, entryId);
+  await mkdir(entryDir, { recursive: true });
+  await writeFile(path.join(entryDir, "content"), content.endsWith("\n") ? content : `${content}\n`, "utf8");
+
+  const manifest: TrashEntry = {
+    id: entryId,
+    originalPath,
+    deletedAt: now.toISOString(),
+    kind,
+    noteId: undefined,
+    contentPath: "content",
+  };
+  await writeFile(path.join(entryDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+  return manifest;
+}
+
 export async function listTrash(ctx: TrashContext): Promise<TrashEntry[]> {
   const trashDir = getTrashDir(ctx.cacheDirectory);
   try {

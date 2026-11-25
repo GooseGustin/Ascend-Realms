@@ -276,6 +276,11 @@ PATCH /api/tasks  { path, line, blockId?, done }            → { ok, written: s
 DELETE /api/tasks { path, line, blockId? }                  → { ok }
 GET  /api/daily?date=YYYY-MM-DD  → Note                     creates on demand
 POST /api/daily/commit { path, line, blockId?, date }       → { path }   409 if children are open
+GET  /api/daily/committed?date=  → { date, blockIds }       ids in that Daily Note; the pool's badge
+GET  /api/inbox                  → { items: InboxItem[], inboxCount }   sweeps expired reviewed items first
+POST /api/inbox/file  { line, hash, destination }           → { ok, written, inboxCount }   409 if changed
+POST /api/inbox/keep  { line, hash }                        → { ok, written, inboxCount }   409 if changed
+DELETE /api/inbox     { line, hash }                        → { ok, written, inboxCount }   409 if changed
 GET  /api/yesterday              → { date, tasks }
 POST /api/yesterday/carry  { path, line, blockId? }         → { written, carried }
 POST /api/yesterday/defer  { path, line, blockId? }         → { ok }
