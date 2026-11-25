@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { FileExplorer } from "../src/explorer/FileExplorer";
+import { FileExplorer, SidebarEdge } from "../src/explorer/FileExplorer";
 import { NewItemDialog, newItemPath } from "../src/explorer/NewItemDialog";
 
 afterEach(cleanup);
@@ -15,6 +15,7 @@ function renderExplorer(selected: string | null = null) {
     onNewFolder: mock((_folder: string) => undefined),
     onRelocate: mock(() => undefined),
     onDelete: mock((_source: string) => undefined),
+    onCollapse: mock(() => undefined),
   };
   render(
     <FileExplorer realm="Coding" files={FILES} selected={selected} loading={false} {...handlers} />,
@@ -143,5 +144,40 @@ describe("NewItemDialog", () => {
     );
     fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
     expect(onCancel).toHaveBeenCalled();
+  });
+});
+
+describe("collapsing the sidebar", () => {
+  test("the header names the Realm and its button collapses the sidebar", () => {
+    const handlers = renderExplorer();
+    expect(screen.getByRole("heading", { name: "Coding Realm" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    expect(handlers.onCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  test("resting on the left edge expands it, after a short delay", async () => {
+    const onExpand = mock(() => undefined);
+    render(<SidebarEdge onExpand={onExpand} />);
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(onExpand).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+
+  test("a pointer passing straight over the edge does not expand it", async () => {
+    const onExpand = mock(() => undefined);
+    render(<SidebarEdge onExpand={onExpand} />);
+    const edge = screen.getByRole("button", { name: "Expand sidebar" });
+    fireEvent.mouseEnter(edge);
+    fireEvent.mouseLeave(edge);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(onExpand).not.toHaveBeenCalled();
+  });
+
+  test("the edge is a button, so a keyboard user can expand it too", () => {
+    const onExpand = mock(() => undefined);
+    render(<SidebarEdge onExpand={onExpand} />);
+    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(onExpand).toHaveBeenCalledTimes(1);
   });
 });

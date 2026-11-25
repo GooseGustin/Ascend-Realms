@@ -23,7 +23,7 @@ import type { LinkTarget } from "./decorations";
 import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
 import { TaskWidget } from "./tasks/TaskWidget";
 import { CaptureOverlay } from "./tasks/CaptureOverlay";
-import { FileExplorer } from "./explorer/FileExplorer";
+import { FileExplorer, SidebarEdge } from "./explorer/FileExplorer";
 import {
   DestinationPicker,
   type RelocateMode,
@@ -32,7 +32,6 @@ import {
 import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
 import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
-import { ChevronLeft } from "lucide-react";
 
 import { GitConsentPanel } from "./GitConsent";
 import type { GitStatus } from "@ascend/shared";
@@ -811,9 +810,14 @@ export function App() {
         />
       )}
 
-      <div className="workspace" style={{ gridTemplateColumns: `${sidebarCollapsed ? "auto" : "236px"} minmax(0, 1fr)${panel ? " 340px" : ""}` }}>
-        {!sidebarCollapsed && (
+      {/* Columns come from classes, not an inline style, so the narrow-window
+          media queries in styles.css can still override them. */}
+      <div className={`workspace${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+        {sidebarCollapsed ? (
+          <SidebarEdge onExpand={() => setSidebarCollapsed(false)} />
+        ) : (
           <FileExplorer
+            onCollapse={() => setSidebarCollapsed(true)}
             realm={selectedRealm}
             purpose={typeof realm?.config.purpose === "string" ? realm.config.purpose : undefined}
             files={files}
@@ -832,15 +836,6 @@ export function App() {
             }
           />
         )}
-        <button
-          onClick={() => setSidebarCollapsed((v) => !v)}
-          className={`fixed left-0 top-1/2 -translate-y-1/2 z-30 w-8 h-20 rounded-r-lg border border-[var(--ink-line)] bg-[var(--page)] flex items-center justify-center cursor-pointer transition-all hover:bg-[var(--page-2)] ${sidebarCollapsed ? "translate-x-0" : "-translate-x-full"}`}
-          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          type="button"
-        >
-          <ChevronLeft className={`w-5 h-5 text-[var(--ink-dim)] transition-transform ${sidebarCollapsed ? "rotate-180" : ""}`} />
-        </button>
         <main className="page">
           {error && (
             <div className="error-banner" role="alert">

@@ -12,6 +12,8 @@ import {
   FolderPlus,
   Inbox,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   SlidersHorizontal,
   Sparkles,
@@ -469,12 +471,29 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
  * `purpose` from `.realm.md`, clamped to two lines. A Realm with no purpose shows
  * none rather than filler — the sentence is the user's to write.
  */
-function WorkspaceHeader({ realm, purpose }: { realm: string; purpose: string | undefined }) {
+function WorkspaceHeader({
+  realm,
+  purpose,
+  onCollapse,
+}: {
+  realm: string;
+  purpose: string | undefined;
+  onCollapse: () => void;
+}) {
   return (
     <div className="px-3 py-3 border-b border-[var(--ink-line)] shrink-0">
       <div className="flex items-center gap-2">
         <span className="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0" aria-hidden="true" />
-        <h2 className="text-sm font-semibold text-[var(--ink)] truncate">{realm} Workspace</h2>
+        <h2 className="text-sm font-semibold text-[var(--ink)] truncate">{realm} Realm</h2>
+        <button
+          type="button"
+          onClick={onCollapse}
+          className="ml-auto shrink-0 p-1 rounded text-[var(--ink-dim)] hover:text-[var(--ink)] hover:bg-[var(--page-2)]"
+          aria-label="Collapse sidebar"
+          title="Collapse sidebar"
+        >
+          <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+        </button>
       </div>
       {purpose && (
         <p className="mt-1.5 text-[11px] leading-snug text-[var(--ink-dim)] line-clamp-2">
@@ -485,9 +504,46 @@ function WorkspaceHeader({ realm, purpose }: { realm: string; purpose: string | 
   );
 }
 
+/**
+ * What stays of the sidebar once it is collapsed: a thin strip along the left
+ * edge that brings it back when the pointer rests there. The short delay is
+ * the point — a cursor sweeping past on its way to the browser's own edge
+ * should not throw the explorer open. The strip is also a real button, so a
+ * keyboard user who collapsed the sidebar has a way back that hover cannot give.
+ */
+export function SidebarEdge({ onExpand }: { onExpand: () => void }) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancel = () => {
+    if (timer.current !== undefined) clearTimeout(timer.current);
+    timer.current = undefined;
+  };
+  useEffect(() => cancel, []);
+
+  return (
+    <button
+      type="button"
+      className="sidebar-edge"
+      aria-label="Expand sidebar"
+      title="Expand sidebar"
+      onMouseEnter={() => {
+        cancel();
+        timer.current = setTimeout(onExpand, 180);
+      }}
+      onMouseLeave={cancel}
+      onClick={() => {
+        cancel();
+        onExpand();
+      }}
+    >
+      <PanelLeftOpen className="sidebar-edge-icon" aria-hidden="true" />
+    </button>
+  );
+}
+
 export function FileExplorer({
   realm,
   purpose,
+  onCollapse,
   files,
   selected,
   inboxCount,
@@ -500,6 +556,8 @@ export function FileExplorer({
 }: {
   realm: string;
   purpose?: string | undefined;
+  /** Hides the sidebar; `SidebarEdge` brings it back. */
+  onCollapse: () => void;
   files: string[];
   selected: string | null;
   inboxCount?: number;
@@ -584,7 +642,7 @@ export function FileExplorer({
       className="border-r border-[var(--ink-line)] bg-[var(--page)] flex flex-col min-h-0 text-[13px]"
       aria-label={`${realm} files`}
     >
-      <WorkspaceHeader realm={realm} purpose={purpose} />
+      <WorkspaceHeader realm={realm} purpose={purpose} onCollapse={onCollapse} />
 
       <div
         ref={treeRef}

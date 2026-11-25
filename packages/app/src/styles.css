@@ -312,6 +312,28 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .workspace { display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; }
 .app-shell.with-panel .workspace { grid-template-columns: 236px minmax(0, 1fr) 340px; }
+/* Collapsed, the sidebar's column goes entirely; the edge strip below sits
+   over the page's left margin instead of taking a column of its own. */
+.workspace { position: relative; }
+.workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+.app-shell.with-panel .workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr) 340px; }
+
+/* The collapsed sidebar's way back. Invisible until the pointer reaches the
+   edge, then a hairline of accent says "there is something here". */
+.sidebar-edge {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 10px; z-index: 20;
+  padding: 0; border: none; background: transparent; cursor: pointer;
+  display: flex; align-items: center; justify-content: flex-start;
+}
+.sidebar-edge:hover, .sidebar-edge:focus-visible {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.sidebar-edge-icon {
+  width: 14px; height: 14px; margin-left: 4px; color: var(--accent);
+  opacity: 0; transition: opacity .12s;
+}
+.sidebar-edge:focus-visible .sidebar-edge-icon { opacity: 1; }
 
 /* ── File explorer ─────────────────────────────────────────────────────── */
 
@@ -695,6 +717,7 @@ button, input, textarea { font: inherit; color: inherit; }
 
 @media (max-width: 1180px) {
   .app-shell.with-panel .workspace { grid-template-columns: 236px minmax(0, 1fr); }
+  .app-shell.with-panel .workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
   .right-panel { position: fixed; inset: 56px 0 0 auto; width: min(360px, 100vw); z-index: 30; box-shadow: -8px 0 28px rgb(0 0 0 / .18); }
   .widget[style] { grid-column: span 6 !important; }
 }
