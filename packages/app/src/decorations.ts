@@ -1,14 +1,8 @@
-import { RangeSetBuilder, type EditorState, type Extension, type Range, StateField, StateEffect } from "@codemirror/state";
-import {
-  Decoration,
-  EditorView,
-  ViewPlugin,
-  ViewUpdate,
-  WidgetType,
-  type DecorationSet,
-} from "@codemirror/view";
+import { type EditorState, type Extension, type Range, StateEffect, StateField } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
+import { parseProperties } from "./notes/Properties";
 
 /**
  * Live-preview decorations, Obsidian's model rather than Notion's.
@@ -53,11 +47,21 @@ function nearCursor(state: EditorState, from: number, to: number, focused: boole
   );
 }
 
+/**
+ * What a widget needs to act. Both take the view the widget was drawn into,
+ * which `toDOM` is handed, so the decorations themselves can be computed from
+ * the state alone — and tested without an `EditorView`.
+ */
+export interface PreviewHandlers {
+  toggle: (view: EditorView, line: number) => void;
+  follow: (link: LinkTarget) => void;
+}
+
 class TaskBoxWidget extends WidgetType {
   constructor(
     readonly taskState: TaskState,
     readonly line: number,
-    readonly toggle: (line: number) => void,
+    readonly toggle: PreviewHandlers["toggle"],
   ) {
     super();
   }
@@ -70,7 +74,7 @@ class TaskBoxWidget extends WidgetType {
     );
   }
 
-  override toDOM(): HTMLElement {
+  override toDOM(view: EditorView): HTMLElement {
     const box = document.createElement("span");
     box.className = `cm-task-box cm-task-${this.taskState}`;
     box.setAttribute("role", "checkbox");
@@ -88,7 +92,7 @@ class TaskBoxWidget extends WidgetType {
     const fire = (event: Event) => {
       event.preventDefault();
       event.stopPropagation();
-      this.toggle(this.line);
+      this.toggle(view, this.line);
     };
     box.addEventListener("mousedown", fire);
     box.addEventListener("keydown", (event) => {
@@ -173,6 +177,139 @@ class LinkWidget extends WidgetType {
   }
 }
 
+/**
+ * The line items of the collapsed properties strip, as `[key, value]` pairs.
+ *
+ * It reads frontmatter through `parseProperties`, the same reader the
+ * Properties panel uses, so the strip and the panel cannot disagree about what
+ * a note's properties are. The note `id` is left out there too: 36 characters
+ * of no interest to the person reading.
+ */
+export function frontmatterSummary(content: string): Array<[string, string]> {
+  const parsed = parseProperties(content);
+  const items: Array<[string, string]> = parsed.other.map((property) => [
+    property.key,
+    property.value,
+  ]);
+  if (parsed.tags.length > 0) {
+    items.push(["tags", parsed.tags.map((tag) => `#${tag}`).join(" ")]);
+  }
+  if (parsed.created) items.push(["created", parsed.created.slice(0, 10)]);
+  return items;
+}
+
+/**
+ * The frontmatter block, collapsed into one strip of properties while the
+ * cursor is elsewhere.
+ *
+ * Pressing it puts the cursor on the first line of the block and focuses the
+ * editor, which is exactly the condition that releases the collapse — so the
+ * raw YAML comes back by the same rule as every other decoration, rather than
+ * through a second editing surface. The handler is bound to the widget on
+ * `mousedown` for the reason the checkbox's is (HANDOFF §8, trap 6).
+ */
+class FrontmatterWidget extends WidgetType {
+  constructor(readonly items: Array<[string, string]>) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return (
+      other instanceof FrontmatterWidget &&
+      other.items.length === this.items.length &&
+      other.items.every(([key, value], index) => {
+        const mine = this.items[index];
+        return mine !== undefined && mine[0] === key && mine[1] === value;
+      })
+    );
+  }
+
+  override toDOM(view: EditorView): HTMLElement {
+    const strip = document.createElement("div");
+    strip.className = "cm-frontmatter";
+    strip.setAttribute("role", "button");
+    strip.tabIndex = 0;
+    const described = this.items.map(([key, value]) => `${key} ${value}`).join(", ");
+    strip.setAttribute(
+      "aria-label",
+      `Properties${described ? `: ${described}` : ""}. Press Enter to edit the frontmatter.`,
+    );
+    strip.title = "Edit the frontmatter";
+
+    if (this.items.length === 0) {
+      const empty = document.createElement("span");
+      empty.className = "cm-frontmatter-empty";
+      empty.textContent = "Properties";
+      strip.append(empty);
+    }
+    for (const [key, value] of this.items) {
+      const item = document.createElement("span");
+      item.className = "cm-frontmatter-item";
+      const keyNode = document.createElement("span");
+      keyNode.className = "cm-frontmatter-key";
+      keyNode.textContent = key;
+      const valueNode = document.createElement("span");
+      valueNode.className = "cm-frontmatter-value";
+      valueNode.textContent = value || "—";
+      item.append(keyNode, valueNode);
+      strip.append(item);
+    }
+
+    const open = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const { doc } = view.state;
+      view.dispatch({ selection: { anchor: doc.line(Math.min(2, doc.lines)).from } });
+      view.focus();
+    };
+    strip.addEventListener("mousedown", open);
+    strip.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") open(event);
+    });
+    return strip;
+  }
+
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+/**
+ * The frontmatter block, when the note has one.
+ *
+ * Frontmatter is configuration, not prose, and Markdown reads `---` as a rule —
+ * which is why an unhidden block renders as a setext heading. A block counts
+ * only when `---` is the very first line and a closing `---` follows; a `---`
+ * anywhere further down the note is a horizontal rule and nothing more, which
+ * is the same rule Obsidian and every static-site tool apply.
+ */
+export function frontmatterRange(state: EditorState): { from: number; to: number } | null {
+  if (state.doc.lines < 2 || state.doc.line(1).text.trim() !== "---") return null;
+  for (let number = 2; number <= state.doc.lines; number += 1) {
+    const line = state.doc.line(number);
+    if (line.text.trim() === "---") return { from: state.doc.line(1).from, to: line.to };
+  }
+  return null;
+}
+
+/**
+ * The range the collapsed strip replaces, or `null` when the block is shown
+ * raw — because there is none, or because the cursor is inside it.
+ *
+ * One blank line after the block is swallowed with it; otherwise every note
+ * would open on an empty line under the strip.
+ */
+export function collapsedFrontmatter(
+  state: EditorState,
+  focused: boolean,
+): { from: number; to: number } | null {
+  const block = frontmatterRange(state);
+  if (!block || nearCursor(state, block.from, block.to, focused)) return null;
+  const closing = state.doc.lineAt(block.to).number;
+  const next = closing < state.doc.lines ? state.doc.line(closing + 1) : null;
+  return { from: block.from, to: next && next.text.trim() === "" ? next.to : block.to };
+}
+
 function markNodeSyntax(
   node: SyntaxNode,
   state: EditorState,
@@ -190,48 +327,16 @@ function markNodeSyntax(
   if (to > node.from) decorations.push(Decoration.replace({}).range(node.from, to));
 }
 
-/**
- * Frontmatter is configuration, not prose, and Markdown reads `---` as a rule —
- * which is why an unhidden block renders as a setext heading. It is hidden
- * while the cursor is outside it and revealed the moment the cursor enters, the
- * same bargain as every other mark here. The Notes widget shows the same keys
- * as properties above the editor.
- */
-function frontmatterRange(state: EditorState): { from: number; to: number } | null {
-  if (state.doc.lines < 2 || state.doc.line(1).text.trim() !== "---") return null;
-  for (let number = 2; number <= state.doc.lines; number += 1) {
-    const line = state.doc.line(number);
-    if (line.text.trim() === "---") return { from: state.doc.line(1).from, to: line.to };
-  }
-  return null;
-}
-
 function lineDecorations(
   state: EditorState,
   decorations: Range<Decoration>[],
-  toggle: (line: number) => void,
-  follow: (link: LinkTarget) => void,
+  handlers: PreviewHandlers,
   focused: boolean,
+  collapsed: { from: number; to: number } | null,
 ): void {
-  const frontmatter = frontmatterRange(state);
-  if (frontmatter && !nearCursor(state, frontmatter.from, frontmatter.to, focused)) {
-    const after = state.doc.lineAt(frontmatter.to).number;
-    const trailing =
-      after < state.doc.lines && state.doc.line(after + 1).text.trim() === ""
-        ? state.doc.line(after + 1).to
-        : frontmatter.to;
-    decorations.push(Decoration.replace({}).range(frontmatter.from, trailing));
-  }
-
   for (let number = 1; number <= state.doc.lines; number += 1) {
     const line = state.doc.line(number);
-    if (
-      frontmatter &&
-      line.from >= frontmatter.from &&
-      line.to <= frontmatter.to &&
-      !nearCursor(state, frontmatter.from, frontmatter.to, focused)
-    )
-      continue;
+    if (collapsed && line.from >= collapsed.from && line.to <= collapsed.to) continue;
     const text = line.text;
     const onCursor = nearCursor(state, line.from, line.to, focused);
 
@@ -244,10 +349,9 @@ function lineDecorations(
       if (!onCursor) {
         const indent = (task[1] ?? "").length;
         decorations.push(
-          Decoration.replace({ widget: new TaskBoxWidget(taskState, number, toggle) }).range(
-            line.from + indent,
-            line.from + (task[0] ?? "").length,
-          ),
+          Decoration.replace({
+            widget: new TaskBoxWidget(taskState, number, handlers.toggle),
+          }).range(line.from + indent, line.from + (task[0] ?? "").length),
         );
       }
     }
@@ -289,36 +393,53 @@ function lineDecorations(
       const blockId = fragment.startsWith("^") ? fragment.slice(1) : undefined;
       const label = alias || (fragment && !blockId ? `${target} › ${fragment}` : target);
       decorations.push(
-        Decoration.replace({ widget: new LinkWidget(label, { target, blockId }, follow) }).range(
-          line.from + match.index,
-          line.from + match.index + match[0].length,
-        ),
+        Decoration.replace({
+          widget: new LinkWidget(label, { target, blockId }, handlers.follow),
+        }).range(line.from + match.index, line.from + match.index + match[0].length),
       );
     }
   }
 }
 
-function build(
-  view: EditorView,
-  toggle: (line: number) => void,
-  follow: (link: LinkTarget) => void,
+/**
+ * Every live-preview decoration for one state of the editor.
+ *
+ * A pure function of the state and whether the editor has focus, so it runs
+ * inside a `StateField` — which is what lets the frontmatter strip replace
+ * line breaks, something CodeMirror refuses from a view plugin.
+ */
+export function buildPreview(
+  state: EditorState,
+  focused: boolean,
+  handlers: PreviewHandlers,
 ): DecorationSet {
-  const { state } = view;
-  const focused = view.hasFocus;
   const decorations: Range<Decoration>[] = [];
+  const collapsed = collapsedFrontmatter(state, focused);
+
+  if (collapsed) {
+    const text = state.doc.sliceString(collapsed.from, collapsed.to);
+    decorations.push(
+      Decoration.replace({ widget: new FrontmatterWidget(frontmatterSummary(text)), block: true }).range(
+        collapsed.from,
+        collapsed.to,
+      ),
+    );
+  }
 
   syntaxTree(state).iterate({
     enter: (node) => {
+      // Inside a collapsed block the strip already stands for everything; a
+      // mark hidden under it would be a second decoration on hidden text.
+      if (collapsed && node.from >= collapsed.from && node.to <= collapsed.to) return;
       markNodeSyntax(node.node, state, decorations, focused);
     },
   });
-  lineDecorations(state, decorations, toggle, follow, focused);
+  lineDecorations(state, decorations, handlers, focused, collapsed);
 
-  decorations.sort((a, b) => a.from - b.from || a.to - b.to);
-  const builder = new RangeSetBuilder<Decoration>();
-  for (const decoration of decorations)
-    builder.add(decoration.from, decoration.to, decoration.value);
-  return builder.finish();
+  // `Decoration.set` with `sort` orders by position *and* by each
+  // decoration's start side, which a hand-written comparator gets wrong as
+  // soon as a line decoration and a replacement share a position.
+  return Decoration.set(decorations, true);
 }
 
 /**
@@ -346,108 +467,54 @@ function toggleTaskLine(
   onAction?.({ content: view.state.doc.toString(), line: lineNumber, done: next === "x" });
 }
 
+/** A checkbox ticked in the editor, as App.tsx receives it. */
 export interface TaskToggle {
   content: string;
   line: number;
   done: boolean;
 }
 
-/**
- * StateEffect to request a full rebuild of live preview decorations.
- * Used when the editor gains/loses focus or the viewport changes significantly.
- */
-const rebuildPreview = StateEffect.define<null>();
+/** Carries the editor's focus into the state, where the decoration field can read it. */
+const focusChanged = StateEffect.define<boolean>();
 
 /**
- * StateField that holds the live preview decorations.
- * StateFields are required (not ViewPlugins) when decorations replace line breaks.
- */
-const previewDecorations = StateField.define<DecorationSet>({
-  create() {
-    return Decoration.none;
-  },
-  update(value, transaction) {
-    // Map existing decorations through the transaction's changes
-    value = value.map(transaction.changes);
-
-    // Rebuild if document changed, selection changed, viewport changed, focus changed,
-    // or if we explicitly requested a rebuild
-    const shouldRebuild =
-      transaction.docChanged ||
-      transaction.selection ||
-      transaction.effects.some((e) => e.is(rebuildPreview));
-
-    if (shouldRebuild) {
-      // We need to access the view to build decorations.
-      // The view is available during view creation/update, but not here.
-      // We'll defer to the EditorView's plugin system for the actual build.
-      // For now, return the mapped value; the ViewPlugin below will handle rebuilds.
-      // Actually, we CAN rebuild here if we have access to the view, but we don't.
-      // The standard pattern is to use a ViewPlugin to trigger rebuilds and store in a StateField.
-    }
-
-    return value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
-
-/**
- * Live preview extension using StateField + ViewPlugin pattern.
- * The StateField holds decorations (allowing line-break replacements).
- * The ViewPlugin detects when to rebuild and returns a StateEffect.
+ * The live-preview extension.
+ *
+ * The decorations live in a `StateField` rather than a view plugin, because
+ * the frontmatter strip replaces line breaks and CodeMirror only accepts that
+ * from a field. Focus is the one input that is not already state, so
+ * `focusChangeEffect` turns each focus change into an effect the field sees.
+ *
+ * A previous version kept a view plugin that *returned* an effect from
+ * `update`, expecting CodeMirror to dispatch it. It does not — the return value
+ * is ignored — so no decoration was ever drawn. Do not reintroduce that shape.
  */
 export function livePreview(
   onAction?: (change: TaskToggle) => void,
   onFollow?: (link: LinkTarget) => void,
 ): Extension {
-  const follow = (link: LinkTarget) => onFollow?.(link);
+  const handlers: PreviewHandlers = {
+    toggle: (view, line) => toggleTaskLine(view, line, onAction),
+    follow: (link) => onFollow?.(link),
+  };
 
-  // StateField that holds the decorations. It can safely use Decoration.replace
-  // across line breaks because it provides via EditorView.decorations.from().
-  const decorationsField = StateField.define<DecorationSet>({
-    create: () => Decoration.none,
-    update(value, tr) {
-      value = value.map(tr.changes);
-      for (const effect of tr.effects) {
-        if (effect.is(setPreviewDecorations)) {
-          return effect.value;
-        }
-      }
-      return value;
+  const preview = StateField.define<{ focused: boolean; decorations: DecorationSet }>({
+    create: (state) => ({ focused: false, decorations: buildPreview(state, false, handlers) }),
+    update(value, transaction) {
+      let focused = value.focused;
+      for (const effect of transaction.effects) if (effect.is(focusChanged)) focused = effect.value;
+      const rebuild =
+        transaction.docChanged ||
+        transaction.selection !== undefined ||
+        focused !== value.focused ||
+        // The Markdown parse finishes in the background; when it lands, the
+        // syntax marks it found have to be hidden too.
+        syntaxTree(transaction.state) !== syntaxTree(transaction.startState);
+      if (!rebuild) return value;
+      return { focused, decorations: buildPreview(transaction.state, focused, handlers) };
     },
-    provide: (field) => EditorView.decorations.from(field),
+    provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
   });
 
-  const setPreviewDecorations = StateEffect.define<DecorationSet>();
-
-  return [
-    decorationsField,
-    ViewPlugin.fromClass(
-      class {
-        constructor(readonly view: EditorView) {
-          // Initial build is deferred to the first update cycle.
-          // The constructor runs during view creation (an update), so we cannot
-          // dispatch or return effects here. The first `update` call will handle it.
-        }
-        update(update: ViewUpdate) {
-          if (
-            update.docChanged ||
-            update.selectionSet ||
-            update.viewportChanged ||
-            update.focusChanged
-          ) {
-            const decos = build(
-              update.view,
-              (line) => toggleTaskLine(update.view, line, onAction),
-              follow,
-            );
-            // Return the effect instead of dispatching. CodeMirror will add it
-            // to the next transaction, avoiding "update in progress" errors.
-            return setPreviewDecorations.of(decos);
-          }
-        }
-      },
-      { decorations: (plugin) => plugin.view.state.field(decorationsField) },
-    ),
-  ];
+  return [preview, EditorView.focusChangeEffect.of((_state, focusing) => focusChanged.of(focusing))];
 }
