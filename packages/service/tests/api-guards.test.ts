@@ -101,3 +101,12 @@ test("a rename leaves search pointing at the new path", async () => {
   };
   expect(results.map((result) => result.path)).toEqual(["Core/Final.md"]);
 });
+
+test("a rename to a dot-name or a parent path is refused", async () => {
+  await call("POST", "/api/notes", { path: "Core/Keep.md", content: "k\n" });
+  for (const newName of ["..", ".hidden", "../Escape"]) {
+    const response = await call("POST", "/api/rename", { source: "Core/Keep.md", newName });
+    expect(response.status).toBe(400);
+  }
+  expect(await readFile(path.join(vault, "Core", "Keep.md"), "utf8")).toContain("k");
+});

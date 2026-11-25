@@ -1,19 +1,17 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { resolveInside } from "./vault.js";
-import { listMarkdownFiles } from "./vault.js";
-import { readFile as readFileUtil } from "node:fs/promises";
-import { parseWikiLinks, resolveWikiTarget, rewriteLinks, rewriteLinksForMove } from "./links.js";
+import { listMarkdownFiles, resolveInside, writeFileAtomic } from "./vault.js";
+import { type PathMove, rewriteMovedLinks } from "./links.js";
 
 /**
  * Moving and copying notes and folders.
  *
- * The vault is the source of truth and the user owns it, so these do exactly
- * what the same operation in a file manager would — and nothing else. In
- * particular neither rewrites links in other notes: a relative link that breaks
- * is visible and fixable, where a silent rewrite of twenty notes is neither.
- * Rewriting is a separate decision with its own undo story.
+ * The vault is the source of truth and the user owns it, so these do what the
+ * same operation in a file manager would, plus one thing: a rename or move
+ * rewrites the `[[wiki links]]` that pointed at what moved (ADR-0030), the
+ * way Obsidian does, because a vault whose links break on rename is one its
+ * owner stops trusting. A copy rewrites nothing; the original is still there.
  *
  * `path` is authoritative (ADR-0021), which is what makes a move meaningful:
  * moving a folder into `Projects/` is how a folder becomes a project.
@@ -140,49 +138,50 @@ export async function renameEntry(
 }
 
 /**
- * Rewrite inbound wiki links for a moved/renamed entry.
- * Computes rewrites in memory, applies them, and returns list of modified files.
- * If any write fails, reverts all changes and throws.
+ * Rewrites inbound `[[wiki links]]` after `from` became `to` on disk (ADR-0030).
+ * `from` may be a note or a folder; a folder moves every note beneath it.
+ *
+ * The listing is read after the rename, so the vault as it was before is
+ * reconstructed by mapping each moved path back. All rewrites are computed in
+ * memory first, then written atomically; if any write fails, the ones already
+ * written are restored and the error is rethrown, so no note is left half-moved.
  */
 async function rewriteInboundLinks(
   vault: string,
   from: string,
   to: string,
 ): Promise<Array<{ path: string; count: number }>> {
-  // Read all markdown files
-  const files = await listMarkdownFiles(vault);
-  const notePaths = files.filter((file) => !file.startsWith(".") && !file.startsWith(".realm.md") && !file.startsWith(".git") && !file.startsWith(".ascend") && !file.startsWith(".ascend-dev"));
-  
-  // Read all file contents
-  const fileContents = new Map<string, string>();
-  for (const file of notePaths) {
-    const content = await readFileUtil(path.join(vault, file), "utf8");
-    fileContents.set(file, content);
+  const after = (await listMarkdownFiles(vault)).filter(
+    (file) => !file.split("/").some((part) => part.startsWith(".")),
+  );
+  const moved = (file: string) => file === to || file.startsWith(`${to}/`);
+  const moves: PathMove[] = after
+    .filter(moved)
+    .map((file) => ({ from: `${from}${file.slice(to.length)}`, to: file }));
+  if (moves.length === 0) return [];
+  const before = after.map((file) => (moved(file) ? `${from}${file.slice(to.length)}` : file));
+
+  const changes: Array<{ path: string; original: string; next: string; count: number }> = [];
+  for (const file of after) {
+    const original = await readFile(path.join(vault, file), "utf8");
+    const { content, count } = rewriteMovedLinks(original, moves, before, after);
+    if (count > 0) changes.push({ path: file, original, next: content, count });
   }
-  
-  // Compute rewrites
-  const rewritten = rewriteLinksForMove(fileContents, from, to);
-  
-  // Write all changes
-  const originalContents = new Map<string, string>();
-  for (const { path: filePath, count } of rewritten) {
-    originalContents.set(filePath, await readFileUtil(path.join(vault, filePath), "utf8"));
-    await writeFile(path.join(vault, filePath), fileContents.get(filePath)!, "utf8");
-  }
-  
-  // Verify all writes succeeded by reading back
-  for (const { path: filePath, count } of rewritten) {
-    const content = await readFileUtil(path.join(vault, filePath), "utf8");
-    if (content !== fileContents.get(filePath)) {
-      // Revert on failure
-      for (const [origPath, origContent] of originalContents) {
-        await writeFile(path.join(vault, origPath), origContent, "utf8");
-      }
-      throw new Error(`Write verification failed for ${filePath}`);
+
+  const written: typeof changes = [];
+  try {
+    for (const change of changes) {
+      await writeFileAtomic(path.join(vault, change.path), change.next);
+      written.push(change);
     }
+  } catch (error) {
+    for (const change of written) {
+      await writeFileAtomic(path.join(vault, change.path), change.original);
+    }
+    throw error;
   }
-  
-  return rewritten;
+
+  return changes.map(({ path: file, count }) => ({ path: file, count }));
 }
 
 export async function copyEntry(

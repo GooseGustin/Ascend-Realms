@@ -3,7 +3,7 @@
  * Pure functions — no filesystem access.
  */
 
-import type { TrashEntry } from "@ascend/shared";
+import { resolveWikiTarget } from "./indexer.js";
 
 /**
  * Parsed wiki link from source text.
@@ -105,122 +105,61 @@ export function parseWikiLinks(content: string): ParsedWikiLink[] {
   return links;
 }
 
-/**
- * Resolve a wiki link target to a note path using the same logic as the indexer.
- * Returns the resolved note path or undefined if not found.
- */
-export function resolveWikiTarget(rawTarget: string, notePaths: string[]): string | undefined {
-  const target = rawTarget.trim().toLowerCase().replace(/\.md$/, '');
-  
-  for (const notePath of notePaths) {
-    const normalizedPath = notePath.toLowerCase().replace(/\.md$/, '');
-    if (normalizedPath === target) return notePath;
-  }
-  
-  const baseName = target.split('/').pop() || target;
-  const candidates = notePaths.filter(p => {
-    const base = p.toLowerCase().replace(/\.md$/, '').split('/').pop();
-    return base === baseName;
-  });
-  
-  if (candidates.length === 1) return candidates[0];
-  
-  return undefined;
-}
-/**
- * Rewrite wiki links in content that point to `fromPath` to point to `toPath`.
- * Preserves #fragment, #^block, and |alias suffixes.
- * Keeps basename form if unambiguous, otherwise uses path form.
- * Preserves original line endings.
- */
-export function rewriteLinks(
-  content: string,
-  options: {
-    from: string;
-    to: string;
-    notePaths: string[];
-  }
-): string {
-  const { from, to, notePaths } = options;
-  const fromNormalized = from.toLowerCase().replace(/\.md$/, '');
-  const toNormalized = to.toLowerCase().replace(/\.md$/, '');
-  const toBaseName = to.split('/').pop()?.replace(/\.md$/, '') || '';
-  
-  const toBaseCandidates = notePaths.filter(p => {
-    const base = p.toLowerCase().replace(/\.md$/, '').split('/').pop();
-    return base === toBaseName;
-  });
-  const useBasename = toBaseCandidates.length === 1;
-  
-  const lines = content.split(/\r?\n/);
-  const lineEnding = content.includes('\r\n') ? '\r\n' : '\n';
-  let modified = false;
-  const newLines = lines.map(line => {
-    const links = parseWikiLinks(line);
-    if (links.length === 0) return line;
-    
-    let newLine = line;
-    let offset = 0;
-    
-    for (const link of links) {
-      const resolved = resolveWikiTarget(link.target, notePaths);
-      if (!resolved || resolved.toLowerCase().replace(/\.md$/, '') !== fromNormalized) {
-        continue;
-      }
-      
-      let newTarget: string;
-      if (useBasename) {
-        newTarget = toBaseName;
-      } else {
-        newTarget = to.replace(/\.md$/, '');
-      }
-      
-      let newLink = `[[${newTarget}`;
-      if (link.fragment) newLink += `#${link.fragment}`;
-      if (link.alias) newLink += `|${link.alias}`;
-      newLink += ']]';
-      
-      const adjustedStart = link.start - offset;
-      const adjustedEnd = link.end - offset;
-      newLine = newLine.slice(0, adjustedStart) + newLink + newLine.slice(adjustedEnd);
-      offset += link.fullMatch.length - newLink.length;
-      modified = true;
-    }
-    
-    return newLine;
-  });
-  
-  if (!modified) return content;
-  return newLines.join(lineEnding) + (content.endsWith(lineEnding) ? lineEnding : '');
+/** One path that a rename or move changed: a note, or one note beneath a moved folder. */
+export interface PathMove {
+  from: string;
+  to: string;
 }
 
+const linkKey = (notePath: string): string => notePath.toLowerCase().replace(/\.md$/, "");
+
 /**
- * Rewrite links across multiple files for a folder move.
- * Returns array of { path, count } for files that were modified.
+ * Rewrites the `[[wiki links]]` in one note whose targets moved (ADR-0030).
+ *
+ * Targets are resolved against the vault as it was *before* the move, with
+ * the indexer's own resolver, because that is what the link meant when it was
+ * written; resolving against the vault afterwards finds nothing, since the old
+ * path is gone, which is how this once rewrote no links at all. The new form
+ * keeps the user's style: a path-qualified link stays path-qualified, and a
+ * bare name stays bare while it is still unambiguous afterwards. `#fragment`,
+ * `|alias` and a leading `!` survive; a link already right is left alone.
  */
-export function rewriteLinksForMove(
-  files: Map<string, string>,
-  fromPath: string,
-  toPath: string
-): Array<{ path: string; count: number }> {
-  const notePaths = Array.from(files.keys());
-  const results: Array<{ path: string; count: number }> = [];
-  
-  for (const [path, content] of files) {
-    const newContent = rewriteLinks(content, {
-      from: fromPath,
-      to: toPath,
-      notePaths,
-    });
-    
-    if (newContent !== content) {
-      files.set(path, newContent);
-      const oldLinks = parseWikiLinks(content).filter(l => 
-        resolveWikiTarget(l.target, notePaths)?.toLowerCase().replace(/\.md$/, '') === fromPath.toLowerCase().replace(/\.md$/, '')
-      );
-      results.push({ path, count: oldLinks.length });
-    }
+export function rewriteMovedLinks(
+  content: string,
+  moves: PathMove[],
+  before: string[],
+  after: string[],
+): { content: string; count: number } {
+  const destinations = new Map(moves.map((move) => [linkKey(move.from), move.to]));
+  const basenameCounts = new Map<string, number>();
+  for (const notePath of after) {
+    const base = linkKey(notePath).split("/").pop() ?? "";
+    basenameCounts.set(base, (basenameCounts.get(base) ?? 0) + 1);
   }
-  
-  return results;
+
+  let count = 0;
+  const lineEnding = content.includes("\r\n") ? "\r\n" : "\n";
+  const lines = content.split(/\r?\n/).map((line) => {
+    let rewritten = line;
+    // Right to left, so each replacement leaves earlier offsets valid.
+    for (const link of parseWikiLinks(line).reverse()) {
+      const resolved = resolveWikiTarget(link.target, before);
+      const destination = resolved === undefined ? undefined : destinations.get(linkKey(resolved));
+      if (destination === undefined) continue;
+
+      const fullPath = destination.replace(/\.md$/, "");
+      const base = fullPath.split("/").pop() ?? fullPath;
+      const keepBare = !link.target.includes("/") && basenameCounts.get(base.toLowerCase()) === 1;
+      const target = keepBare ? base : fullPath;
+      if (target === link.target.trim()) continue;
+
+      const embed = link.fullMatch.startsWith("!") ? "!" : "";
+      const replacement = `${embed}[[${target}${link.fragment !== undefined ? `#${link.fragment}` : ""}${link.alias !== undefined ? `|${link.alias}` : ""}]]`;
+      rewritten = rewritten.slice(0, link.start) + replacement + rewritten.slice(link.end);
+      count += 1;
+    }
+    return rewritten;
+  });
+
+  return count === 0 ? { content, count } : { content: lines.join(lineEnding), count };
 }

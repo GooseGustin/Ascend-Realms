@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { copyEntry, moveEntry } from "../src/relocate.js";
+import { copyEntry, moveEntry, renameEntry } from "../src/relocate.js";
 
 /**
  * Moving and copying touch the user's own notes, so the cases that matter here
@@ -137,5 +137,57 @@ describe("copying", () => {
 
     expect(result.to).toBe("Writing/Tasks 2.md");
     expect(await read("Writing/Tasks.md")).toBe("Do not lose me");
+  });
+});
+
+/**
+ * ADR-0030: a rename or move rewrites the wiki links that pointed at what
+ * moved. These once rewrote nothing, because old targets were resolved
+ * against the vault as it stood after the move, where the old path is gone.
+ */
+describe("rewriting inbound links", () => {
+  it("renaming a note rewrites bare and path links, keeping each one's form", async () => {
+    await write("Coding/B.md", "b\n");
+    await write("Coding/A.md", "[[B]] and [[Coding/B#Plan|the plan]] and ![[B]]\n");
+
+    const result = await renameEntry(vault, "Coding/B.md", "C");
+
+    expect(await read("Coding/A.md")).toBe(
+      "[[C]] and [[Coding/C#Plan|the plan]] and ![[C]]\n",
+    );
+    expect(result.rewritten).toEqual([{ path: "Coding/A.md", count: 3 }]);
+  });
+
+  it("renaming a folder rewrites path links to every note beneath it", async () => {
+    await write("Coding/Notes/alpha.md", "a\n");
+    await write("Coding/Notes/deep/beta.md", "b\n");
+    await write("Core/Index.md", "[[Coding/Notes/alpha]] [[Coding/Notes/deep/beta]] [[alpha]]\n");
+
+    await renameEntry(vault, "Coding/Notes", "Ideas");
+
+    expect(await exists("Coding/Ideas/deep/beta.md")).toBe(true);
+    // The bare link still resolves to the same note, so it is left alone.
+    expect(await read("Core/Index.md")).toBe(
+      "[[Coding/Ideas/alpha]] [[Coding/Ideas/deep/beta]] [[alpha]]\n",
+    );
+  });
+
+  it("moving a note rewrites links, and leaves links to other notes alone", async () => {
+    await write("Coding/B.md", "b\n");
+    await write("Coding/Other.md", "o\n");
+    await mkdir(path.join(vault, "Writing"), { recursive: true });
+    await write("Coding/A.md", "[[Coding/B]] [[Other]]\r\n");
+
+    await moveEntry(vault, "Coding/B.md", "Writing");
+
+    // Line endings survive the rewrite.
+    expect(await read("Coding/A.md")).toBe("[[Writing/B]] [[Other]]\r\n");
+  });
+
+  it("refuses a name that is already taken in the same folder", async () => {
+    await write("Coding/B.md", "b\n");
+    await write("Coding/C.md", "c\n");
+    await expect(renameEntry(vault, "Coding/B.md", "C")).rejects.toThrow("already exists");
+    expect(await read("Coding/C.md")).toBe("c\n");
   });
 });
