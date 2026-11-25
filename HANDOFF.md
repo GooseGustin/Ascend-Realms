@@ -250,7 +250,9 @@ Errors come back as `{ message, details? }` with a 4xx status. Vault paths in a 
 `encodeURIComponent`'d.
 
 ```text
-POST /api/handshake              → { ok, port, vault, environment }
+POST /api/handshake              → { ok, port, vault, environment }   sets the session cookie; never returns a token
+POST /api/handshake/token        → { token }   CLI credential only, no Origin; a one-time handshake token
+GET  /api/ws                     → WebSocket upgrade (T9 protocol, src/protocol.ts); same auth as HTTP
 GET  /api/health                 → { ok, port, vault, environment }
 GET  /api/status                 → ServiceStatus            gitState is HARDCODED "unavailable"
 GET  /api/bootstrap              → { ok, vault, realms, files, inboxCount }

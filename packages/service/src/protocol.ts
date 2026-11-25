@@ -1,0 +1,414 @@
+import type { ProtocolEnvelope, ProtocolError, ServiceState } from "@ascend/shared";
+import { queryRealms } from "./indexer.js";
+import { readNote } from "./vault.js";
+import {
+  commitTaskToDaily,
+  completeTaskAndIndex,
+  createProjectAndIndex,
+  createRealmAndIndex,
+  createTaskInRealm,
+  type OperationContext,
+  OperationError,
+  removeTaskAndIndex,
+  saveNoteAndIndex,
+  tailLogs,
+  type TaskTarget,
+} from "./operations.js";
+
+/**
+ * The WebSocket protocol (IMPLEMENTATION.md §2, HANDOFF.md T9).
+ *
+ * Every message in either direction is a versioned envelope. A client sends
+ * `command`s; the Service answers each with a `response` or an `error` that
+ * carries the command's own `id`, and pushes `event`s to every socket. Event
+ * ids are the Service's sequence numbers, as decimal strings, so a client that
+ * reconnects can say `hello { since }` and receive only what it missed.
+ *
+ * Commands call the same functions in `operations.ts` as the HTTP routes: one
+ * implementation, two transports. Nothing here touches the vault directly.
+ */
+
+/** Stable error codes a client may branch on. Never renumber or rename one. */
+export const ErrorCodes = {
+  invalidJson: "invalid_json",
+  invalidEnvelope: "invalid_envelope",
+  unsupportedVersion: "unsupported_version",
+  unknownCommand: "unknown_command",
+  invalidPayload: "invalid_payload",
+  notFound: "not_found",
+  operationFailed: "operation_failed",
+} as const;
+
+/** Every command the socket accepts, besides `hello`. */
+export const COMMANDS = [
+  "note.read",
+  "note.save",
+  "task.create",
+  "task.commit",
+  "task.complete",
+  "task.remove",
+  "task.subtask.toggle",
+  "realm.list",
+  "realm.create",
+  "project.create",
+  "logs.tail",
+] as const;
+
+/** Events the Service pushes. */
+export const EVENTS = {
+  /** The index changed: a poll found edits, or a command wrote files. */
+  indexChanged: "index.changed",
+  /** The git state the status bar shows moved, e.g. clean to dirty or conflict. */
+  gitStateChanged: "git.state.changed",
+  /** The local date moved past midnight, so today's Daily Note is a new file. */
+  dailyRollover: "daily.rollover",
+} as const;
+
+// ---------------------------------------------------------------- event log
+
+/**
+ * A bounded ring of recent events, for replay on reconnect. Bounded because a
+ * client away for longer than the ring covers is better served by a snapshot
+ * than by thousands of stale events.
+ */
+export interface EventLog {
+  /** A random id for this Service lifetime; sequence numbers restart with it. */
+  epoch: string;
+  /** The sequence number of the latest event; 0 before the first. */
+  seq: number;
+  buffer: ProtocolEnvelope[];
+  capacity: number;
+  listeners: Set<(event: ProtocolEnvelope) => void>;
+}
+
+/** Creates an empty event log that holds the last `capacity` events. */
+export function createEventLog(capacity = 500): EventLog {
+  return { epoch: crypto.randomUUID(), seq: 0, buffer: [], capacity, listeners: new Set() };
+}
+
+/** Records an event, then hands it to every listener (the socket broadcast). */
+export function publishEvent(log: EventLog, type: string, payload: unknown): ProtocolEnvelope {
+  log.seq += 1;
+  const event: ProtocolEnvelope = { v: 1, id: String(log.seq), kind: "event", type, payload };
+  log.buffer.push(event);
+  if (log.buffer.length > log.capacity) log.buffer.splice(0, log.buffer.length - log.capacity);
+  for (const listener of log.listeners) listener(event);
+  return event;
+}
+
+/**
+ * The events after `since`, or `undefined` when replay cannot be trusted: the
+ * client is from another Service lifetime (its epoch differs, or its sequence
+ * is ahead of ours), or the events it missed have already left the ring.
+ */
+export function eventsSince(
+  log: EventLog,
+  since: number,
+  epoch?: string,
+): ProtocolEnvelope[] | undefined {
+  if (epoch !== undefined && epoch !== log.epoch) return undefined;
+  if (!Number.isInteger(since) || since < 0 || since > log.seq) return undefined;
+  const oldest = log.seq - log.buffer.length + 1;
+  if (since + 1 < oldest) return undefined;
+  return log.buffer.filter((event) => Number(event.id) > since);
+}
+
+// ------------------------------------------------------------------- dedup
+
+/**
+ * Replies to recent commands, keyed by the client's command id. A client that
+ * loses its socket mid-command cannot know whether the command ran, so it
+ * resends with the same id; the Service answers from here instead of acting
+ * twice. The promise is stored, not the result, so a retry that lands while
+ * the first attempt is still running waits for it rather than racing it.
+ */
+export interface DedupCache {
+  ttlMs: number;
+  entries: Map<string, { expiresAt: number; reply: Promise<ProtocolEnvelope[]> }>;
+}
+
+/** Creates a dedup cache that remembers each command id for `ttlMs`. */
+export function createDedupCache(ttlMs = 60_000): DedupCache {
+  return { ttlMs, entries: new Map() };
+}
+
+function pruneDedup(cache: DedupCache, now: number): void {
+  // Insertion order is arrival order and every entry has the same TTL, so the
+  // expired ones are all at the front.
+  for (const [id, entry] of cache.entries) {
+    if (entry.expiresAt > now) break;
+    cache.entries.delete(id);
+  }
+}
+
+// ---------------------------------------------------------------- dispatch
+
+/** What the protocol needs from the Service, passed in explicitly. */
+export interface ProtocolContext extends OperationContext {
+  logger: { tail: (lineCount: number) => Promise<string> };
+  events: EventLog;
+  dedup: DedupCache;
+  /** The identity fields a `hello` response carries. */
+  describe: () => { vault: string; environment: string; port: number };
+  /** A full state snapshot, for a client whose missed events are gone. */
+  snapshot: () => ServiceState;
+  now?: (() => number) | undefined;
+}
+
+type Payload = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Payload {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function errorEnvelope(id: string, type: string, error: ProtocolError): ProtocolEnvelope<ProtocolError> {
+  return { v: 1, id, kind: "error", type, payload: error };
+}
+
+function invalid(message: string): OperationError {
+  return new OperationError(ErrorCodes.invalidPayload, message);
+}
+
+function requireString(payload: Payload, key: string): string {
+  const value = payload[key];
+  if (typeof value !== "string" || value.length === 0) throw invalid(`"${key}" must be a non-empty string`);
+  return value;
+}
+
+function optionalString(payload: Payload, key: string): string | undefined {
+  const value = payload[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw invalid(`"${key}" must be a string`);
+  return value;
+}
+
+function optionalNumber(payload: Payload, key: string): number | undefined {
+  const value = payload[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) throw invalid(`"${key}" must be a number`);
+  return value;
+}
+
+function optionalBoolean(payload: Payload, key: string): boolean | undefined {
+  const value = payload[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw invalid(`"${key}" must be a boolean`);
+  return value;
+}
+
+function taskTarget(payload: Payload): TaskTarget {
+  const line = optionalNumber(payload, "line");
+  const blockId = optionalString(payload, "blockId");
+  if (line === undefined && blockId === undefined) throw invalid('A task needs a "line" or a "blockId"');
+  return {
+    path: requireString(payload, "path"),
+    ...(line === undefined ? {} : { line }),
+    ...(blockId === undefined ? {} : { blockId }),
+  };
+}
+
+/** Runs one command and returns its response payload. Throws on failure. */
+async function runCommand(context: ProtocolContext, type: string, payload: Payload): Promise<unknown> {
+  switch (type) {
+    case "note.read":
+      return readNote(context.vault, requireString(payload, "path"));
+    case "note.save": {
+      const content = payload.content;
+      if (typeof content !== "string") throw invalid('"content" must be a string');
+      return saveNoteAndIndex(context, requireString(payload, "path"), content);
+    }
+    case "task.create": {
+      const path = optionalString(payload, "path");
+      const heading = optionalString(payload, "heading");
+      return createTaskInRealm(context, {
+        realm: optionalString(payload, "realm") || "Core",
+        text: requireString(payload, "text"),
+        ...(path === undefined ? {} : { path }),
+        ...(heading === undefined ? {} : { heading }),
+      });
+    }
+    case "task.commit": {
+      const date = optionalString(payload, "date");
+      return commitTaskToDaily(context, {
+        ...taskTarget(payload),
+        ...(date === undefined ? {} : { date }),
+      });
+    }
+    // A subtask is a task: ticking one goes through the same completion path,
+    // which cascades and reaches the Daily copy (HANDOFF.md §8, trap 7). The
+    // separate name exists so a client can say what the user did.
+    case "task.complete":
+    case "task.subtask.toggle": {
+      const done = optionalBoolean(payload, "done");
+      return completeTaskAndIndex(context, {
+        ...taskTarget(payload),
+        ...(done === undefined ? {} : { done }),
+      });
+    }
+    case "task.remove":
+      return removeTaskAndIndex(context, taskTarget(payload));
+    case "realm.list":
+      return { realms: queryRealms(context.database) };
+    case "realm.create":
+      return createRealmAndIndex(
+        context,
+        requireString(payload, "name"),
+        optionalString(payload, "purpose") ?? "",
+      );
+    case "project.create":
+      return createProjectAndIndex(
+        context,
+        optionalString(payload, "realm") || "Core",
+        requireString(payload, "name"),
+      );
+    case "logs.tail":
+      return tailLogs(context.logger, optionalNumber(payload, "lines"));
+    default:
+      throw new OperationError(ErrorCodes.unknownCommand, `Unknown command "${type}"`);
+  }
+}
+
+function toProtocolError(error: unknown): ProtocolError {
+  if (error instanceof OperationError) {
+    return {
+      code: error.code,
+      message: error.message,
+      ...(error.details === undefined ? {} : { details: error.details }),
+    };
+  }
+  if (isRecord(error) && error.code === "ENOENT") {
+    return { code: ErrorCodes.notFound, message: "No such note or folder in the vault" };
+  }
+  return {
+    code: ErrorCodes.operationFailed,
+    message: error instanceof Error ? error.message : "Unknown error",
+  };
+}
+
+async function execute(
+  context: ProtocolContext,
+  id: string,
+  type: string,
+  payload: Payload,
+): Promise<ProtocolEnvelope[]> {
+  try {
+    const result = await runCommand(context, type, payload);
+    return [{ v: 1, id, kind: "response", type, payload: result }];
+  } catch (error) {
+    return [errorEnvelope(id, type, toProtocolError(error))];
+  }
+}
+
+/**
+ * `hello { since?, epoch? }`. Replays the events after `since` when the ring
+ * still holds them all; otherwise answers with a full snapshot. Either way the
+ * response carries the current `epoch` and `seq` for the next reconnect.
+ */
+function hello(context: ProtocolContext, id: string, payload: Payload): ProtocolEnvelope[] {
+  const since = optionalNumber(payload, "since");
+  const epoch = optionalString(payload, "epoch");
+  const base = { ...context.describe(), epoch: context.events.epoch, seq: context.events.seq };
+  const replay = since === undefined ? undefined : eventsSince(context.events, since, epoch);
+  if (replay === undefined) {
+    return [
+      { v: 1, id, kind: "response", type: "hello", payload: { ...base, replay: false, snapshot: context.snapshot() } },
+    ];
+  }
+  return [
+    { v: 1, id, kind: "response", type: "hello", payload: { ...base, replay: true, replayed: replay.length } },
+    ...replay,
+  ];
+}
+
+/**
+ * Handles one raw socket message and returns the envelopes to send back to
+ * that socket, in order. It never throws: every failure becomes an `error`
+ * envelope with a stable code, because a socket handler that throws drops the
+ * reply and leaves the client waiting forever.
+ */
+export async function handleMessage(context: ProtocolContext, raw: string): Promise<ProtocolEnvelope[]> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [errorEnvelope("", "error", { code: ErrorCodes.invalidJson, message: "Message must be valid JSON" })];
+  }
+  if (!isRecord(parsed)) {
+    return [errorEnvelope("", "error", { code: ErrorCodes.invalidEnvelope, message: "Message must be an envelope object" })];
+  }
+  const id = typeof parsed.id === "string" ? parsed.id : "";
+  const type = typeof parsed.type === "string" ? parsed.type : "error";
+  if (parsed.v !== 1) {
+    return [
+      errorEnvelope(id, type, {
+        code: ErrorCodes.unsupportedVersion,
+        message: "Only protocol version 1 is supported",
+        details: { v: parsed.v ?? null },
+      }),
+    ];
+  }
+  if (
+    id.length === 0 ||
+    parsed.kind !== "command" ||
+    typeof parsed.type !== "string" ||
+    (parsed.payload !== undefined && !isRecord(parsed.payload))
+  ) {
+    return [
+      errorEnvelope(id, type, {
+        code: ErrorCodes.invalidEnvelope,
+        message: "A command needs v: 1, a non-empty id, kind \"command\", a type and an object payload",
+      }),
+    ];
+  }
+  const payload: Payload = isRecord(parsed.payload) ? parsed.payload : {};
+
+  // hello changes nothing, so it is never deduplicated: a reconnect that reuses
+  // an id must still get a fresh replay.
+  if (type === "hello") {
+    try {
+      return hello(context, id, payload);
+    } catch (error) {
+      return [errorEnvelope(id, type, toProtocolError(error))];
+    }
+  }
+
+  const now = (context.now ?? Date.now)();
+  pruneDedup(context.dedup, now);
+  const seen = context.dedup.entries.get(id);
+  if (seen) return seen.reply;
+  const reply = execute(context, id, type, payload);
+  context.dedup.entries.set(id, { expiresAt: now + context.dedup.ttlMs, reply });
+  return reply;
+}
+
+// --------------------------------------------------------------- observing
+
+/** What the poll looks at each tick, to tell what changed since the last. */
+export interface Observation {
+  gitState: string;
+  /** The local date, YYYY-MM-DD. */
+  date: string;
+}
+
+/**
+ * Turns one poll tick into events: index changes the scan found, a moved git
+ * state, and a date rollover. `previous` is undefined on the first tick, which
+ * only sets the baseline — the Service starting is not a change.
+ */
+export function publishObservation(
+  log: EventLog,
+  previous: Observation | undefined,
+  current: Observation,
+  scan: { changed: number; removed: number } | undefined,
+): void {
+  if (scan && (scan.changed > 0 || scan.removed > 0)) {
+    publishEvent(log, EVENTS.indexChanged, { changed: scan.changed, removed: scan.removed });
+  }
+  if (!previous) return;
+  if (previous.gitState !== current.gitState) {
+    publishEvent(log, EVENTS.gitStateChanged, { gitState: current.gitState, previous: previous.gitState });
+  }
+  if (previous.date !== current.date) {
+    publishEvent(log, EVENTS.dailyRollover, { date: current.date, previous: previous.date });
+  }
+}
