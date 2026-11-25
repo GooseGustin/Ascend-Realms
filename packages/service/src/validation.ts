@@ -8,12 +8,14 @@ export const renameSchema = z.object({
 
 export const moveSchema = z.object({
   source: z.string().min(1, "Source path is required").max(500, "Source path too long"),
-  destination: z.string().min(1, "Destination is required").max(500, "Destination path too long"),
+  // Empty means the vault root, which the destination picker offers.
+  destination: z.string().max(500, "Destination path too long"),
 });
 
 export const copySchema = z.object({
   source: z.string().min(1, "Source path is required").max(500, "Source path too long"),
-  destination: z.string().min(1, "Destination is required").max(500, "Destination path too long"),
+  // Empty means the vault root, which the destination picker offers.
+  destination: z.string().max(500, "Destination path too long"),
 });
 
 export const trashRestoreSchema = z.object({

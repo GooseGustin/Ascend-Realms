@@ -7,6 +7,7 @@ import {
   createDailyNote,
   listMarkdownFiles,
   readNote,
+  resolveInside,
   saveNote,
 } from "./vault.js";
 import { carryTask, deferTask } from "./tasks.js";
@@ -443,18 +444,19 @@ export async function handleRequest(request: Request, context: RequestContext): 
       (url.pathname === "/api/move" || url.pathname === "/api/copy") &&
       request.method === "POST"
     ) {
-      const body = await readBody<{ source?: string; destination?: string }>(request);
-      if (!body.source || typeof body.destination !== "string") {
+      const isMove = url.pathname === "/api/move";
+      const parsed = (isMove ? moveSchema : copySchema).safeParse(await readBody(request));
+      if (!parsed.success) {
         return sendError(
           "A source and a destination folder are required",
           400,
-          undefined,
+          parsed.error.flatten().fieldErrors,
           request,
           port,
         );
       }
-      const relocate = url.pathname === "/api/move" ? moveEntry : copyEntry;
-      const result = await relocate(context.vault, body.source, body.destination);
+      const relocateEntry = isMove ? moveEntry : copyEntry;
+      const result = await relocateEntry(context.vault, parsed.data.source, parsed.data.destination);
       await rebuildIndex(context.database, context.vault);
       return sendJson({ ok: true, ...result }, {}, request, port);
     }
@@ -538,6 +540,17 @@ export async function handleRequest(request: Request, context: RequestContext): 
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-|-$/g, "") || "untitled"
         }.md`;
+      // Creating is not saving. The app refuses a taken name, but the Service
+      // is the one writer, so it refuses too rather than overwrite a note.
+      if (await Bun.file(resolveInside(context.vault, notePath)).exists()) {
+        return sendError(
+          `A note already exists at ${notePath}. Choose another name.`,
+          409,
+          undefined,
+          request,
+          port,
+        );
+      }
       const created = await saveNote(context.vault, notePath, body.content);
       await reindexNote(context.database, context.vault, created.path);
       return sendJson(created, {}, request, port);
@@ -741,24 +754,9 @@ export async function handleRequest(request: Request, context: RequestContext): 
         return sendJson({ ok: false, message: "Invalid input", errors: parsed.error.flatten().fieldErrors }, { status: 400 }, request, port);
       }
       const result = await relocate.renameEntry(context.vault, parsed.data.source, parsed.data.newName);
-      return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
-    }
-    if (url.pathname === "/api/move" && request.method === "POST") {
-      const body = await readBody(request);
-      const parsed = moveSchema.safeParse(body);
-      if (!parsed.success) {
-        return sendJson({ ok: false, message: "Invalid input", errors: parsed.error.flatten().fieldErrors }, { status: 400 }, request, port);
-      }
-      const result = await relocate.moveEntry(context.vault, parsed.data.source, parsed.data.destination);
-      return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
-    }
-    if (url.pathname === "/api/copy" && request.method === "POST") {
-      const body = await readBody(request);
-      const parsed = copySchema.safeParse(body);
-      if (!parsed.success) {
-        return sendJson({ ok: false, message: "Invalid input", errors: parsed.error.flatten().fieldErrors }, { status: 400 }, request, port);
-      }
-      const result = await relocate.copyEntry(context.vault, parsed.data.source, parsed.data.destination);
+      // A rename moves a path and rewrites links in other notes, so the index
+      // is rebuilt like a move's; otherwise search and the pool keep the old path.
+      await rebuildIndex(context.database, context.vault);
       return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
     }
 

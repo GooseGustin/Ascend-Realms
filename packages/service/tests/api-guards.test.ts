@@ -1,0 +1,103 @@
+/**
+ * Guards on routes that write, each of which once let a request do more than
+ * it asked: overwrite a note on create, land a task in a Realm that does not
+ * exist, or leave the index pointing at a path a rename had just vacated.
+ */
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Database } from "bun:sqlite";
+import { handleRequest } from "../src/api.js";
+import { createAuthState } from "../src/auth.js";
+import { scanVault } from "../src/indexer.js";
+import { migrateDatabase } from "../src/migrate.js";
+import { bootstrapVault } from "../src/vault.js";
+
+const PORT = 45997;
+const APP_ORIGIN = `http://127.0.0.1:${PORT}`;
+const SCHEMA_DIR = path.join(import.meta.dirname, "..", "src", "db", "schema");
+
+let vault: string;
+let database: Database;
+
+beforeEach(async () => {
+  vault = await mkdtemp(path.join(tmpdir(), "ascend-guards-"));
+  database = new Database(":memory:");
+  await migrateDatabase(database, SCHEMA_DIR);
+  await bootstrapVault(vault);
+  await scanVault(database, vault);
+});
+
+afterEach(async () => {
+  database.close();
+  await rm(vault, { recursive: true, force: true });
+});
+
+function call(method: string, route: string, body?: unknown): Promise<Response> {
+  return handleRequest(
+    new Request(`${APP_ORIGIN}${route}`, {
+      method,
+      headers: { origin: APP_ORIGIN, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+    {
+      config: { environment: "development" as const, vault, portPreferences: [] },
+      vault,
+      database,
+      cacheDirectory: path.join(vault, ".ascend-dev"),
+      configDir: path.join(vault, "config"),
+      logger: { tail: async () => "" },
+      auth: createAuthState("guards-token"),
+      startedAt: Date.now(),
+      appDistDirectory: path.join(vault, "dist"),
+      getPort: () => PORT,
+      stop: async () => {},
+    },
+  );
+}
+
+test("creating a note at a taken path is refused and the original survives", async () => {
+  const first = await call("POST", "/api/notes", {
+    path: "Core/Plan.md",
+    content: "Original\n",
+  });
+  expect(first.status).toBe(200);
+
+  const second = await call("POST", "/api/notes", {
+    path: "Core/Plan.md",
+    content: "Replacement\n",
+  });
+  expect(second.status).toBe(409);
+  expect(await readFile(path.join(vault, "Core", "Plan.md"), "utf8")).toContain("Original");
+});
+
+test("a task bound for a Realm that does not exist is refused, and no folder appears", async () => {
+  const response = await call("POST", "/api/tasks?realm=Core", {
+    path: "Nowhere/Tasks.md",
+    text: "Lost task",
+  });
+  expect(response.status).toBe(400);
+  expect(await stat(path.join(vault, "Nowhere")).catch(() => undefined)).toBeUndefined();
+});
+
+test("a task bound for another existing Realm is accepted", async () => {
+  await call("POST", "/api/realm", { name: "Writing", purpose: "Draft" });
+  const response = await call("POST", "/api/tasks?realm=Core", {
+    path: "Writing/Tasks.md",
+    text: "Outline chapter one",
+  });
+  expect(response.status).toBe(200);
+});
+
+test("a rename leaves search pointing at the new path", async () => {
+  await call("POST", "/api/notes", { path: "Core/Draft.md", content: "zephyrine notes\n" });
+
+  const renamed = await call("POST", "/api/rename", { source: "Core/Draft.md", newName: "Final" });
+  expect(renamed.status).toBe(200);
+
+  const { results } = (await (await call("GET", "/api/search?q=zephyrine")).json()) as {
+    results: { path: string }[];
+  };
+  expect(results.map((result) => result.path)).toEqual(["Core/Final.md"]);
+});

@@ -19,6 +19,8 @@ export default defineConfig({
         // cookie. Presenting the dev server's own origin — which the Service
         // allowlists — is what stands in for that here.
         headers: { origin: "http://127.0.0.1:5173" },
+        // The WebSocket lives at /api/ws, so the same proxy has to carry upgrades.
+        ws: true,
       },
     },
   },

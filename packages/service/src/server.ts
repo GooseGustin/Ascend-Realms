@@ -16,6 +16,7 @@ import { ServiceLogger } from "./logger.js";
 import { acquireLock, clearLock, writeLock } from "./lock.js";
 import { migrateDatabase } from "./migrate.js";
 import { rebuildIndex, scanVault } from "./indexer.js";
+import { sweepReviewed } from "./inbox.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
 import * as git from "./git.js";
 import * as trash from "./trash.js";
@@ -111,6 +112,15 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     if (rewritten.length) await logger.log("info", `Added an id to ${rewritten.length} notes`);
   }
 
+  // A kept item whose 24 hours ran out while the Service was down should not
+  // survive into the first index, so the sweep runs before it.
+  const inboxContext = { vault, cacheDirectory, database: database.database };
+  try {
+    await sweepReviewed(inboxContext);
+  } catch (error) {
+    await logger.log("warn", `Inbox sweep failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
   // The index is a cache, so a schema change just throws it away and rebuilds.
   // Otherwise a scan catches whatever changed while the Service was not running.
   const indexed = schemaChanged
@@ -149,6 +159,9 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   // tab focus; this covers a long-open tab and anything a plugin writes. Each
   // tick also checks the git state and the date, and pushes what moved.
   const pollTick = async (): Promise<void> => {
+    // Kept inbox items expire after 24 hours (ADR-0031). Sweeping before the
+    // scan means the rewritten Inbox.md is indexed in the same tick.
+    await sweepReviewed(inboxContext);
     const scan = await scanVault(database.database, vault);
     const current = observe();
     publishObservation(events, lastObservation, current, scan);

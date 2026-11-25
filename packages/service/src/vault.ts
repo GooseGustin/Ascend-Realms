@@ -6,7 +6,6 @@ import { PALETTES, paletteForName, validateView, sanitizePurpose, type Palette }
 import { localDateString } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { moveToTrash } from "./trash.js";
 
 export { parseFrontmatter } from "./frontmatter.js";
 
@@ -326,10 +325,6 @@ export async function saveNote(
   await writeFile(temporary, finalContent, "utf8");
   await rename(temporary, filePath);
   return readNote(vault, relativePathValue);
-}
-export async function deleteNote(vault: string, relativePathValue: string): Promise<void> {
-  const cacheDir = getCacheDirectory(vault, "development");
-  await moveToTrash({ vault, cacheDirectory: cacheDir, database: null as any }, relativePathValue, "note");
 }
 /**
  * Writes a whole file through a temporary sibling and a rename, so a crash
