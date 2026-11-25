@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { FolderPlus } from "lucide-react";
+import { describeError } from "../api";
 import { PanelFrame } from "./PanelFrame";
 
 /**
@@ -19,16 +20,23 @@ export function NewProjectPanel({
 }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
+  // A failure keeps the panel open with the name still typed, and says why,
+  // rather than closing as though the project had been made.
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed || busy) return;
     setBusy(true);
+    setFailed(null);
     try {
       await onCreate(trimmed);
       setName("");
       onClose();
+    } catch (caught) {
+      const report = describeError(caught, "Could not create the project");
+      setFailed(report.hint ? `${report.message} ${report.hint}` : report.message);
     } finally {
       setBusy(false);
     }
@@ -58,6 +66,12 @@ export function NewProjectPanel({
           A project is a folder with an <code className="font-mono">index.md</code>, so it stays an
           ordinary part of the vault. Task counts roll up from every note inside it.
         </p>
+
+        {failed && (
+          <p className="text-xs text-[var(--danger)]" role="alert">
+            {failed}
+          </p>
+        )}
 
         <button
           type="submit"

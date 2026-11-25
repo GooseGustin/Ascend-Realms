@@ -12,6 +12,51 @@ export class ApiError extends Error {
   }
 }
 
+/** An error as the workspace shows it: what failed, and what to try next. */
+export interface ErrorReport {
+  message: string;
+  hint: string | undefined;
+}
+
+/**
+ * Turns whatever a request threw into a message naming what failed and a hint
+ * saying what to try.
+ *
+ * A bare "Request failed with status 500" leaves the reader nowhere, and a
+ * widget that silently goes blank is worse. The status says which of a handful
+ * of situations this is, and each has one useful next step.
+ */
+export function describeError(caught: unknown, failed: string): ErrorReport {
+  if (caught instanceof ApiError) {
+    const message = `${failed}: ${caught.message}`;
+    if (caught.status === 401 || caught.status === 403)
+      return { message, hint: "The session has lapsed. Reload this tab to reconnect." };
+    if (caught.status === 404)
+      return {
+        message,
+        hint: "It may have been moved or deleted outside Ascend. Switch away and back to rescan the vault.",
+      };
+    if (caught.status === 409)
+      return { message, hint: "The file changed underneath. Reopen it and try again." };
+    if (caught.status >= 500)
+      return {
+        message,
+        hint: "The Service hit an error. Try again; if it repeats, the Service log says why.",
+      };
+    return { message, hint: "Check what was entered and try again." };
+  }
+  // `fetch` rejects with a TypeError when nothing answers at all.
+  if (caught instanceof TypeError)
+    return {
+      message: `${failed}: the Service is not answering.`,
+      hint: "Start it with `bun run start` (or check `ascend status`), then try again.",
+    };
+  return {
+    message: caught instanceof Error ? `${failed}: ${caught.message}` : failed,
+    hint: undefined,
+  };
+}
+
 let authToken: string | null = null;
 
 function setAuthToken(token: string) {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Plus, ChevronDown, Folder } from "lucide-react";
 import type { Realm as SharedRealm, Project as SharedProject } from "@ascend/shared";
-import { api } from "../api";
+import { api, describeError } from "../api";
 import { DestinationPicker, foldersIn } from "../explorer/DestinationPicker";
 
 interface TaskWidgetProps {
@@ -51,7 +51,8 @@ export function TaskWidget({ realms, projects, selectedRealm, onTaskCreated }: T
       setShowPicker(false);
       onTaskCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create task");
+      const report = describeError(err, "Could not add the task");
+      setError(report.hint ? `${report.message} ${report.hint}` : report.message);
     }
   };
 
@@ -82,7 +83,12 @@ export function TaskWidget({ realms, projects, selectedRealm, onTaskCreated }: T
             className="task-input"
             autoFocus
           />
-          <button type="submit" className="task-submit" disabled={!text.trim() || !destination}>
+          <button
+            type="submit"
+            className="task-submit"
+            disabled={!text.trim() || !destination}
+            aria-label="Add task"
+          >
             <Plus className="w-4 h-4" />
           </button>
         </div>

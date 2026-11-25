@@ -7,11 +7,10 @@ import { ChevronDown, ChevronRight, Hash, Tag, Plus, X } from "lucide-react";
  * is the part of its notes widget worth having: the raw block is machine
  * configuration, and reading it as prose is what made it render as a heading.
  *
- * This is a read of frontmatter, not a second way to write it. The block is
- * still editable in the note, but only by navigating into the collapsed range
- * with the keyboard — there is nothing to click, because the decoration hides
- * it. Making this strip focus the editor inside the block is the obvious next
- * step and is not done.
+ * The raw block stays editable in the note: the editor collapses it into a
+ * strip of its own (`FrontmatterWidget` in decorations.ts, built from
+ * `parseProperties` below), and pressing that strip puts the cursor in the
+ * YAML.
  */
 
 interface Property {

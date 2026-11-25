@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Calendar, FileText, Folder, Search } from "lucide-react";
 import type { Note } from "@ascend/shared";
-import { api } from "../api";
+import { api, describeError } from "../api";
 import { PanelFrame } from "./PanelFrame";
 
 /**
@@ -28,8 +28,12 @@ export function SearchPanel({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Note[]>([]);
   const [searching, setSearching] = useState(false);
+  // A failed search is not an empty one: "Nothing matches" would tell the
+  // reader the vault lacks something it may well hold.
+  const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
+    setFailed(null);
     if (query.trim().length < 2) {
       setResults([]);
       return;
@@ -39,7 +43,11 @@ export function SearchPanel({
       void api
         .search(query)
         .then((result) => setResults(result.results))
-        .catch(() => setResults([]))
+        .catch((caught: unknown) => {
+          const report = describeError(caught, "Search failed");
+          setResults([]);
+          setFailed(report.hint ? `${report.message} ${report.hint}` : report.message);
+        })
         .finally(() => setSearching(false));
     }, 200);
     return () => window.clearTimeout(timer);
@@ -68,6 +76,10 @@ export function SearchPanel({
         {query.trim().length < 2 ? (
           <p className="text-xs text-[var(--ink-dim)] py-6 text-center">
             Type at least two characters.
+          </p>
+        ) : failed ? (
+          <p className="text-xs text-[var(--danger)] py-6 text-center" role="alert">
+            {failed}
           </p>
         ) : searching && results.length === 0 ? (
           <p className="text-xs text-[var(--ink-dim)] py-6 text-center">Searching…</p>

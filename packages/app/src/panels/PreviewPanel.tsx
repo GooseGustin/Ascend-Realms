@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Eye, Link2 } from "lucide-react";
 import type { Note } from "@ascend/shared";
-import { api } from "../api";
+import { api, describeError } from "../api";
 import { PanelFrame } from "./PanelFrame";
 import { renderMarkdown } from "./markdown";
 
@@ -24,8 +24,12 @@ export function PreviewPanel({
   onClose: () => void;
 }) {
   const [links, setLinks] = useState<string[]>([]);
+  // "Nothing links here yet" would be a false statement about the vault when
+  // the request failed, so a failure is said as one.
+  const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
+    setFailed(null);
     if (!note.path) {
       setLinks([]);
       return;
@@ -36,7 +40,12 @@ export function PreviewPanel({
       .then((result) => {
         if (active) setLinks(result.links);
       })
-      .catch(() => undefined);
+      .catch((caught: unknown) => {
+        if (!active) return;
+        const report = describeError(caught, "Backlinks could not be loaded");
+        setLinks([]);
+        setFailed(report.hint ? `${report.message} ${report.hint}` : report.message);
+      });
     return () => {
       active = false;
     };
@@ -59,7 +68,11 @@ export function PreviewPanel({
           <Link2 className="w-3 h-3" />
           Backlinks ({links.length})
         </h3>
-        {links.length === 0 ? (
+        {failed ? (
+          <p className="text-xs text-[var(--danger)]" role="alert">
+            {failed}
+          </p>
+        ) : links.length === 0 ? (
           <p className="text-xs text-[var(--ink-dim)]">Nothing links here yet.</p>
         ) : (
           <div className="flex flex-col gap-1">

@@ -20,9 +20,16 @@ import {
   User,
   X,
 } from "lucide-react";
-import { InlineNameInput } from "./InlineNameInput";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import type { RelocateMode } from "./DestinationPicker";
+import { treeKeyMove } from "./treeKeys";
 
 /**
  * The file explorer, ported from the AI Studio prototype (ADR-0027).
@@ -32,10 +39,14 @@ import type { RelocateMode } from "./DestinationPicker";
  * derived from it. That is the one structural change — the tree, the
  * collapsible Core groups and the hover actions are its shape.
  *
- * There is no "new folder": in a Markdown vault a folder exists because a note
- * is in it, so creating a note at `Projects/thing/notes.md` is what makes the
- * folder. Nor is there "move" — the Service has no route for it yet, and a menu
- * item that does nothing is worse than its absence.
+ * In a Markdown vault a folder exists because a note is in it, so "New folder"
+ * asks for the folder's first note as well (see `NewItemDialog`); the explorer
+ * only says *where*, and App.tsx opens the dialog.
+ *
+ * The tree is an ARIA tree with one tab stop: Tab lands on the open note's row
+ * (or the first row), and the arrow keys move from there — see `treeKeys.ts`.
+ * Each row's hover actions are reachable by Tab from that row only, so tabbing
+ * past the explorer is one keystroke, not one per note.
  */
 
 /**
@@ -108,7 +119,7 @@ function Overflow({
           setOpen((value) => !value);
         }}
         title={`More for ${target.split("/").pop()}`}
-        aria-label="More actions"
+        aria-label={`More actions for ${target.split("/").pop()}`}
         aria-haspopup="menu"
         aria-expanded={open}
         type="button"
@@ -198,6 +209,9 @@ function Row({
   text,
   active,
   depth,
+  level,
+  expanded,
+  label: accessibleName,
   onClick,
   action,
   badge,
@@ -207,6 +221,12 @@ function Row({
   text: string;
   active?: boolean;
   depth: number;
+  /** The row's depth in the tree, 1-based, for `aria-level`. */
+  level: number;
+  /** Set for a folder: whether its children are showing. */
+  expanded?: boolean;
+  /** An accessible name, when the visible text alone would mislead. */
+  label?: string;
   onClick: () => void;
   /** Revealed on hover. For buttons. */
   action?: React.ReactNode;
@@ -216,6 +236,7 @@ function Row({
 }) {
   return (
     <div
+      data-tree-row
       style={{ paddingLeft: `${depth * 12}px` }}
       className={`group flex items-center justify-between pr-1 rounded transition-colors ${
         active
@@ -226,6 +247,11 @@ function Row({
       <button
         onClick={onClick}
         type="button"
+        role="treeitem"
+        aria-level={level}
+        aria-selected={active ?? false}
+        {...(expanded === undefined ? {} : { "aria-expanded": expanded })}
+        {...(accessibleName ? { "aria-label": accessibleName } : {})}
         className={`flex-1 flex items-center gap-1.5 text-left truncate py-1 px-1.5 cursor-pointer ${mono ? "font-mono" : ""}`}
       >
         {icon}
@@ -233,12 +259,35 @@ function Row({
       </button>
       {badge && <span className="shrink-0">{badge}</span>}
       {action && (
-        <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0 flex">
+        <span
+          data-tree-actions
+          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity shrink-0 flex"
+        >
           {action}
         </span>
       )}
     </div>
   );
+}
+
+/** The tree's rows in visible order. */
+function treeItems(tree: HTMLElement): HTMLElement[] {
+  return Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"]'));
+}
+
+/**
+ * Makes `current` the tree's single tab stop, and lets Tab reach only that
+ * row's actions. Everything else is reached with the arrow keys.
+ */
+function setRovingFocus(items: HTMLElement[], current: HTMLElement | undefined): void {
+  for (const item of items) {
+    const index = item === current ? 0 : -1;
+    item.tabIndex = index;
+    const row = item.closest("[data-tree-row]");
+    row
+      ?.querySelectorAll<HTMLElement>("[data-tree-actions] button")
+      .forEach((button) => (button.tabIndex = index));
+  }
 }
 
 function Branch({
@@ -269,6 +318,7 @@ function Branch({
     return (
       <Row
         depth={depth}
+        level={depth + 1}
         icon={<FileText className="w-3.5 h-3.5 text-[var(--ink-dim)] shrink-0" />}
         text={label(node.name)}
         active={selected === node.path}
@@ -282,6 +332,9 @@ function Branch({
     <div>
       <Row
         depth={depth}
+        level={depth + 1}
+        expanded={open}
+        label={node.name}
         mono
         icon={
           <>
@@ -369,6 +422,9 @@ function DatedGroup({
     <div>
       <Row
         depth={0}
+        level={1}
+        expanded={open}
+        label={title}
         mono
         icon={
           <>
@@ -388,6 +444,7 @@ function DatedGroup({
           <Row
             key={path}
             depth={2}
+            level={2}
             mono
             icon={null}
             text={label(path.split("/").pop() ?? path)}
@@ -404,27 +461,6 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
     <div className="px-1.5 pt-3 pb-1 text-[10px] font-semibold tracking-[0.12em] uppercase text-[var(--ink-dim)]">
       {children}
     </div>
-  );
-}
-
-function CreatingInput({
-  folder,
-  mode,
-  onSubmit,
-  onCancel,
-}: {
-  folder: string;
-  mode: "note" | "folder";
-  onSubmit: (folder: string, name: string) => void;
-  onCancel: () => void;
-}) {
-  return (
-    <InlineNameInput
-      placeholder={mode === "note" ? "Note name" : "Folder name"}
-      onSubmit={(name) => onSubmit(folder, name)}
-      onCancel={onCancel}
-      autoFocus
-    />
   );
 }
 
@@ -502,17 +538,69 @@ export function FileExplorer({
     [files, isCore],
   );
 
+  const treeRef = useRef<HTMLDivElement>(null);
+
+  // After every render, re-elect the tab stop: rows come and go as folders
+  // open and files load, and a row React has just mounted is tabbable by
+  // default. The row that has focus keeps it; otherwise the open note's row.
+  useEffect(() => {
+    const element = treeRef.current;
+    if (!element) return;
+    const items = treeItems(element);
+    const current =
+      items.find((item) => item === document.activeElement) ??
+      items.find((item) => item.getAttribute("aria-selected") === "true") ??
+      items[0];
+    setRovingFocus(items, current);
+  });
+
+  const onTreeFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.getAttribute("role") !== "treeitem" || !treeRef.current) return;
+    setRovingFocus(treeItems(treeRef.current), target);
+  };
+
+  const onTreeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    // Keys pressed on a row's action buttons or in its menu are theirs.
+    if (target.getAttribute("role") !== "treeitem" || !treeRef.current) return;
+    const items = treeItems(treeRef.current);
+    const rows = items.map((item) => {
+      const expanded = item.getAttribute("aria-expanded");
+      return {
+        level: Number(item.getAttribute("aria-level") ?? "1"),
+        expanded: expanded === null ? undefined : expanded === "true",
+      };
+    });
+    const move = treeKeyMove(rows, items.indexOf(target), event.key);
+    if (!move) return;
+    event.preventDefault();
+    if ("focus" in move) items[move.focus]?.focus();
+    else items[move.toggle]?.click();
+  };
+
   return (
-    <aside className="border-r border-[var(--ink-line)] bg-[var(--page)] flex flex-col min-h-0 text-[13px]">
+    <aside
+      className="border-r border-[var(--ink-line)] bg-[var(--page)] flex flex-col min-h-0 text-[13px]"
+      aria-label={`${realm} files`}
+    >
       <WorkspaceHeader realm={realm} purpose={purpose} />
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-2 flex flex-col gap-0.5">
+      <div
+        ref={treeRef}
+        role="tree"
+        aria-label={`${realm} notes`}
+        onKeyDown={onTreeKeyDown}
+        onFocus={onTreeFocus}
+        className="flex-1 min-h-0 overflow-y-auto p-2 flex flex-col gap-0.5"
+      >
         {/* The Inbox badge counts what is left to triage, so it is absent at
             zero rather than showing a reassuring 0 nobody needs to read. */}
         {inbox && (
           <>
             <Row
               depth={0}
+              level={1}
               icon={<Inbox className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />}
               text="Inbox.md"
               active={selected === inbox}
@@ -525,7 +613,7 @@ export function FileExplorer({
                 ) : undefined
               }
             />
-            <div className="h-px bg-[var(--ink-line)] my-1.5" />
+            <div className="h-px bg-[var(--ink-line)] my-1.5" role="separator" />
           </>
         )}
 
@@ -557,6 +645,7 @@ export function FileExplorer({
               <Row
                 key={entry.file}
                 depth={0}
+                level={1}
                 icon={entry.icon}
                 text={entry.file}
                 active={selected === `Core/${entry.file}`}
@@ -585,14 +674,25 @@ export function FileExplorer({
         )}
       </div>
 
-      <div className="p-2">
+      {/* The Realm's own root has no folder row to carry these actions, so
+          they sit at the foot of the tree. */}
+      <div className="p-2 flex gap-1.5">
         <button
           onClick={() => onNewNote(realm)}
           type="button"
-          className="w-full px-3 py-2 rounded-lg border border-dashed border-[var(--ink-line)] text-[var(--ink-dim)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer flex items-center gap-2 text-xs"
+          className="flex-1 px-3 py-2 rounded-lg border border-dashed border-[var(--ink-line)] text-[var(--ink-dim)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer flex items-center gap-2 text-xs"
         >
           <Plus className="w-3.5 h-3.5" />
           New note
+        </button>
+        <button
+          onClick={() => onNewFolder(realm)}
+          type="button"
+          title={`New folder in ${realm}/`}
+          aria-label={`New folder in ${realm}`}
+          className="px-3 py-2 rounded-lg border border-dashed border-[var(--ink-line)] text-[var(--ink-dim)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer grid place-items-center"
+        >
+          <FolderPlus className="w-3.5 h-3.5" />
         </button>
       </div>
     </aside>

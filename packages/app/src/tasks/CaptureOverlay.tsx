@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { X, Plus, ChevronDown, Folder } from "lucide-react";
 import type { Realm as SharedRealm, Project as SharedProject } from "@ascend/shared";
-import { api } from "../api";
+import { api, describeError } from "../api";
 import { DestinationPicker, foldersIn } from "../explorer/DestinationPicker";
 
 interface CaptureOverlayProps {
@@ -80,7 +80,8 @@ export function CaptureOverlay({
       onTaskCreated();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create task");
+      const report = describeError(err, "Could not capture the task");
+      setError(report.hint ? `${report.message} ${report.hint}` : report.message);
     }
   };
 
@@ -126,7 +127,12 @@ export function CaptureOverlay({
               className="capture-input"
               autoFocus
             />
-            <button type="submit" className="capture-submit" disabled={!text.trim() || !destination}>
+            <button
+              type="submit"
+              className="capture-submit"
+              disabled={!text.trim() || !destination}
+              aria-label="Capture task"
+            >
               <Plus className="w-4 h-4" />
             </button>
           </div>

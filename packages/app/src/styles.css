@@ -86,9 +86,20 @@ button, input, textarea { font: inherit; color: inherit; }
 .muted { color: var(--text-dim); }
 .small { font-size: 12px; }
 
-button:focus-visible, input:focus-visible, textarea:focus-visible {
+/* One ring for everything focusable. The accent alone can sit too close to a
+   Realm's wash, or to pale paper, to read — so the ring is two-tone: the accent
+   with a halo that contrasts with the surface under it. Keyboard focus only
+   (`:focus-visible`); a mouse click draws nothing. */
+:where(button, a, input, textarea, select, [tabindex], [role="treeitem"]):focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ink) 30%, transparent);
+}
+/* On paper the ring darkens toward the paper's text colour instead. */
+:where(.widget, .note-paper, .overlay-card)
+  :where(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline-color: color-mix(in srgb, var(--accent) 75%, var(--text));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 /* CodeMirror note editor */
@@ -860,3 +871,65 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .backlink-path { font-family: var(--mono); font-size: 10px; color: var(--text-dim); }
+
+/* ── Frontmatter strip (decorations.ts) ───────────────────────────────── */
+
+/* The collapsed `---` block: one quiet row of properties. Pressing it puts the
+   cursor inside the block, and the raw YAML returns. */
+.cm-frontmatter {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px;
+  margin: 0 0 8px; padding: 5px 10px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface-2);
+  font-family: var(--mono); font-size: 11px; line-height: 1.5;
+  color: var(--text-dim); cursor: text;
+}
+.cm-frontmatter:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.cm-frontmatter-item { display: inline-flex; gap: 6px; min-width: 0; max-width: 100%; }
+.cm-frontmatter-value {
+  color: var(--text); max-width: 28ch;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ── Right Panel landmark ──────────────────────────────────────────────── */
+
+/* App.tsx wraps the panel in a named landmark. The wrapper is now the grid
+   column, and the panel inside it keeps every rule it had. */
+.right-panel-region { display: flex; flex-direction: column; min-height: 0; }
+.right-panel-region > .right-panel { flex: 1; }
+@media (max-width: 1180px) {
+  .right-panel-region { position: fixed; inset: 56px 0 0 auto; z-index: 30; }
+}
+
+/* ── Note switcher, new-item dialog, error detail ──────────────────────── */
+
+.overlay-error { margin: 0; font-size: 12px; color: var(--danger); }
+.switcher {
+  position: fixed; inset: 0; z-index: 45;
+  display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh;
+  background: color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.switcher-card {
+  width: min(520px, calc(100vw - 32px)); background: var(--page); color: var(--ink);
+  border: 1px solid var(--ink-line); border-radius: 12px; overflow: hidden;
+  box-shadow: 0 12px 40px rgb(0 0 0 / .3);
+}
+.switcher-card input {
+  width: 100%; border: none; border-bottom: 1px solid var(--ink-line);
+  padding: 12px 14px; background: transparent; color: var(--ink); font-size: 14px;
+}
+/* The input is the only thing in the card, and the highlighted row already
+   shows where Enter goes; a ring around the whole field would be noise. */
+.switcher-card input:focus-visible { outline: none; box-shadow: none; }
+.switcher-list { max-height: 50vh; overflow-y: auto; margin: 0; padding: 4px; list-style: none; }
+.switcher-item {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+  padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 13px;
+}
+.switcher-item[aria-selected="true"] { background: var(--page-2); box-shadow: inset 2px 0 0 var(--accent); }
+.switcher-path {
+  font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.switcher-empty { padding: 14px; font-size: 12px; color: var(--ink-dim); }
+.error-banner-hint { display: block; font-size: 12px; opacity: .85; margin-top: 2px; }
