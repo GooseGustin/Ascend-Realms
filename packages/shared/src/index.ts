@@ -177,4 +177,28 @@ export interface TrashEntry {
   contentPath: string;
 }
 
+/**
+ * One capture waiting in `Core/Inbox.md` (ADR-0031). `hash` is the item's
+ * identity — line numbers shift whenever anything above an item changes — and
+ * `line` is where it sat when the Service read it, a hint that makes the
+ * common case cheap. `line` is 1-based like every other line in the protocol.
+ */
+export interface InboxItem {
+  hash: string;
+  line: number;
+  text: string;
+  /** Local `YYYY-MM-DDTHH:mm` from a `%%reviewed:…%%` marker, when kept. */
+  reviewedAt: string | undefined;
+}
+
+/**
+ * Where Triage files an inbox item. Exactly one destination, never a mirror:
+ * a Realm's `Tasks.md`, a project's `index.md` under `## Tasks`, or the end of
+ * an existing note.
+ */
+export type InboxDestination =
+  | { kind: "realm-tasks"; realm: string }
+  | { kind: "project"; realm: string; project: string }
+  | { kind: "note"; path: string };
+
 export * from "./dates.js";

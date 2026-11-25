@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { migrateDatabase } from "../src/migrate.js";
-import { queryDailyTasks, queryTasks, rebuildIndex } from "../src/indexer.js";
+import { queryCommittedBlockIds, queryDailyTasks, queryTasks, rebuildIndex } from "../src/indexer.js";
+import { commitTask } from "../src/vault.js";
 import {
   applyCompletion,
   carryTask,
@@ -213,6 +214,89 @@ describe("repeating tasks", () => {
   test("is not fooled by a tag that merely starts the same way", () => {
     expect(isRepeating("Write the #dailyplanner post")).toBe(false);
     expect(isRepeating("Nothing repeating here")).toBe(false);
+  });
+});
+
+describe("repeating tasks stay in the pool", () => {
+  const DATE = "2026-09-22";
+  const DAILY = `Core/Daily/${DATE}.md`;
+
+  beforeEach(async () => {
+    await write("Coding/Tasks.md", "- [ ] Stretch #daily\n- [ ] Ship the thing ^t7f3a2\n");
+    await rebuildIndex(database, vault);
+  });
+
+  async function commit(line: number): Promise<void> {
+    await commitTask(vault, { path: "Coding/Tasks.md", line }, DATE);
+    await rebuildIndex(database, vault);
+  }
+
+  function dailyLines(content: string, needle: string): string[] {
+    return content.split("\n").filter((line) => line.includes(needle));
+  }
+
+  test("committing a #daily line leaves it open in the pool", async () => {
+    await commit(1);
+    const pool = queryTasks(database, "Coding").filter((task) => task.text.includes("Stretch"));
+    expect(pool).toHaveLength(1);
+    expect(pool[0]?.done).toBe(false);
+  });
+
+  test("a source line without a block id is stamped, and the copy shares it", async () => {
+    await commit(1);
+    const source = await read("Coding/Tasks.md");
+    const id = source.match(/Stretch #daily \^([a-z0-9]{6})/)?.[1];
+    expect(id).toBeDefined();
+    expect(await read(DAILY)).toContain(`- [ ] Stretch #daily ^${id}`);
+    expect(queryCommittedBlockIds(database, DATE)).toContain(id ?? "");
+  });
+
+  test("committing it twice in one day gives two Daily lines sharing one block id", async () => {
+    await commit(1);
+    await commit(1);
+    const copies = dailyLines(await read(DAILY), "Stretch");
+    expect(copies).toHaveLength(2);
+    expect(new Set(copies.map((line) => line.match(/\^([a-z0-9]{6})/)?.[1])).size).toBe(1);
+  });
+
+  test("an ordinary task committed twice is planned once", async () => {
+    await commit(2);
+    await commit(2);
+    expect(dailyLines(await read(DAILY), "Ship the thing")).toHaveLength(1);
+  });
+
+  test("completing one copy completes today's instance once and leaves the rule open", async () => {
+    await commit(1);
+    await commit(1);
+    const id = (await read("Coding/Tasks.md")).match(/\^([a-z0-9]{6})/)?.[1] ?? "";
+    const first = (await read(DAILY)).split("\n").findIndex((line) => line.includes("Stretch")) + 1;
+
+    const result = await completeTask(database, vault, { path: DAILY, line: first, done: true });
+    expect(result.written).toEqual([DAILY]);
+    expect(result.changed).toBe(2);
+    expect(dailyLines(await read(DAILY), "Stretch")).toEqual([
+      `- [x] Stretch #daily ^${id}`,
+      `- [x] Stretch #daily ^${id}`,
+    ]);
+    // The source is a standing rule; ticking today's copy must not retire it.
+    expect(await read("Coding/Tasks.md")).toContain(`- [ ] Stretch #daily ^${id}`);
+
+    // A second tick of the other copy is a no-op, not a toggle back.
+    await rebuildIndex(database, vault);
+    const again = await completeTask(database, vault, { path: DAILY, line: first + 1, done: true });
+    expect(again.changed).toBe(0);
+    expect(dailyLines(await read(DAILY), "[x] Stretch")).toHaveLength(2);
+  });
+
+  test("an ordinary task still writes back to both copies", async () => {
+    await commit(2);
+    const result = await completeTask(database, vault, {
+      path: "Coding/Tasks.md",
+      blockId: "t7f3a2",
+      done: true,
+    });
+    expect(result.written).toEqual(["Coding/Tasks.md", DAILY]);
+    expect(await read(DAILY)).toContain("- [x] Ship the thing ^t7f3a2");
   });
 });
 

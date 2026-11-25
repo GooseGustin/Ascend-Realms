@@ -1,0 +1,392 @@
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import type { Database } from "bun:sqlite";
+import type { InboxDestination, InboxItem } from "@ascend/shared";
+import { queryTasksByBlockId } from "./indexer.js";
+import { trashText } from "./trash.js";
+import { createTask, resolveInside, writeFileAtomic } from "./vault.js";
+
+/**
+ * Triage: draining `Core/Inbox.md`, the one inbox above the Realms (ADR-0025),
+ * by the rules ADR-0031 sets down.
+ *
+ * An item is a blank-line-separated block, identified by a hash of its text
+ * rather than by its line, because any capture or edit above an item shifts
+ * every line below it. Headings and the seeded sentence are not items.
+ *
+ * One deliberate refinement: a block that *starts* with a top-level bullet is
+ * split at each top-level bullet. A list typed by hand in Obsidian has no blank
+ * lines between its entries, and reading five bullets as one capture would make
+ * Triage file five unrelated things as a single task. A block that starts with
+ * prose stays whole, bullets and all, because there the bullets belong to it.
+ *
+ * Every rewrite of the inbox preserves its line endings and goes through
+ * temp-file-and-rename. Filing writes the destination first and only then
+ * removes the item, so a failure part-way leaves the item in the inbox — at
+ * worst it is filed twice, never lost.
+ */
+
+/** What every inbox operation needs. It is the trash's context, since Drop and the sweep use it. */
+export interface InboxContext {
+  vault: string;
+  cacheDirectory: string;
+  database: Database;
+}
+
+/** Which item a request means: its hash, plus the line it was read at. */
+export interface InboxRef {
+  line: number;
+  hash: string;
+}
+
+/** The outcome of a Triage action. `changed` means the item is no longer where the client saw it. */
+export type InboxResult =
+  | { ok: true; written: string[] }
+  | { ok: false; reason: "changed"; message: string };
+
+/** Vault-relative path of the one inbox. */
+export const INBOX_PATH = "Core/Inbox.md";
+
+const SEED_SENTENCE = "Captured links and text land here.";
+const HEADING = /^#{1,6}\s/;
+const TOP_LEVEL_BULLET = /^([-*+]|\d+[.)])\s/;
+const REVIEWED = /\s*%%reviewed:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})%%/g;
+const REVIEWED_ONE = /%%reviewed:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})%%/;
+const EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+const CHANGED: InboxResult = {
+  ok: false,
+  reason: "changed",
+  message: "The inbox changed since it was read. Refresh and try again.",
+};
+
+/** An item together with the 0-based line range it occupies. */
+interface Block extends InboxItem {
+  start: number;
+  end: number;
+}
+
+interface InboxFile {
+  lines: string[];
+  eol: string;
+  blocks: Block[];
+}
+
+function hashOf(text: string): string {
+  return createHash("sha256").update(text.replace(REVIEWED, "").trim()).digest("hex");
+}
+
+/** The first line after the frontmatter, which the seeded inbox has. */
+function bodyStart(lines: string[]): number {
+  if (lines[0]?.trim() !== "---") return 0;
+  const closing = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  return closing === -1 ? 0 : closing + 1;
+}
+
+function toBlock(lines: string[], start: number, end: number): Block {
+  const text = lines.slice(start, end + 1).join("\n").trim();
+  return {
+    hash: hashOf(text),
+    line: start + 1,
+    text: text.replace(REVIEWED, "").trim(),
+    reviewedAt: text.match(REVIEWED_ONE)?.[1] ?? undefined,
+    start,
+    end,
+  };
+}
+
+function parseBlocks(lines: string[]): Block[] {
+  const blocks: Block[] = [];
+  let start = -1;
+  let splitsOnBullets = false;
+  const close = (end: number) => {
+    if (start !== -1) blocks.push(toBlock(lines, start, end));
+    start = -1;
+  };
+
+  for (let index = bodyStart(lines); index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (!line.trim() || HEADING.test(line) || line.trim() === SEED_SENTENCE) {
+      close(index - 1);
+      continue;
+    }
+    if (start !== -1 && splitsOnBullets && TOP_LEVEL_BULLET.test(line)) close(index - 1);
+    if (start === -1) {
+      start = index;
+      splitsOnBullets = TOP_LEVEL_BULLET.test(line);
+    }
+  }
+  close(lines.length - 1);
+  return blocks;
+}
+
+/** Parses inbox text into its items, in file order. Exported for tests and for the count. */
+export function parseInbox(content: string): InboxItem[] {
+  return parseBlocks(content.split(/\r?\n/)).map(({ hash, line, text, reviewedAt }) => ({
+    hash,
+    line,
+    text,
+    reviewedAt,
+  }));
+}
+
+async function loadInbox(vault: string): Promise<InboxFile> {
+  const content = await readFile(resolveInside(vault, INBOX_PATH), "utf8").catch(() => "");
+  const lines = content.split(/\r?\n/);
+  return { lines, eol: content.includes("\r\n") ? "\r\n" : "\n", blocks: parseBlocks(lines) };
+}
+
+async function saveInbox(vault: string, file: InboxFile): Promise<void> {
+  await writeFileAtomic(resolveInside(vault, INBOX_PATH), file.lines.join(file.eol));
+}
+
+/** The line hint wins when it still holds the same text; otherwise the first item with that hash. */
+function locate(blocks: Block[], ref: InboxRef): Block | undefined {
+  return (
+    blocks.find((block) => block.line === ref.line && block.hash === ref.hash) ??
+    blocks.find((block) => block.hash === ref.hash)
+  );
+}
+
+/**
+ * Takes a block's lines out, and one of the blank lines that separated it, so
+ * draining an inbox does not leave it a column of empty lines.
+ */
+function removeBlock(lines: string[], block: Block): void {
+  lines.splice(block.start, block.end - block.start + 1);
+  const before = lines[block.start - 1];
+  const after = lines[block.start];
+  // At the top of the file there is no line before, and a leading blank line
+  // is as much a gap as a doubled one.
+  if ((before === undefined || !before.trim()) && after !== undefined && !after.trim() && lines.length > 1) {
+    lines.splice(block.start, 1);
+  }
+}
+
+function localStamp(now: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(
+    now.getHours(),
+  )}:${pad(now.getMinutes())}`;
+}
+
+/** A local `YYYY-MM-DDTHH:mm` stamp read back as a local time, as it was written. */
+function parseStamp(stamp: string): Date {
+  const [date = "", time = ""] = stamp.split("T");
+  const [year = 0, month = 1, day = 1] = date.split("-").map(Number);
+  const [hours = 0, minutes = 0] = time.split(":").map(Number);
+  return new Date(year, month - 1, day, hours, minutes);
+}
+
+/**
+ * The text a filed item becomes as a task: its lines joined by one space, with
+ * quote markers, bullets and any checkbox stripped, since the task line brings
+ * its own.
+ */
+export function taskTextOf(text: string): string {
+  return text
+    .replace(REVIEWED, "")
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\s*>\s?/, "")
+        .replace(/^\s*([-*+]|\d+[.)])\s+(\[[ xX>]\]\s+)?/, "")
+        .trim(),
+    )
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** A single path segment: a Realm or project name must not walk anywhere. */
+function plainName(value: string, what: string): string {
+  const name = value.trim();
+  if (!name || name.includes("/") || name.includes("\\") || name === "." || name === "..") {
+    throw new Error(`Invalid ${what} name`);
+  }
+  return name;
+}
+
+async function isFile(vault: string, relative: string): Promise<boolean> {
+  return stat(resolveInside(vault, relative))
+    .then((info) => info.isFile())
+    .catch(() => false);
+}
+
+/**
+ * Resolves a destination to the vault path it writes, refusing anything that
+ * would create a file or a Realm as a side effect: Triage files into what
+ * exists, and a typo must not conjure a folder.
+ */
+async function destinationPath(vault: string, destination: InboxDestination): Promise<string> {
+  if (destination.kind === "realm-tasks") {
+    const realm = plainName(destination.realm, "Realm");
+    if (!(await isFile(vault, `${realm}/.realm.md`))) throw new Error(`No Realm named ${realm}`);
+    return `${realm}/Tasks.md`;
+  }
+  if (destination.kind === "project") {
+    const realm = plainName(destination.realm, "Realm");
+    const project = plainName(destination.project, "project");
+    const index = `${realm}/Projects/${project}/index.md`;
+    if (!(await isFile(vault, index))) throw new Error(`No project named ${project} in ${realm}`);
+    return index;
+  }
+  const notePath = destination.path.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (
+    !notePath.endsWith(".md") ||
+    notePath === INBOX_PATH ||
+    notePath.split("/").some((segment) => segment.startsWith("."))
+  ) {
+    throw new Error("Choose a note to file into");
+  }
+  if (!(await isFile(vault, notePath))) throw new Error(`No note at ${notePath}`);
+  return notePath;
+}
+
+/** Every item in the inbox, oldest first, after expiring reviewed items past their 24 hours. */
+export async function listInbox(ctx: InboxContext, now = new Date()): Promise<InboxItem[]> {
+  await sweepReviewed(ctx, now);
+  return parseInbox(
+    await readFile(resolveInside(ctx.vault, INBOX_PATH), "utf8").catch(() => ""),
+  );
+}
+
+/**
+ * How many untriaged captures sit in `Core/Inbox.md` — the explorer's badge.
+ * Reviewed items are excluded: Keep is a decision, so a kept item is no longer
+ * work waiting to be done.
+ */
+export async function countInboxItems(vault: string): Promise<number> {
+  const content = await readFile(resolveInside(vault, INBOX_PATH), "utf8").catch(() => "");
+  return parseInbox(content).filter((item) => item.reviewedAt === undefined).length;
+}
+
+/**
+ * Moves reviewed items older than 24 hours to the trash and out of the inbox.
+ * This rewrites a user-authored file unattended, which ADR-0031 accepts: the
+ * user chose the policy by pressing Keep, and the trash holds the item for the
+ * retention period. Returns how many items it expired.
+ */
+export async function sweepReviewed(ctx: InboxContext, now = new Date()): Promise<number> {
+  const file = await loadInbox(ctx.vault);
+  const expired = file.blocks.filter(
+    (block) =>
+      block.reviewedAt !== undefined &&
+      now.getTime() - parseStamp(block.reviewedAt).getTime() >= EXPIRY_MS,
+  );
+  if (expired.length === 0) return 0;
+  // Trash first, so an item is never out of the inbox without being in the trash.
+  for (const block of expired) {
+    await trashText(ctx, INBOX_PATH, file.lines.slice(block.start, block.end + 1).join("\n"), "inbox-block", now);
+  }
+  for (const block of [...expired].reverse()) removeBlock(file.lines, block);
+  await saveInbox(ctx.vault, file);
+  return expired.length;
+}
+
+/**
+ * Files an item into exactly one destination, then removes it from the inbox.
+ *
+ * The destination is written first. If that write fails the inbox is never
+ * touched, so it stays byte-identical; a line lost between the two files is
+ * the one outcome that must not happen.
+ */
+export async function fileInboxItem(
+  ctx: InboxContext,
+  ref: InboxRef,
+  destination: InboxDestination,
+): Promise<InboxResult> {
+  const before = await loadInbox(ctx.vault);
+  const block = locate(before.blocks, ref);
+  if (!block) return CHANGED;
+
+  const target = await destinationPath(ctx.vault, destination);
+  if (destination.kind === "note") {
+    const filePath = resolveInside(ctx.vault, target);
+    const existing = await readFile(filePath, "utf8");
+    const separator = existing.length === 0 ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
+    await writeFileAtomic(filePath, `${existing}${separator}${block.text}\n`);
+  } else {
+    const text = taskTextOf(block.text);
+    if (!text) throw new Error("That item has no text to file as a task");
+    const isTaken = (id: string) => queryTasksByBlockId(ctx.database, id).length > 0;
+    await createTask(ctx.vault, target, text, {
+      isTaken,
+      ...(destination.kind === "project" ? { heading: "Tasks" } : {}),
+    });
+  }
+
+  // Re-read rather than reuse `before`: a capture may have landed while the
+  // destination was being written, and rewriting the stale copy would drop it.
+  const after = await loadInbox(ctx.vault);
+  const current = locate(after.blocks, { line: block.line, hash: block.hash });
+  if (current) {
+    removeBlock(after.lines, current);
+    await saveInbox(ctx.vault, after);
+  }
+  return { ok: true, written: [target, INBOX_PATH] };
+}
+
+/**
+ * Keep: the item stays, marked `%%reviewed:YYYY-MM-DDTHH:mm%%` in local time on
+ * its last line, and leaves the inbox for the trash 24 hours later. Keeping an
+ * already-kept item restarts its clock.
+ */
+export async function keepInboxItem(
+  ctx: InboxContext,
+  ref: InboxRef,
+  now = new Date(),
+): Promise<InboxResult> {
+  const file = await loadInbox(ctx.vault);
+  const block = locate(file.blocks, ref);
+  if (!block) return CHANGED;
+  for (let index = block.start; index <= block.end; index += 1) {
+    file.lines[index] = (file.lines[index] ?? "").replace(REVIEWED, "");
+  }
+  file.lines[block.end] = `${file.lines[block.end] ?? ""} %%reviewed:${localStamp(now)}%%`;
+  await saveInbox(ctx.vault, file);
+  return { ok: true, written: [INBOX_PATH] };
+}
+
+/** Drop: the item goes to the trash now, then out of the inbox. */
+export async function dropInboxItem(
+  ctx: InboxContext,
+  ref: InboxRef,
+  now = new Date(),
+): Promise<InboxResult> {
+  const file = await loadInbox(ctx.vault);
+  const block = locate(file.blocks, ref);
+  if (!block) return CHANGED;
+  await trashText(ctx, INBOX_PATH, file.lines.slice(block.start, block.end + 1).join("\n"), "inbox-block", now);
+  removeBlock(file.lines, block);
+  await saveInbox(ctx.vault, file);
+  return { ok: true, written: [INBOX_PATH] };
+}
+
+/** Narrows an untrusted request body to a destination, or undefined. */
+export function parseDestination(value: unknown): InboxDestination | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  if (record.kind === "realm-tasks" && typeof record.realm === "string") {
+    return { kind: "realm-tasks", realm: record.realm };
+  }
+  if (
+    record.kind === "project" &&
+    typeof record.realm === "string" &&
+    typeof record.project === "string"
+  ) {
+    return { kind: "project", realm: record.realm, project: record.project };
+  }
+  if (record.kind === "note" && typeof record.path === "string") {
+    return { kind: "note", path: record.path };
+  }
+  return undefined;
+}
+
+/** Narrows an untrusted request body to an item reference, or undefined. */
+export function parseRef(value: unknown): InboxRef | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record.hash !== "string" || !record.hash) return undefined;
+  const line = typeof record.line === "number" && Number.isInteger(record.line) ? record.line : 0;
+  return { line, hash: record.hash };
+}

@@ -231,6 +231,12 @@ Block IDs use `^` followed by six base-36 characters, for example `^t7f3a2`. The
 
 Carry count lives inline as `%%carried:N%%`, for example `- [ ] Write the launch email %%carried:3%% ^t7f3a2`. Repeating tasks may be committed twice; both Daily copies carry the same ID, and completion is deduplicated by ID and current state.
 
+What committing and completing mean for a repeating task (`#daily`/`#weekly`), as built:
+
+- Committing stamps the source with a block id if it has none, then copies the line under `## Plan`. An ordinary task already in that Daily Note is not copied again; a repeating one is, giving a second line with the same id.
+- The source line stays open and stays in the pool. The pool **badges** any line whose id appears in today's Daily Note ("committed today", with a repeat icon for repeating lines) rather than hiding it. The badge is derived from the Daily Note (`GET /api/daily/committed`), so it resets at local midnight with no stored state.
+- Completing a Daily copy of a repeating task completes every copy with that id **in that Daily Note** — one day's instance, completed once — and does **not** write back to the source, which is a standing rule, nor to other days' copies. Ticking the repeating source itself retires the rule and touches no Daily copy. Ordinary tasks keep two-way write-back. In every case, a line already in the requested state is left alone, so a second tick is a no-op rather than a toggle.
+
 **Repeating tasks** carry an inline `%%days:mon,wed%%` marker that names exactly which weekdays the task is due. `#daily` has no marker and means every day. The marker is part of the line so the rule travels with the task. Tail tokens (`%%days%%`, `%%carried%%`, `^id`) may appear in any order when READ; RENDER emits days, carried, id in that order. Day tokens: `mon tue wed thu fri sat sun`, lowercase, comma-separated. No marker = every day. `#daily` has no marker (always every day). The days marker is meaningful only with `#weekly`.
 
 A Task Widget submission creates a top-level task in the selected destination. The destination is exactly one of current Realm `Tasks.md`, another Realm's `Tasks.md`, or a project `index.md` under `## Tasks`. It never writes a mirror to both `Tasks.md` and a project index.
@@ -250,6 +256,8 @@ Inbound links to a deleted note are left broken (the backlink index already keep
 The Inbox is a single note at `Core/Inbox.md`. Items are blank-line-separated blocks; headings and the seed sentence "Captured links and text land here." are not items. Each item is identified by a content hash (SHA-256 of the block's trimmed text WITHOUT the reviewed marker), not by line number.
 
 Keep appends `%%reviewed:YYYY-MM-DDTHH:mm%%` (local time) to the block's last line. Reviewed blocks leave the inbox 24 hours later (to the trash, kind inbox-block) and are not counted in the explorer badge. Drop moves the block immediately to the trash (kind inbox-block). File writes the destination first (task, note, or project), then removes the block; a failed destination write leaves the inbox byte-identical.
+
+A block that starts with a top-level bullet is split at each top-level bullet, so a list typed by hand without blank lines is one item per bullet; a block that starts with prose stays whole. A request names an item by `{ line, hash }`: the line is a hint, the hash is the identity, and a hash no longer in the file is a 409. Routes: `GET /api/inbox`, `POST /api/inbox/file { line, hash, destination }`, `POST /api/inbox/keep { line, hash }`, `DELETE /api/inbox { line, hash }`; `destination` is `{ kind: "realm-tasks", realm }`, `{ kind: "project", realm, project }` or `{ kind: "note", path }`, and must already exist.
 
 Sweep runs on startup, on the 30s poll, and on `GET /api/inbox`. The Service rewrites a user-authored file unattended on the expiry sweep — accepted because the user set the policy and it is recoverable for 15 days.
 

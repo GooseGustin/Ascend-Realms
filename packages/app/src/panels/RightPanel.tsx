@@ -1,9 +1,10 @@
-import { Bot, Inbox, Timer } from "lucide-react";
+import { Bot, Timer } from "lucide-react";
 import type { Note } from "@ascend/shared";
 import { PanelFrame } from "./PanelFrame";
 import { PreviewPanel } from "./PreviewPanel";
 import { SearchPanel } from "./SearchPanel";
 import { NewProjectPanel } from "./NewProjectPanel";
+import { TriagePanel } from "./TriagePanel";
 import type { PanelId } from "./Rail";
 
 /**
@@ -11,25 +12,34 @@ import type { PanelId } from "./Rail";
  * it rather than being covered, because a panel that hides the note it is
  * about defeats itself (docs/stage1-ui-design.md §2).
  *
- * Triage, Chat and Dungeon are stage-gated rather than absent: the prototype
- * has all three built, and they are lifted when Stages 2 and 6 arrive. Saying
- * so here is better than a rail button that silently does nothing.
+ * Chat and Dungeon are stage-gated rather than absent: the prototype has both
+ * built, and they are lifted when Stages 2 and 6 arrive. Saying so here is
+ * better than a rail button that silently does nothing.
  */
 export function RightPanel({
   panel,
   realm,
   note,
   draft,
+  realms = [realm],
+  files = [],
   onSelect,
   onCreateProject,
+  onInboxChanged = () => undefined,
   onClose,
 }: {
   panel: PanelId;
   realm: string;
   note: Note;
   draft: string;
+  /** Realm names, for Triage's destination picker. */
+  realms?: string[];
+  /** Every vault file, from which Triage derives the projects and notes to file into. */
+  files?: string[];
   onSelect: (path: string) => void;
   onCreateProject: (name: string) => Promise<void>;
+  /** Triage reports the new untriaged count after every action, for the explorer badge. */
+  onInboxChanged?: (inboxCount: number) => void;
   onClose: () => void;
 }) {
   // `right-panel` is what the layout CSS keys on, including the narrow-window
@@ -45,17 +55,13 @@ export function RightPanel({
       )}
 
       {panel === "triage" && (
-        <PanelFrame
-          title="Triage"
-          subtitle="Core/Inbox.md"
-          icon={<Inbox className="w-3.5 h-3.5" />}
+        <TriagePanel
+          realm={realm}
+          realms={realms}
+          files={files}
+          onInboxChanged={onInboxChanged}
           onClose={onClose}
-        >
-          <p className="text-xs text-[var(--ink-dim)] leading-relaxed">
-            One inbox, above the Realms (ADR-0025). It is a note you can open and edit now; the
-            widget that files items into Realms is not scheduled yet.
-          </p>
-        </PanelFrame>
+        />
       )}
 
       {panel === "chat" && (

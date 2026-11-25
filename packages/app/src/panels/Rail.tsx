@@ -32,7 +32,7 @@ const ITEMS: RailItem[] = [
   { id: "preview", label: "Preview and backlinks", icon: Eye },
   { id: "search", label: "Search the vault", icon: Search },
   { id: "project", label: "New project", icon: FolderPlus },
-  { id: "triage", label: "Triage the inbox", icon: Inbox, stage: "not scheduled" },
+  { id: "triage", label: "Triage the inbox", icon: Inbox },
   { id: "chat", label: "The Steward", icon: Bot, stage: "Stage 6" },
   { id: "dungeon", label: "Dungeon and Presets", icon: Timer, stage: "Stage 2" },
 ];

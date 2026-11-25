@@ -1,4 +1,13 @@
-import type { GitStatus, Note, Project, Realm, Task, TrashEntry } from "@ascend/shared";
+import type {
+  GitStatus,
+  InboxDestination,
+  InboxItem,
+  Note,
+  Project,
+  Realm,
+  Task,
+  TrashEntry,
+} from "@ascend/shared";
 import { localDateString } from "@ascend/shared";
 
 export class ApiError extends Error {
@@ -190,6 +199,11 @@ export const api = {
       body: JSON.stringify(body),
     });
   },
+  /** Block ids already in a day's Daily Note, so the pool can badge what is committed. */
+  committedToday: (date = localDateString()) =>
+    request<{ date: string; blockIds: string[] }>(
+      `/api/daily/committed?date=${encodeURIComponent(date)}`,
+    ),
   projects: (realm: string) => request<{ projects: Project[] }>(withRealm("/api/projects", realm)),
   /** Move and copy take the same shape; only the verb and the original differ. */
   move: (source: string, destination: string) =>
@@ -273,6 +287,27 @@ export const api = {
       "/api/rescan",
     ),
   stop: () => request<{ ok: true }>("/api/stop", { method: "POST" }),
+
+  // Triage. An item is named by its hash and the line it was read at; a 409
+  // means the inbox changed underneath and the list should be reloaded.
+  inbox: {
+    list: () => request<{ items: InboxItem[]; inboxCount: number }>("/api/inbox"),
+    file: (item: InboxItem, destination: InboxDestination) =>
+      request<{ ok: true; written: string[]; inboxCount: number }>("/api/inbox/file", {
+        method: "POST",
+        body: JSON.stringify({ line: item.line, hash: item.hash, destination }),
+      }),
+    keep: (item: InboxItem) =>
+      request<{ ok: true; written: string[]; inboxCount: number }>("/api/inbox/keep", {
+        method: "POST",
+        body: JSON.stringify({ line: item.line, hash: item.hash }),
+      }),
+    drop: (item: InboxItem) =>
+      request<{ ok: true; written: string[]; inboxCount: number }>("/api/inbox", {
+        method: "DELETE",
+        body: JSON.stringify({ line: item.line, hash: item.hash }),
+      }),
+  },
 
   // Git
   git: {

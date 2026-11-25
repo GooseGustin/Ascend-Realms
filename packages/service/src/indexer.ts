@@ -521,6 +521,23 @@ export function queryDailyTasks(database: Database, date: string): Task[] {
   return rows.map(toTask).filter((task) => !isRepeating(task.text));
 }
 
+/**
+ * Block ids that appear in one day's Daily Note, open or done. The pool uses
+ * it to badge a line as committed today rather than hide it: "committed
+ * today" is derived from the Daily Note and resets at local midnight with no
+ * stored state (ADR-0028).
+ */
+export function queryCommittedBlockIds(database: Database, date: string): string[] {
+  const rows = database
+    .query(
+      `SELECT DISTINCT block_id FROM tasks
+        WHERE note_path = ? AND block_id IS NOT NULL
+        ORDER BY block_id`,
+    )
+    .all(`Core/Daily/${date}.md`) as { block_id: string }[];
+  return rows.map((row) => row.block_id);
+}
+
 export function searchIndexedNotes(database: Database, query: string, limit = 50): Note[] {
   const needle = query.trim();
   if (needle.length < 2) return [];

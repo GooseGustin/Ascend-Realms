@@ -5,7 +5,6 @@ import type { ServiceConfig } from "@ascend/shared";
 import { localDateString, shiftDate } from "@ascend/shared";
 import {
   commitTask,
-  countInboxItems,
   createDailyNote,
   createProject,
   createRealm,
@@ -24,6 +23,7 @@ import {
   countIndexedNotes,
   forgetNote,
   queryBacklinks,
+  queryCommittedBlockIds,
   queryDailyTasks,
   queryProjects,
   queryRealms,
@@ -38,6 +38,16 @@ import {
   searchIndexedNotes,
 } from "./indexer.js";
 import * as relocate from "./relocate.js";
+import {
+  countInboxItems,
+  dropInboxItem,
+  fileInboxItem,
+  keepInboxItem,
+  listInbox,
+  parseDestination,
+  parseRef,
+  type InboxResult,
+} from "./inbox.js";
 import * as trash from "./trash.js";
 import * as git from "./git.js";
 import { renameSchema, moveSchema, copySchema, trashRestoreSchema } from "./validation.js";
@@ -624,9 +634,70 @@ export async function handleRequest(request: Request, context: RequestContext): 
           port,
         );
       }
-      const dailyPath = await commitTask(context.vault, body, body.date);
+      const isTaken = (id: string) => queryTasksByBlockId(context.database, id).length > 0;
+      const dailyPath = await commitTask(context.vault, body, body.date, { isTaken });
+      // The source may have just been stamped with a block id, so both files
+      // are reindexed, not only the Daily Note.
+      await reindexNote(context.database, context.vault, body.path);
       await reindexNote(context.database, context.vault, dailyPath);
       return sendJson({ path: dailyPath }, {}, request, port);
+    }
+    // Which block ids today's Daily Note already holds, so the pool can badge a
+    // committed line instead of hiding it (ADR-0028: "committed today" is derived).
+    if (url.pathname === "/api/daily/committed" && request.method === "GET") {
+      const date = url.searchParams.get("date") ?? localDateString();
+      return sendJson(
+        { date, blockIds: queryCommittedBlockIds(context.database, date) },
+        {},
+        request,
+        port,
+      );
+    }
+    // Triage (ADR-0025, ADR-0031). Items are named by hash plus the line they
+    // were read at; an item that no longer matches is a 409, never a guess.
+    if (url.pathname === "/api/inbox" || url.pathname.startsWith("/api/inbox/")) {
+      const inbox = {
+        vault: context.vault,
+        cacheDirectory: context.cacheDirectory,
+        database: context.database,
+      };
+      const finish = async (result: InboxResult) => {
+        if (!result.ok) return sendError(result.message, 409, undefined, request, port);
+        for (const written of result.written)
+          await reindexNote(context.database, context.vault, written);
+        return sendJson(
+          { ...result, inboxCount: await countInboxItems(context.vault) },
+          {},
+          request,
+          port,
+        );
+      };
+      if (url.pathname === "/api/inbox" && request.method === "GET") {
+        const items = await listInbox(inbox);
+        return sendJson(
+          { items, inboxCount: items.filter((item) => item.reviewedAt === undefined).length },
+          {},
+          request,
+          port,
+        );
+      }
+      const body = await readBody<{ line?: unknown; hash?: unknown; destination?: unknown }>(
+        request,
+      );
+      const ref = parseRef(body);
+      if (!ref) return sendError("An inbox item hash is required", 400, undefined, request, port);
+      if (url.pathname === "/api/inbox/file" && request.method === "POST") {
+        const destination = parseDestination(body.destination);
+        if (!destination)
+          return sendError("A destination is required", 400, undefined, request, port);
+        return finish(await fileInboxItem(inbox, ref, destination));
+      }
+      if (url.pathname === "/api/inbox/keep" && request.method === "POST") {
+        return finish(await keepInboxItem(inbox, ref));
+      }
+      if (url.pathname === "/api/inbox" && request.method === "DELETE") {
+        return finish(await dropInboxItem(inbox, ref));
+      }
     }
     if (url.pathname === "/api/projects" && request.method === "GET") {
       return sendJson(
