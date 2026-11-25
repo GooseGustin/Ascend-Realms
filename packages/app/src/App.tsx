@@ -18,6 +18,7 @@ import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } 
 import { NoteTabs, type NoteView } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
 import { NewItemDialog, type NewItemKind } from "./explorer/NewItemDialog";
+import { RenameDialog } from "./explorer/RenameDialog";
 import { shortcutFor } from "./shortcuts";
 import type { LinkTarget } from "./decorations";
 import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
@@ -108,6 +109,8 @@ export function App() {
 
   /** The New note / New folder dialog, when open, and the folder it creates in. */
   const [creating, setCreating] = useState<{ kind: NewItemKind; folder: string } | null>(null);
+  /** The vault path of the note or folder the Rename dialog is open for. */
+  const [renaming, setRenaming] = useState<string | null>(null);
   /** The Mod+P note switcher. */
   const [switching, setSwitching] = useState(false);
   /** Notes opened this session, most recent first, for the switcher. */
@@ -511,6 +514,33 @@ export function App() {
     );
 
   /**
+   * Renaming moves a path, so everything that remembers one follows it: the
+   * open note, its tabs, the recent list and the pins. A folder rename moves
+   * every path beneath it. The draft is flushed first, because a save that
+   * landed after the rename would write the old path back into existence.
+   */
+  const rename = (source: string, name: string) =>
+    void guard(async () => {
+      await flushDraft();
+      const result = await api.relocate.rename(source, name);
+      setRenaming(null);
+      const remap = (path: string) =>
+        path === source || path.startsWith(`${source}/`)
+          ? `${result.to}${path.slice(source.length)}`
+          : path;
+      setOpenTabs((current) =>
+        Object.fromEntries(Object.entries(current).map(([key, list]) => [key, list.map(remap)])),
+      );
+      setRecent((current) => current.map(remap));
+      if (pins.some((pin) => remap(pin) !== pin)) {
+        const next = pins.map(remap);
+        setPins(next);
+        void api.setPins(next).catch(() => setError("Unable to save pins"));
+      }
+      await load(selectedRealm, selectedPath === null ? null : remap(selectedPath));
+    }, "Unable to rename that");
+
+  /**
    * Following `[[note#^id]]`.
    *
    * A block id is resolved through the Service, which answers with every match
@@ -827,6 +857,7 @@ export function App() {
             onSelect={(path) => void openNote(path)}
             onNewNote={startNote}
             onNewFolder={(folder) => setCreating({ kind: "folder", folder })}
+            onRename={setRenaming}
             onRelocate={(mode, source) => setRelocating({ mode, source })}
             onDelete={(source) =>
               void guard(async () => {
@@ -946,6 +977,15 @@ export function App() {
           files={files}
           onCreate={createNote}
           onCancel={() => setCreating(null)}
+        />
+      )}
+
+      {renaming && (
+        <RenameDialog
+          source={renaming}
+          files={files}
+          onRename={(name) => rename(renaming, name)}
+          onCancel={() => setRenaming(null)}
         />
       )}
 

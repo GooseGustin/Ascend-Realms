@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Pencil,
   FilePlus,
   FileText,
   Folder,
@@ -71,16 +72,18 @@ const STANDING_CONTEXT: Array<{ file: string; icon: React.ReactNode }> = [
 const STANDING_FILES = new Set(STANDING_CONTEXT.map((entry) => `Core/${entry.file}`));
 
 /**
- * Move and Copy, behind a ⋯. The menu was dropped in P3 because without a move
+ * Rename, Move and Copy, behind a ⋯. The menu was dropped in P3 because without a move
  * route its only entries duplicated the two buttons beside it; now that the
  * Service has one, it carries what cannot be a button on every row.
  */
 function Overflow({
   target,
+  onRename,
   onRelocate,
   onDelete,
 }: {
   target: string;
+  onRename: (source: string) => void;
   onRelocate: (mode: RelocateMode, source: string) => void;
   onDelete: (source: string) => void;
 }) {
@@ -131,6 +134,16 @@ function Overflow({
       </button>
       {open && (
         <div className="overflow-menu" role="menu">
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onRename(target);
+            }}
+            type="button"
+          >
+            <Pencil className="w-3.5 h-3.5" /> Rename…
+          </button>
           <button role="menuitem" onClick={() => choose("move")} type="button">
             <FolderInput className="w-3.5 h-3.5" /> Move to…
           </button>
@@ -299,9 +312,9 @@ function Branch({
   onSelect,
   onNewNote,
   onNewFolder,
+  onRename,
   onRelocate,
   onDelete,
-
 }: {
   node: ExplorerNode;
   depth: number;
@@ -309,9 +322,9 @@ function Branch({
   onSelect: (path: string) => void;
   onNewNote: (folder: string) => void;
   onNewFolder: (folder: string) => void;
+  onRename: (source: string) => void;
   onRelocate: (mode: RelocateMode, source: string) => void;
   onDelete: (source: string) => void;
-
 }) {
   const [open, setOpen] = useState(true);
   const isFolder = node.children.length > 0;
@@ -325,7 +338,14 @@ function Branch({
         text={label(node.name)}
         active={selected === node.path}
         onClick={() => onSelect(node.path)}
-        action={<Overflow target={node.path} onRelocate={onRelocate} onDelete={onDelete} />}
+        action={
+          <Overflow
+            target={node.path}
+            onRename={onRename}
+            onRelocate={onRelocate}
+            onDelete={onDelete}
+          />
+        }
       />
     );
   }
@@ -380,7 +400,12 @@ function Branch({
             >
               <FolderPlus className="w-3 h-3" />
             </button>
-            <Overflow target={node.path} onRelocate={onRelocate} onDelete={onDelete} />
+            <Overflow
+              target={node.path}
+              onRename={onRename}
+              onRelocate={onRelocate}
+              onDelete={onDelete}
+            />
           </>
         }
       />
@@ -394,6 +419,7 @@ function Branch({
             onSelect={onSelect}
             onNewNote={onNewNote}
             onNewFolder={onNewFolder}
+            onRename={onRename}
             onRelocate={onRelocate}
             onDelete={onDelete}
           />
@@ -551,6 +577,7 @@ export function FileExplorer({
   onSelect,
   onNewNote,
   onNewFolder,
+  onRename,
   onRelocate,
   onDelete,
 }: {
@@ -567,6 +594,8 @@ export function FileExplorer({
   onNewNote: (folder: string) => void;
   /** Called when user wants to create a new folder in a folder */
   onNewFolder: (folder: string) => void;
+  /** Called with the vault path of the note or folder the user wants to rename. */
+  onRename: (source: string) => void;
   onRelocate: (mode: RelocateMode, source: string) => void;
   onDelete: (source: string) => void;
 }) {
@@ -725,6 +754,7 @@ export function FileExplorer({
               onSelect={onSelect}
               onNewNote={onNewNote}
               onNewFolder={onNewFolder}
+              onRename={onRename}
               onRelocate={onRelocate}
               onDelete={onDelete}
             />

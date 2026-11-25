@@ -16,6 +16,7 @@ function renderExplorer(selected: string | null = null) {
     onRelocate: mock(() => undefined),
     onDelete: mock((_source: string) => undefined),
     onCollapse: mock(() => undefined),
+    onRename: mock((_source: string) => undefined),
   };
   render(
     <FileExplorer realm="Coding" files={FILES} selected={selected} loading={false} {...handlers} />,
