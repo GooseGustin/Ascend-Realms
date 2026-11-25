@@ -13,9 +13,12 @@ import type {
   Realm as SharedRealm,
   Task as SharedTask,
 } from "@ascend/shared";
-import { api } from "./api";
-import { isDotfileNote, RealmTabs, Widget, widgetsFor, type Span } from "./layout";
+import { api, describeError, type ErrorReport } from "./api";
+import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs, type NoteView } from "./notes/NoteTabs";
+import { NoteSwitcher } from "./notes/NoteSwitcher";
+import { NewItemDialog, type NewItemKind } from "./explorer/NewItemDialog";
+import { shortcutFor } from "./shortcuts";
 import type { LinkTarget } from "./decorations";
 import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
 import { TaskWidget } from "./tasks/TaskWidget";
@@ -46,6 +49,31 @@ const EMPTY_NOTE: SharedNote = {
 /** What the status row reports about the open note. */
 export type SaveState = "saved" | "saving" | "unsaved";
 
+/**
+ * What the live region reads out. "Unsaved" is left silent: it would be
+ * spoken at the start of every burst of typing, and the save that follows a
+ * moment later is the part worth hearing.
+ */
+const SAVE_ANNOUNCEMENT: Record<SaveState, string> = {
+  saved: "All changes saved",
+  saving: "Saving…",
+  unsaved: "",
+};
+
+/** The Right Panel's accessible name, per panel. */
+const PANEL_NAMES: Record<PanelId, string> = {
+  preview: "Preview and backlinks",
+  search: "Search",
+  project: "New project",
+  triage: "Triage",
+  chat: "The Steward",
+  dungeon: "Dungeon",
+};
+
+/** How many recently opened notes the switcher remembers. */
+const RECENT_LIMIT = 20;
+
+/** The workspace shell: all state, all data loading, and the one keyboard listener. */
 export function App() {
   const [realms, setRealms] = useState<SharedRealm[]>([]);
   const [files, setFiles] = useState<string[]>([]);
@@ -79,43 +107,12 @@ export function App() {
   /** The line to mark after following a link into a note. */
   const [highlightLine, setHighlightLine] = useState<number | undefined>(undefined);
 
-  // New note/folder modal state
-  const [creatingNote, setCreatingNote] = useState<{ folder: string } | null>(null);
-  const [creatingFolder, setCreatingFolder] = useState<{ folder: string } | null>(null);
-  const [newItemName, setNewItemName] = useState("");
-
-  const handleCreateNoteModal = (folder: string) => {
-    setNewItemName("");
-    setCreatingNote({ folder });
-  };
-
-  const handleCreateFolderModal = (folder: string) => {
-    setNewItemName("");
-    setCreatingFolder({ folder });
-  };
-
-  const handleNewItemSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = newItemName.trim();
-    if (!trimmed) return;
-    const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled";
-
-    if (creatingNote) {
-      const path = `${creatingNote.folder}/${slug}.md`;
-      await createNote(creatingNote.folder, path);
-      setCreatingNote(null);
-    } else if (creatingFolder) {
-      // Folders are created implicitly - just close modal
-      setCreatingFolder(null);
-    }
-    setNewItemName("");
-  };
-
-  const handleNewItemCancel = () => {
-    setCreatingNote(null);
-    setCreatingFolder(null);
-    setNewItemName("");
-  };
+  /** The New note / New folder dialog, when open, and the folder it creates in. */
+  const [creating, setCreating] = useState<{ kind: NewItemKind; folder: string } | null>(null);
+  /** The Mod+P note switcher. */
+  const [switching, setSwitching] = useState(false);
+  /** Notes opened this session, most recent first, for the switcher. */
+  const [recent, setRecent] = useState<string[]>([]);
 
   const [backlinks, setBacklinks] = useState<
     { path: string; title: string; blockId?: string; blockText?: string; raw: string }[]
@@ -135,7 +132,18 @@ export function App() {
   /** The latest keystroke, readable by the debounce without re-arming it. */
   const pendingDraft = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorReport] = useState<ErrorReport | null>(null);
+  /** A message the app composed itself, which already says what to do. */
+  const setError = useCallback(
+    (message: string | null) =>
+      setErrorReport(message === null ? null : { message, hint: undefined }),
+    [],
+  );
+  /** A failed request: names what failed and what to try (see `describeError`). */
+  const reportError = useCallback(
+    (caught: unknown, failed: string) => setErrorReport(describeError(caught, failed)),
+    [],
+  );
 
   const realm = realms.find((item) => item.path === selectedRealm);
   const widgets = useMemo(() => widgetsFor(realm), [realm]);
@@ -179,17 +187,20 @@ export function App() {
       // user may have typed on while the request was in flight.
       savedContent.current = { path, content: next };
       setSaveState(pendingDraft.current === next ? "saved" : "unsaved");
-    } catch {
+    } catch (caught) {
       setSaveState("unsaved");
-      setError("Unable to save note");
+      reportError(caught, `Unable to save ${path}`);
     }
-  }, []);
+  }, [reportError]);
 
   const openNote = useCallback(
     async (path: string) => {
       await flushDraft();
       const owner = path.split("/")[0] ?? "Core";
       openTab(path, owner);
+      setRecent((current) =>
+        [path, ...current.filter((item) => item !== path)].slice(0, RECENT_LIMIT),
+      );
       setSelectedPath(path);
       const next = await api.notes(path);
       setNote(next);
@@ -256,12 +267,12 @@ export function App() {
           setDraft("");
         }
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "Unable to load workspace");
+        reportError(caught, "Unable to load the workspace");
       } finally {
         setLoading(false);
       }
     },
-    [openNote],
+    [openNote, setError, reportError],
   );
 
   useEffect(() => {
@@ -344,7 +355,7 @@ export function App() {
     try {
       await work();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : message);
+      reportError(caught, message);
     }
   };
 
@@ -415,36 +426,70 @@ export function App() {
     }, "Unable to create Realm");
   };
 
-  // createNote receives the full path (already constructed by FileExplorer)
-  // No window.prompt - the name was entered via InlineNameInput in the explorer
-  // Can also be called with no arguments (empty state) or just folder (note tabs)
-  const createNote = (folder?: string, fullPath?: string) =>
+  /**
+   * Every way of starting a note opens the same dialog, which resolves the
+   * name to a path; there is no second, prompt-based route (a browser dialog
+   * blocks the event loop and cannot be tested). A new folder arrives here as
+   * the path of its first note, because a folder exists by holding one.
+   */
+  const startNote = (folder: string = selectedRealm) => setCreating({ kind: "note", folder });
+
+  const createNote = (path: string) =>
     void guard(async () => {
-      const targetFolder = folder ?? selectedRealm;
-      let path = fullPath;
-      if (!path) {
-        // Called from empty state or note tabs - need to prompt for name
-        // This shouldn't happen with the new InlineNameInput flow, but handle gracefully
-        const title = window.prompt(`New note in ${targetFolder}/`);
-        const trimmed = title?.trim();
-        if (!trimmed) return;
-        const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled";
-        path = `${targetFolder}/${slug}.md`;
-      }
-      // Extract title from path for the note content
+      setCreating(null);
       const title = path.split("/").pop()?.replace(/\.md$/, "") || "Untitled";
       const created = await api.createNote(selectedRealm, title, path);
       await load(selectedRealm, created.path);
-    }, "Unable to create note");
+    }, `Unable to create ${path}`);
 
-  // createFolder: in a Markdown vault, folders exist only by virtue of containing notes.
-  // Regular folders/subfolders do NOT get an index.md - only Projects do.
-  // This function is kept for API compatibility but does nothing (folder is created implicitly).
-  const createFolder = (_folder: string) =>
-    void guard(async () => {
-      // No-op: folders are created implicitly when notes are added to them.
-      // Projects (which get index.md) are created via the + Project button.
-    }, "Unable to create folder");
+  /**
+   * The workspace shortcuts (see `shortcuts.ts` for the table). Read through a
+   * ref so the one window listener always sees this render's state without
+   * being torn down and re-added on every keystroke.
+   */
+  const onShortcut = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  onShortcut.current = (event: KeyboardEvent) => {
+    // CodeMirror, the overflow menus and the dialogs mark the keys they use.
+    if (event.defaultPrevented) return;
+    const action = shortcutFor(event);
+    if (!action) return;
+    if (action.type === "save") {
+      // Claimed even under a dialog, so the browser's own Save Page never opens.
+      event.preventDefault();
+      void flushDraft();
+      return;
+    }
+    // A modal owns the keyboard while it is open; Escape is its to handle.
+    if (document.querySelector('[aria-modal="true"]')) return;
+    switch (action.type) {
+      case "search":
+        event.preventDefault();
+        setPanel("search");
+        return;
+      case "switcher":
+        event.preventDefault();
+        setSwitching(true);
+        return;
+      case "close-panel":
+        if (panel === null) return;
+        event.preventDefault();
+        setPanel(null);
+        return;
+      case "realm": {
+        const target = realms.find((item, index) => realmNumber(item, index) === action.number);
+        if (!target) return;
+        event.preventDefault();
+        if (target.path !== selectedRealm) selectRealm(target.path);
+        return;
+      }
+    }
+  };
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onShortcut.current(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   /**
    * Moving rewrites where a note lives, and `path` is authoritative (ADR-0021),
@@ -570,7 +615,7 @@ export function App() {
                 onSelect={(path) => void openNote(path)}
                 onClose={closeTab}
                 onToggle={toggle}
-                onNew={() => createNote()}
+                onNew={() => startNote()}
               />
             )}
           >
@@ -589,7 +634,7 @@ export function App() {
                 selectedPath && setNoteViews((current) => ({ ...current, [selectedPath]: next }))
               }
               onPin={togglePin}
-              emptyAction={createNote}
+              emptyAction={() => startNote()}
             />
           </Widget>
         );
@@ -776,8 +821,8 @@ export function App() {
             inboxCount={inboxCount}
             loading={loading}
             onSelect={(path) => void openNote(path)}
-            onNewNote={handleCreateNoteModal}
-            onNewFolder={handleCreateFolderModal}
+            onNewNote={startNote}
+            onNewFolder={(folder) => setCreating({ kind: "folder", folder })}
             onRelocate={(mode, source) => setRelocating({ mode, source })}
             onDelete={(source) =>
               void guard(async () => {
@@ -798,9 +843,12 @@ export function App() {
         </button>
         <main className="page">
           {error && (
-            <div className="error-banner">
-              {error}
-              <button onClick={() => setError(null)} type="button">
+            <div className="error-banner" role="alert">
+              <span>
+                {error.message}
+                {error.hint && <span className="error-banner-hint">{error.hint}</span>}
+              </span>
+              <button onClick={() => setError(null)} type="button" aria-label="Dismiss">
                 ×
               </button>
             </div>
@@ -810,19 +858,27 @@ export function App() {
           </div>
         </main>
 
+        {/* The landmark lives here rather than in RightPanel so it names
+            whichever panel is open; the wrapper is the grid column. */}
         {panel && (
-          <RightPanel
-            panel={panel}
-            realm={selectedRealm}
-            note={note}
-            draft={draft}
-            onSelect={(path) => void openNote(path)}
-            onCreateProject={async (name) => {
-              const created = await api.createProject(selectedRealm, name);
-              await load(selectedRealm, created.index_path);
-            }}
-            onClose={() => setPanel(null)}
-          />
+          <section
+            className="right-panel-region"
+            role="complementary"
+            aria-label={`${PANEL_NAMES[panel]} panel`}
+          >
+            <RightPanel
+              panel={panel}
+              realm={selectedRealm}
+              note={note}
+              draft={draft}
+              onSelect={(path) => void openNote(path)}
+              onCreateProject={async (name) => {
+                const created = await api.createProject(selectedRealm, name);
+                await load(selectedRealm, created.index_path);
+              }}
+              onClose={() => setPanel(null)}
+            />
+          </section>
         )}
       </div>
 
@@ -880,48 +936,33 @@ export function App() {
         </div>
       )}
 
-      {creatingNote && (
-        <div className="overlay" role="dialog" aria-modal="true" aria-label="New note">
-          <form className="overlay-card" onSubmit={handleNewItemSubmit}>
-            <h2>New note</h2>
-            <p className="muted">Create a new note in {creatingNote.folder}/</p>
-            <label htmlFor="new-note-name">Name</label>
-            <input
-              id="new-note-name"
-              autoFocus
-              value={newItemName}
-              onChange={(event) => setNewItemName(event.target.value)}
-              placeholder="Meeting notes, Research, Ideas…"
-            />
-            <div className="overlay-actions">
-              <button className="ghost-button" onClick={handleNewItemCancel} type="button">Cancel</button>
-              <button className="primary-button" type="submit">Create note</button>
-            </div>
-          </form>
-        </div>
+      {creating && (
+        <NewItemDialog
+          kind={creating.kind}
+          folder={creating.folder}
+          files={files}
+          onCreate={createNote}
+          onCancel={() => setCreating(null)}
+        />
       )}
 
-      {creatingFolder && (
-        <div className="overlay" role="dialog" aria-modal="true" aria-label="New folder">
-          <form className="overlay-card" onSubmit={handleNewItemSubmit}>
-            <h2>New folder</h2>
-            <p className="muted">Create a new folder in {creatingFolder.folder}/</p>
-            <label htmlFor="new-folder-name">Name</label>
-            <input
-              id="new-folder-name"
-              autoFocus
-              value={newItemName}
-              onChange={(event) => setNewItemName(event.target.value)}
-              placeholder="Project name, Topic, Area…"
-            />
-            <div className="overlay-actions">
-              <button className="ghost-button" onClick={handleNewItemCancel} type="button">Cancel</button>
-              <button className="primary-button" type="submit">Create folder</button>
-            </div>
-          </form>
-        </div>
+      {switching && (
+        <NoteSwitcher
+          recent={recent}
+          tabs={Object.values(openTabs).flat()}
+          files={files}
+          onOpen={(path) => {
+            setSwitching(false);
+            void guard(() => openNote(path), `Unable to open ${path}`);
+          }}
+          onClose={() => setSwitching(false)}
+        />
       )}
 
+      {/* Save state, spoken. The status row shows it; this says it. */}
+      <div className="sr-only" role="status" aria-live="polite">
+        {selectedPath ? SAVE_ANNOUNCEMENT[saveState] : ""}
+      </div>
     </div>
   );
 }

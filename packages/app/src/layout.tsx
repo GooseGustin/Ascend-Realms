@@ -49,6 +49,15 @@ export function widgetsFor(realm: SharedRealm | undefined): WidgetConfig[] {
 // ------------------------------------------------------------------ tab bar
 
 /**
+ * The number a Realm wears on its tab, and the one Mod+1..9 switches to: the
+ * `number:` in its `.realm.md`, or its position in the bar when it has none.
+ */
+export function realmNumber(realm: SharedRealm, index: number): number {
+  const declared = realm.config.number;
+  return typeof declared === "number" ? declared : index + 1;
+}
+
+/**
  * The git indicator. It reports what the Service reports and nothing more:
  * until the git layer lands, `/api/status` answers `unavailable` and the badge
  * says so rather than claiming a clean tree. A sync button appears only once
@@ -119,8 +128,7 @@ export function RealmTabs({
         {realms.map((realm, index) => {
           const view = realm.config.view as { accent?: string } | undefined;
           const accent = typeof view?.accent === "string" ? view.accent : undefined;
-          const declared = realm.config.number;
-          const number = typeof declared === "number" ? declared : index + 1;
+          const number = realmNumber(realm, index);
           const active = realm.path === selected;
           // Each tab wears its own Realm's accent, not the active one's, so the
           // bar reads as a row of places rather than a row of buttons.
@@ -142,6 +150,7 @@ export function RealmTabs({
                     : undefined
               }
               onClick={() => onSelect(realm.path)}
+              title={number <= 9 ? `${realm.name} (Ctrl/Cmd+${number})` : realm.name}
               type="button"
             >
               <span className="realm-dot" aria-hidden="true" />
@@ -210,6 +219,7 @@ export function Widget({
               className="collapse"
               onClick={toggle}
               aria-expanded={open}
+              aria-label={`${open ? "Collapse" : "Expand"} ${title}`}
               title={open ? "Collapse" : "Expand"}
               type="button"
             >

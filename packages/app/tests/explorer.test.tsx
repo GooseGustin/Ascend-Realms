@@ -1,0 +1,147 @@
+import { afterEach, describe, expect, mock, test } from "bun:test";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { FileExplorer } from "../src/explorer/FileExplorer";
+import { NewItemDialog, newItemPath } from "../src/explorer/NewItemDialog";
+
+afterEach(cleanup);
+
+const FILES = ["Coding/Notes/alpha.md", "Coding/Notes/beta.md", "Coding/readme.md"];
+
+/** The explorer with every callback a mock, so a test can see what it asked for. */
+function renderExplorer(selected: string | null = null) {
+  const handlers = {
+    onSelect: mock((_path: string) => undefined),
+    onNewNote: mock((_folder: string) => undefined),
+    onNewFolder: mock((_folder: string) => undefined),
+    onRelocate: mock(() => undefined),
+    onDelete: mock((_source: string) => undefined),
+  };
+  render(
+    <FileExplorer realm="Coding" files={FILES} selected={selected} loading={false} {...handlers} />,
+  );
+  return handlers;
+}
+
+describe("newItemPath", () => {
+  test("slugs a note name into the folder", () => {
+    expect(newItemPath("note", "Coding", "Meeting Notes", "", [])).toEqual({
+      path: "Coding/meeting-notes.md",
+    });
+  });
+
+  test("refuses a note that already exists rather than overwriting it", () => {
+    expect(newItemPath("note", "Coding", "readme", "", FILES)).toEqual({
+      error: "Coding/readme.md already exists. Pick another name.",
+    });
+  });
+
+  test("refuses a name with nothing usable in it", () => {
+    expect(newItemPath("note", "Coding", "  ??? ", "", [])).toHaveProperty("error");
+  });
+
+  test("a folder is created as the path of its first note", () => {
+    expect(newItemPath("folder", "Coding", "Research", "Reading list", FILES)).toEqual({
+      path: "Coding/research/reading-list.md",
+    });
+  });
+
+  test("a folder needs its first note named", () => {
+    expect(newItemPath("folder", "Coding", "Research", "", FILES)).toHaveProperty("error");
+  });
+
+  test("refuses a folder that already holds notes", () => {
+    expect(newItemPath("folder", "Coding", "Notes", "x", FILES)).toHaveProperty("error");
+  });
+});
+
+describe("FileExplorer", () => {
+  test("is a tree of treeitems, folders carrying aria-expanded", () => {
+    renderExplorer();
+    expect(screen.getByRole("tree", { name: "Coding notes" })).toBeDefined();
+    const folder = screen.getByRole("treeitem", { name: "Notes" });
+    expect(folder.getAttribute("aria-expanded")).toBe("true");
+    expect(folder.getAttribute("aria-level")).toBe("1");
+    expect(screen.getByRole("treeitem", { name: "alpha" }).getAttribute("aria-level")).toBe("2");
+  });
+
+  test("New note on a folder row asks for a note in that folder", () => {
+    const handlers = renderExplorer();
+    fireEvent.click(screen.getByRole("button", { name: "New note in Notes" }));
+    expect(handlers.onNewNote).toHaveBeenCalledWith("Coding/Notes");
+  });
+
+  test("New folder on a folder row asks for a folder in that folder", () => {
+    const handlers = renderExplorer();
+    fireEvent.click(screen.getByRole("button", { name: "New folder in Notes" }));
+    expect(handlers.onNewFolder).toHaveBeenCalledWith("Coding/Notes");
+  });
+
+  test("the footer creates at the Realm's root", () => {
+    const handlers = renderExplorer();
+    fireEvent.click(screen.getByRole("button", { name: "New note" }));
+    fireEvent.click(screen.getByRole("button", { name: "New folder in Coding" }));
+    expect(handlers.onNewNote).toHaveBeenCalledWith("Coding");
+    expect(handlers.onNewFolder).toHaveBeenCalledWith("Coding");
+  });
+
+  test("only the open note's row is a tab stop", () => {
+    renderExplorer("Coding/Notes/beta.md");
+    const tabbable = screen.getAllByRole("treeitem").filter((item) => item.tabIndex === 0);
+    expect(tabbable.map((item) => item.textContent)).toEqual(["beta"]);
+  });
+
+  test("ArrowDown moves focus to the next row, ArrowLeft folds the folder", () => {
+    renderExplorer();
+    const folder = screen.getByRole("treeitem", { name: "Notes" });
+    folder.focus();
+    fireEvent.keyDown(folder, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toBe("alpha");
+
+    fireEvent.keyDown(folder, { key: "ArrowLeft" });
+    expect(folder.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("treeitem", { name: "alpha" })).toBeNull();
+  });
+});
+
+describe("NewItemDialog", () => {
+  test("creates the note at the typed name", () => {
+    const onCreate = mock((_path: string) => undefined);
+    render(
+      <NewItemDialog kind="note" folder="Coding/Notes" files={FILES} onCreate={onCreate} onCancel={() => undefined} />,
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Gamma Ray" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create note" }));
+    expect(onCreate).toHaveBeenCalledWith("Coding/Notes/gamma-ray.md");
+  });
+
+  test("says why a taken name is refused, and creates nothing", () => {
+    const onCreate = mock((_path: string) => undefined);
+    render(
+      <NewItemDialog kind="note" folder="Coding/Notes" files={FILES} onCreate={onCreate} onCancel={() => undefined} />,
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "alpha" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create note" }));
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("already exists");
+  });
+
+  test("a new folder is created with its first note", () => {
+    const onCreate = mock((_path: string) => undefined);
+    render(
+      <NewItemDialog kind="folder" folder="Coding" files={FILES} onCreate={onCreate} onCancel={() => undefined} />,
+    );
+    fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Research" } });
+    fireEvent.change(screen.getByLabelText("First note"), { target: { value: "Overview" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create folder" }));
+    expect(onCreate).toHaveBeenCalledWith("Coding/research/overview.md");
+  });
+
+  test("Escape cancels", () => {
+    const onCancel = mock(() => undefined);
+    render(
+      <NewItemDialog kind="note" folder="Coding" files={FILES} onCreate={() => undefined} onCancel={onCancel} />,
+    );
+    fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
+    expect(onCancel).toHaveBeenCalled();
+  });
+});

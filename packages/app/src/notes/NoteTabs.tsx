@@ -118,7 +118,7 @@ export function NoteTabs({
 
   return (
     <div className="note-tabbar">
-      <div className="note-tabs" role="tablist">
+      <div className="note-tabs" role="tablist" aria-label="Open notes">
         {pins.map((pin) => (
           <Tab
             key={`pin-${pin}`}
@@ -155,6 +155,7 @@ export function NoteTabs({
         className="collapse"
         onClick={onToggle}
         aria-expanded={open}
+        aria-label={open ? "Collapse notes" : "Expand notes"}
         title={open ? "Collapse" : "Expand"}
         type="button"
       >
@@ -213,12 +214,15 @@ export function NoteStatus({
           onClick={onPin}
           type="button"
           title={pinned ? "Unpin this note" : "Pin this note"}
+          aria-label="Pin this note"
+          aria-pressed={pinned}
         >
           <Pin className="w-3 h-3" />
         </button>
         <div className="view-toggle" role="group" aria-label="View">
           <button
             className={view === "preview" ? "active" : ""}
+            aria-pressed={view === "preview"}
             onClick={() => onView("preview")}
             type="button"
           >
@@ -226,6 +230,7 @@ export function NoteStatus({
           </button>
           <button
             className={view === "raw" ? "active" : ""}
+            aria-pressed={view === "raw"}
             onClick={() => onView("raw")}
             type="button"
           >
