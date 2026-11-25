@@ -659,6 +659,24 @@ export function queryProjects(database: Database, realm: string): Project[] {
   );
 }
 
+/**
+ * Every indexed note, without its body. A body is read from disk when a note
+ * is opened; listing them all here would ship the whole vault on every call.
+ */
+export function queryNotes(database: Database): Note[] {
+  const rows = database
+    .query("SELECT path, id, title, mtime FROM notes ORDER BY path")
+    .all() as { path: string; id: string | null; title: string | null; mtime: number }[];
+  return rows.map((row) => ({
+    path: row.path,
+    id: row.id ?? undefined,
+    title: row.title ?? "",
+    content: "",
+    realm: row.path.split("/")[0] ?? "Core",
+    updated_at: new Date(row.mtime).toISOString(),
+  }));
+}
+
 export function countIndexedNotes(database: Database): number {
   const row = database.query("SELECT COUNT(*) AS count FROM notes").get() as {
     count?: number;

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Environment, ServiceConfig, ServiceInfo } from "@ascend/shared";
-import { handleRequest } from "./api.js";
+import { localDateString } from "@ascend/shared";
+import { handleRequest, isAuthorized, type RequestContext } from "./api.js";
 import {
   ensureDirectory,
   getCacheDirectory,
@@ -18,9 +19,27 @@ import { rebuildIndex, scanVault } from "./indexer.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
 import * as git from "./git.js";
 import * as trash from "./trash.js";
-import { isAllowedOrigin } from "./api.js";
+import { createAuthState } from "./auth.js";
+import { describeGitState, serviceState } from "./operations.js";
+import {
+  createDedupCache,
+  createEventLog,
+  EVENTS,
+  handleMessage,
+  type Observation,
+  type ProtocolContext,
+  publishEvent,
+  publishObservation,
+} from "./protocol.js";
+
+/** The topic every socket subscribes to for pushed events. */
+const EVENTS_TOPIC = "events";
+
+/** The one path that upgrades to the WebSocket. Under /api so the dev proxy can carry it. */
+export const SOCKET_PATH = "/api/ws";
 
 
+/** A started Service: its server, where it keeps things, and how to stop it. */
 export interface RunningService {
   server: Bun.Server<undefined>;
   config: ServiceConfig;
@@ -28,11 +47,13 @@ export interface RunningService {
   vault: string;
   cacheDirectory: string;
   logger: ServiceLogger;
+  /** The CLI credential, also in `service.token`; never the session cookie. */
   token: string;
   startedAt: number;
   stop: () => Promise<void>;
 }
 
+/** Overrides for tests and the CLI; everything else comes from the config file. */
 export interface StartServiceOptions {
   configDir?: string;
   environment?: Environment;
@@ -41,6 +62,10 @@ export interface StartServiceOptions {
   bootstrap?: boolean;
 }
 
+/**
+ * Starts the Service: bootstraps and indexes the vault, takes the lock, serves
+ * HTTP and the WebSocket on a random loopback port, and runs the rescan poll.
+ */
 export async function startService(options: StartServiceOptions = {}): Promise<RunningService> {
   const environment = options.environment ?? getEnvironment();
   const configDir = options.configDir ?? getConfigDir(environment);
@@ -93,10 +118,44 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     : await scanVault(database.database, vault);
   await logger.log("info", `Indexed ${indexed.notes} notes and ${indexed.tasks} tasks`);
 
+  const auth = createAuthState(token);
+  const events = createEventLog();
+  const dedup = createDedupCache();
+  let server: Bun.Server<undefined> | undefined;
+  const sockets = new Set<Bun.ServerWebSocket<undefined>>();
+  // Every event goes to every open socket. Sockets subscribe on open, so one
+  // that is connected while an event fires receives it live; one that was not
+  // asks for it with hello { since } when it reconnects.
+  events.listeners.add((event) => {
+    server?.publish(EVENTS_TOPIC, JSON.stringify(event));
+  });
+  // Mutations from either transport report the files they wrote here.
+  const onChange = (paths: string[]): void => {
+    publishEvent(events, EVENTS.indexChanged, { paths, changed: paths.length, removed: 0 });
+  };
+
+  const observe = (): Observation => ({
+    gitState: describeGitState(git.gitStatus(vault, database.database)),
+    date: localDateString(),
+  });
+  let lastObservation: Observation | undefined;
+  try {
+    lastObservation = observe();
+  } catch (error) {
+    await logger.log("warn", `Git status failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
   // CLAUDE.md: there are no filesystem change notifications. The app rescans on
-  // tab focus; this covers a long-open tab and anything a plugin writes.
+  // tab focus; this covers a long-open tab and anything a plugin writes. Each
+  // tick also checks the git state and the date, and pushes what moved.
+  const pollTick = async (): Promise<void> => {
+    const scan = await scanVault(database.database, vault);
+    const current = observe();
+    publishObservation(events, lastObservation, current, scan);
+    lastObservation = current;
+  };
   const poll = setInterval(() => {
-    void scanVault(database.database, vault).catch((error: unknown) =>
+    void pollTick().catch((error: unknown) =>
       logger.log(
         "warn",
         `Vault scan failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -145,7 +204,6 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     void runTrashPurge();
   }, TRASH_PURGE_INTERVAL_MS);
 
-  let server: Bun.Server<undefined> | undefined;
   let stopped = false;
   const stop = async (): Promise<void> => {
     if (stopped) return;
@@ -156,7 +214,12 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
 
     // Commit on quit
     await autoCommit();
+    // A commit can move the git state; nobody is left to tell, so no event.
 
+    // Open sockets keep a graceful stop waiting for ever, so they are closed
+    // first. Clients reconnect and catch up with hello { since }.
+    for (const socket of sockets) socket.close(1001, "Service stopping");
+    sockets.clear();
     if (server) await server.stop(false);
     database.close();
     await clearLock(configDir, process.pid);
@@ -182,82 +245,62 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   // SEC-012: Bind to loopback only - local-first architecture, no external exposure.
   // The Service is designed to run on the user's machine only. To expose remotely,
   // use a reverse proxy (e.g., Tailscale, ngrok, or SSH tunnel) in front.
+  const requestContext: RequestContext = {
+    config: { ...config, vault },
+    configDir,
+    vault,
+    cacheDirectory,
+    database: database.database,
+    logger,
+    auth,
+    startedAt,
+    onChange,
+    appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
+    getPort: () => server?.port ?? 0,
+    stop,
+  };
+  const statusInputs = () => ({ port: server?.port ?? 0, environment, startedAt });
+  const protocolContext: ProtocolContext = {
+    vault,
+    database: database.database,
+    onChange,
+    logger,
+    events,
+    dedup,
+    describe: () => ({ vault, environment, port: server?.port ?? 0 }),
+    snapshot: () => serviceState({ vault, database: database.database }, statusInputs()),
+  };
+
   try {
     server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: async (request) =>
-        withCspHeaders(
-          await handleRequest(request, {
-            config: { ...config, vault },
-            configDir,
-            vault,
-            cacheDirectory,
-            database: database.database,
-            logger,
-            token,
-            startedAt,
-            appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
-            getPort: () => server?.port ?? 0,
-            stop,
-          }),
-        ),
+      fetch: async (request, bunServer) => {
+        const url = new URL(request.url);
+        if (url.pathname === SOCKET_PATH) {
+          // The upgrade passes the same check as every HTTP route. A browser's
+          // WebSocket handshake always carries Origin, so a hostile page is
+          // refused here before any socket exists (cross-site WebSocket hijacking).
+          const port = bunServer.port ?? 0;
+          if (!isAuthorized(request, url, auth, port)) {
+            return withCspHeaders(new Response("Unauthorized", { status: 401 }));
+          }
+          if (bunServer.upgrade(request)) return undefined;
+          return withCspHeaders(new Response("Expected a WebSocket upgrade", { status: 426 }));
+        }
+        return withCspHeaders(await handleRequest(request, requestContext));
+      },
       websocket: {
-        // @ts-expect-error Bun's WebSocketHandler type doesn't include upgrade but runtime supports it
-        upgrade(req) {
-          const origin = req.headers.get("origin");
-          const port = server?.port ?? 0;
-          if (!origin || !isAllowedOrigin(req as unknown as Request, port)) return false;
-          return true;
-        },
         open(ws) {
-          ws.send(
-            JSON.stringify({
-              v: 1,
-              id: "",
-              kind: "event",
-              type: "hello",
-              payload: { vault: config.vault, environment, port: server?.port ?? 0 },
-            }),
-          );
+          sockets.add(ws);
+          ws.subscribe(EVENTS_TOPIC);
         },
-        message(ws, rawMessage) {
-          let envelope: Record<string, unknown>;
-          try {
-            envelope = JSON.parse(String(rawMessage)) as Record<string, unknown>;
-          } catch {
-            ws.send(
-              JSON.stringify({
-                v: 1,
-                id: "",
-                kind: "error",
-                type: "invalid_json",
-                payload: { code: "invalid_json", message: "Message must be valid JSON" },
-              }),
-            );
-            return;
-          }
-          if (envelope.type === "hello") {
-            ws.send(
-              JSON.stringify({
-                v: 1,
-                id: typeof envelope.id === "string" ? envelope.id : "",
-                kind: "response",
-                type: "hello",
-                payload: { vault: config.vault, environment, port: server?.port ?? 0 },
-              }),
-            );
-            return;
-          }
-          ws.send(
-            JSON.stringify({
-              v: 1,
-              id: typeof envelope.id === "string" ? envelope.id : "",
-              kind: "response",
-              type: typeof envelope.type === "string" ? envelope.type : "unknown",
-              payload: { ok: true },
-            }),
-          );
+        close(ws) {
+          sockets.delete(ws);
+        },
+        async message(ws, rawMessage) {
+          const replies = await handleMessage(protocolContext, String(rawMessage));
+          for (const reply of replies) ws.send(JSON.stringify(reply));
         },
       },
     });

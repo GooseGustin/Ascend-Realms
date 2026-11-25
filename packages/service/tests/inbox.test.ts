@@ -5,6 +5,7 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import type { InboxItem } from "@ascend/shared";
 import { handleRequest } from "../src/api.js";
+import { createAuthState } from "../src/auth.js";
 import {
   countInboxItems,
   dropInboxItem,
@@ -270,7 +271,7 @@ describe("routes", () => {
       cacheDirectory: path.join(vault, ".ascend-dev"),
       configDir: path.join(vault, "config"),
       logger: { tail: async () => "" },
-      token: "t",
+      auth: createAuthState("t"),
       startedAt: Date.now(),
       appDistDirectory: path.join(vault, "dist"),
       getPort: () => 45998,

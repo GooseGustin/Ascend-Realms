@@ -4,23 +4,14 @@ import type { Database } from "bun:sqlite";
 import type { ServiceConfig } from "@ascend/shared";
 import { localDateString, shiftDate } from "@ascend/shared";
 import {
-  commitTask,
   createDailyNote,
-  createProject,
-  createRealm,
-  createTask,
-  type CreateTaskOptions,
-  deleteNote,
   listMarkdownFiles,
   readNote,
-  removeTask,
   saveNote,
-  updateTask,
 } from "./vault.js";
-import { carryTask, completeTask, deferTask, hasOpenChildren } from "./tasks.js";
+import { carryTask, deferTask } from "./tasks.js";
 import { copyEntry, moveEntry } from "./relocate.js";
 import {
-  countIndexedNotes,
   forgetNote,
   queryBacklinks,
   queryCommittedBlockIds,
@@ -28,7 +19,6 @@ import {
   queryProjects,
   queryRealms,
   queryTasks,
-  queryTasksByBlockId,
   reindexNote,
   queryBacklinkDetail,
   queryBlocks,
@@ -51,16 +41,32 @@ import {
 import * as trash from "./trash.js";
 import * as git from "./git.js";
 import { renameSchema, moveSchema, copySchema, trashRestoreSchema } from "./validation.js";
+import { type AuthState, consumeHandshakeToken, issueHandshakeToken, secretMatches } from "./auth.js";
+import {
+  commitTaskToDaily,
+  completeTaskAndIndex,
+  createProjectAndIndex,
+  createRealmAndIndex,
+  createTaskInRealm,
+  OperationError,
+  removeTaskAndIndex,
+  saveNoteAndIndex,
+  serviceStatus,
+  tailLogs,
+} from "./operations.js";
 
-interface RequestContext {
+/** Everything a route needs, passed in explicitly by `server.ts`. */
+export interface RequestContext {
   config: ServiceConfig;
   vault: string;
   database: Database;
   cacheDirectory: string;
   configDir: string;
   logger: { tail: (lineCount: number) => Promise<string> };
-  token: string;
+  auth: AuthState;
   startedAt: number;
+  /** Told which vault paths a mutation wrote, so the socket can push an event. */
+  onChange?: ((paths: string[]) => void) | undefined;
   appDistDirectory: string;
   getPort: () => number;
   stop: () => Promise<void>;
@@ -152,13 +158,25 @@ export function getClientIp(request: Request): string {
   return `local-${createHash("sha256").update(userAgent).digest("hex").slice(0, 8)}`;
 }
 
-export function isAuthorized(request: Request, url: URL, token: string, port: number): boolean {
-  if (isAllowedOrigin(request, port)) return true;
+/**
+ * The one authorisation check, shared by every HTTP route and the WebSocket
+ * upgrade (IMPLEMENTATION.md §3). A browser always sends `Origin` on a
+ * cross-origin request and cannot forge it, so when one is present it alone
+ * decides: a hostile page is refused even if it somehow holds a credential.
+ * Without an `Origin` the caller is either the app's own same-origin GET,
+ * carrying the session cookie, or a non-browser client carrying the CLI token.
+ */
+export function isAuthorized(request: Request, url: URL, auth: AuthState, port: number): boolean {
+  if (request.headers.get("origin") !== null) return isAllowedOrigin(request, port);
   return (
-    parseCookie(request, "ascend_session") === token ||
-    request.headers.get("x-ascend-token") === token ||
-    url.searchParams.get("token") === token
+    secretMatches(parseCookie(request, "ascend_session"), auth.sessionSecret) ||
+    secretMatches(request.headers.get("x-ascend-token"), auth.cliToken) ||
+    secretMatches(url.searchParams.get("token"), auth.cliToken)
   );
+}
+
+function sessionCookie(auth: AuthState): string {
+  return `ascend_session=${encodeURIComponent(auth.sessionSecret)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800`;
 }
 
 async function sendJson(
@@ -257,20 +275,35 @@ async function serveStatic(request: Request, context: RequestContext): Promise<R
   // loopback-bound, HttpOnly, SameSite=Strict session cookie, which its
   // same-origin fetches then carry. Those fetches send no Origin header at all,
   // so without this the app could not authenticate to its own Service.
-  const sessionCookie = isDocument
-    ? {
-        "set-cookie": `ascend_session=${encodeURIComponent(context.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800`,
-      }
-    : {};
+  const cookieHeader = isDocument ? { "set-cookie": sessionCookie(context.auth) } : {};
   return new Response(await file.arrayBuffer(), {
     headers: {
       "content-type": contentType,
-      ...sessionCookie,
+      ...cookieHeader,
       ...corsHeaders(request, context.getPort()),
     },
   });
 }
 
+/**
+ * Who may exchange a handshake for the session cookie. A presented token is
+ * judged on its own: a one-time token is spent here, the CLI credential is
+ * accepted, and anything else — a token already spent included — is refused
+ * even from the app's origin, so replaying a used token never works. With no
+ * token, an allowlisted browser origin or an existing session suffices.
+ */
+function handshakeAccepted(request: Request, url: URL, auth: AuthState, port: number): boolean {
+  const origin = request.headers.get("origin");
+  if (origin !== null && !isAllowedOrigin(request, port)) return false;
+  const presented = request.headers.get("x-ascend-token") ?? url.searchParams.get("token");
+  if (presented !== null) {
+    return consumeHandshakeToken(auth, presented) || secretMatches(presented, auth.cliToken);
+  }
+  if (origin !== null) return true;
+  return secretMatches(parseCookie(request, "ascend_session"), auth.sessionSecret);
+}
+
+/** Routes one HTTP request: handshake, authorisation, the API, then static files. */
 export async function handleRequest(request: Request, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
   const port = context.getPort();
@@ -278,40 +311,38 @@ export async function handleRequest(request: Request, context: RequestContext): 
     return new Response(null, { status: 204, headers: corsHeaders(request, port) });
 
   if (url.pathname === "/api/handshake" && request.method === "POST") {
-    // A browser must come from an allowlisted origin; anything else (the CLI,
-    // the native host) has to present the token it already holds. Without this
-    // the handshake hands full vault access to any page that can guess the port.
-    if (!isAuthorized(request, url, context.token, port)) {
+    // A browser must come from an allowlisted origin; anything else has to
+    // present a credential. Without this the handshake hands full vault access
+    // to any page that can guess the port.
+    if (!handshakeAccepted(request, url, context.auth, port)) {
       return sendError("Unauthorized", 401, undefined, request, port);
     }
-    const cookie = parseCookie(request, "ascend_session");
-    if (cookie === context.token) {
-      return sendJson(
-        { ok: true, port, vault: context.vault, environment: context.config.environment },
-        {},
-        request,
-        port,
-      );
-    }
+    // The answer never carries a credential. The session travels only in the
+    // HttpOnly cookie, which script cannot read; a token in the body would be
+    // in reach of any script running in the page.
     return sendJson(
-      {
-        ok: true,
-        token: context.token,
-        port,
-        vault: context.vault,
-        environment: context.config.environment,
-      },
-      {
-        headers: {
-          "set-cookie": `ascend_session=${encodeURIComponent(context.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800`,
-        },
-      },
+      { ok: true, port, vault: context.vault, environment: context.config.environment },
+      { headers: { "set-cookie": sessionCookie(context.auth) } },
       request,
       port,
     );
   }
 
-  if (!isAuthorized(request, url, context.token, port)) {
+  // Minting a handshake token is for the native host, which holds the CLI
+  // credential and hands the token on to the extension. A browser may not mint
+  // one: it already has the cookie, and a token in a body is a token in reach
+  // of page script.
+  if (url.pathname === "/api/handshake/token" && request.method === "POST") {
+    if (
+      request.headers.get("origin") !== null ||
+      !secretMatches(request.headers.get("x-ascend-token"), context.auth.cliToken)
+    ) {
+      return sendError("Unauthorized", 401, undefined, request, port);
+    }
+    return sendJson({ token: issueHandshakeToken(context.auth) }, {}, request, port);
+  }
+
+  if (!isAuthorized(request, url, context.auth, port)) {
     return sendError("Unauthorized", 401, undefined, request, port);
   }
 
@@ -324,25 +355,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
         port,
       );
     if (url.pathname === "/api/status") {
-      const status = git.gitStatus(context.vault, context.database);
-      const gitState =
-        status.conflicted.length > 0
-          ? "conflict"
-          : status.dirty > 0
-            ? String(status.dirty)
-            : status.repo
-              ? "clean"
-              : "unavailable";
       return sendJson(
-        {
-          ok: true,
+        serviceStatus(context, {
           port,
-          vault: context.vault,
           environment: context.config.environment,
-          uptimeSeconds: Math.max(0, Math.floor((Date.now() - context.startedAt) / 1000)),
-          gitState,
-          indexCount: countIndexedNotes(context.database),
-        },
+          startedAt: context.startedAt,
+        }),
         {},
         request,
         port,
@@ -394,8 +412,13 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson({ pins }, {}, request, port);
     }
     if (url.pathname === "/api/logs.tail") {
-      const count = Math.min(500, Math.max(1, Number(url.searchParams.get("lines") ?? "50")));
-      return sendJson({ logs: await context.logger.tail(count) }, {}, request, port);
+      const lines = url.searchParams.get("lines");
+      return sendJson(
+        await tailLogs(context.logger, lines === null ? undefined : Number(lines)),
+        {},
+        request,
+        port,
+      );
     }
     if (url.pathname === "/api/stop" && request.method === "POST") {
       // Shut down after this response has been flushed; stopping first closes
@@ -477,13 +500,8 @@ export async function handleRequest(request: Request, context: RequestContext): 
       if (request.method === "GET")
         return sendJson(await readNote(context.vault, notePath), {}, request, port);
       if (request.method === "PUT") {
-        const saved = await saveNote(
-          context.vault,
-          notePath,
-          (await readBody<{ content: string }>(request)).content,
-        );
-        await reindexNote(context.database, context.vault, saved.path);
-        return sendJson(saved, {}, request, port);
+        const { content } = await readBody<{ content: string }>(request);
+        return sendJson(await saveNoteAndIndex(context, notePath, content), {}, request, port);
       }
       if (request.method === "DELETE") {
         await trash.moveToTrash(
@@ -497,9 +515,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     if (url.pathname === "/api/realm" && request.method === "POST") {
       const body = await readBody<{ name: string; purpose?: string }>(request);
-      const realm = await createRealm(context.vault, body.name, body.purpose ?? "");
-      await scanVault(context.database, context.vault);
-      return sendJson(realm, {}, request, port);
+      return sendJson(
+        await createRealmAndIndex(context, body.name, body.purpose ?? ""),
+        {},
+        request,
+        port,
+      );
     }
     if (url.pathname === "/api/notes" && request.method === "POST") {
       const body = await readBody<{
@@ -531,31 +552,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     if (url.pathname === "/api/tasks" && request.method === "POST") {
       const body = await readBody<{ path?: string; text: string; heading?: string }>(request);
-      const destination = body.path ?? `${realmForRequest(url, "Core")}/Tasks.md`;
-      
-      // Validate destination path: only <Realm>/Tasks.md or <Realm>/Projects/<Name>/index.md
-      const destParts = destination.split("/");
-      const currentRealm = realmForRequest(url, "Core");
-      const destRealm = destParts[0] ?? "";
-      if (destParts.length < 2 || (destRealm !== currentRealm && !context.vault.includes(destRealm))) {
-        return sendJson({ ok: false, message: "Invalid destination: must be within a Realm" }, { status: 400 }, request, port);
-      }
-      
-      // Check if it's a project index.md (direct child project)
-      let heading = body.heading;
-      if (destParts.length === 4 && destParts[1] === "Projects" && destParts[3] === "index.md") {
-        heading = heading ?? "Tasks";
-      } else if (destParts.length === 2 && destParts[1] === "Tasks.md") {
-        heading = heading ?? "Tasks";
-      } else {
-        return sendJson({ ok: false, message: "Invalid destination: must be <Realm>/Tasks.md or <Realm>/Projects/<Name>/index.md" }, { status: 400 }, request, port);
-      }
-      
-      // isTaken from indexer's block lookup
-      const isTaken = (id: string) => queryTasksByBlockId(context.database, id).length > 0;
-      const options: CreateTaskOptions = { heading, isTaken };
-      const task = await createTask(context.vault, destination, body.text, options);
-      await reindexNote(context.database, context.vault, destination);
+      const task = await createTaskInRealm(context, {
+        realm: realmForRequest(url, "Core"),
+        text: body.text,
+        ...(body.path === undefined ? {} : { path: body.path }),
+        ...(body.heading === undefined ? {} : { heading: body.heading }),
+      });
       return sendJson(task, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "PATCH") {
@@ -565,23 +567,11 @@ export async function handleRequest(request: Request, context: RequestContext): 
         blockId?: string;
         done?: boolean;
       }>(request);
-      // Completion cascades through subtasks and reaches both copies of a
-      // committed task, so it goes through completeTask rather than a line edit.
-      const result = await completeTask(context.database, context.vault, {
-        path: body.path,
-        done: body.done !== false,
-        ...(body.blockId === undefined ? {} : { blockId: body.blockId }),
-        ...(body.line === undefined ? {} : { line: body.line }),
-      });
-      for (const written of result.written)
-        await reindexNote(context.database, context.vault, written);
-      return sendJson({ ok: result.changed > 0, ...result }, {}, request, port);
+      return sendJson(await completeTaskAndIndex(context, body), {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "DELETE") {
       const body = await readBody<{ path: string; line?: number; blockId?: string }>(request);
-      const removed = await removeTask(context.vault, body);
-      await reindexNote(context.database, context.vault, body.path);
-      return sendJson({ ok: removed }, {}, request, port);
+      return sendJson(await removeTaskAndIndex(context, body), {}, request, port);
     }
     if (url.pathname === "/api/daily" && request.method === "GET") {
       const date = url.searchParams.get("date") ?? localDateString();
@@ -616,31 +606,7 @@ export async function handleRequest(request: Request, context: RequestContext): 
       const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(
         request,
       );
-      // A parent with unfinished children cannot be committed: commit the
-      // leaves, or finish the parent (IMPLEMENTATION.md §5).
-      const sourceLines = (await readNote(context.vault, body.path)).content.split(/\r?\n/);
-      const at =
-        body.line !== undefined
-          ? body.line - 1
-          : sourceLines.findIndex(
-              (line: string) => body.blockId !== undefined && line.includes(`^${body.blockId}`),
-            );
-      if (at >= 0 && hasOpenChildren(sourceLines, at)) {
-        return sendError(
-          "That task has unfinished subtasks. Commit those, or finish them first.",
-          409,
-          undefined,
-          request,
-          port,
-        );
-      }
-      const isTaken = (id: string) => queryTasksByBlockId(context.database, id).length > 0;
-      const dailyPath = await commitTask(context.vault, body, body.date, { isTaken });
-      // The source may have just been stamped with a block id, so both files
-      // are reindexed, not only the Daily Note.
-      await reindexNote(context.database, context.vault, body.path);
-      await reindexNote(context.database, context.vault, dailyPath);
-      return sendJson({ path: dailyPath }, {}, request, port);
+      return sendJson(await commitTaskToDaily(context, body), {}, request, port);
     }
     // Which block ids today's Daily Note already holds, so the pool can badge a
     // committed line instead of hiding it (ADR-0028: "committed today" is derived).
@@ -709,9 +675,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     if (url.pathname === "/api/projects" && request.method === "POST") {
       const body = await readBody<{ name: string; realm?: string }>(request);
-      const project = await createProject(context.vault, body.realm ?? "Core", body.name);
-      await reindexNote(context.database, context.vault, project.index_path);
-      return sendJson(project, {}, request, port);
+      return sendJson(
+        await createProjectAndIndex(context, body.realm ?? "Core", body.name),
+        {},
+        request,
+        port,
+      );
     }
     if (url.pathname === "/api/search")
       return sendJson(
@@ -807,6 +776,19 @@ export async function handleRequest(request: Request, context: RequestContext): 
       );
     }
   } catch (error) {
+    if (error instanceof OperationError) {
+      return sendJson(
+        {
+          ok: false,
+          code: error.code,
+          message: error.message,
+          ...(error.details === undefined ? {} : { details: error.details }),
+        },
+        { status: error.status },
+        request,
+        port,
+      );
+    }
     const message = error instanceof Error ? error.message : "Unknown error";
     return sendError(message, 400, error instanceof Error ? error.stack : undefined, request, port, context.config.environment);
   }

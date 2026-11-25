@@ -1,0 +1,292 @@
+import type { Database } from "bun:sqlite";
+import type {
+  Environment,
+  GitStatus,
+  Note,
+  Project,
+  Realm,
+  ServiceState,
+  ServiceStatus,
+  Task,
+} from "@ascend/shared";
+import {
+  commitTask,
+  createProject,
+  createRealm,
+  createTask,
+  type CreateTaskOptions,
+  readNote,
+  removeTask,
+  saveNote,
+} from "./vault.js";
+import { completeTask, hasOpenChildren } from "./tasks.js";
+import {
+  countIndexedNotes,
+  queryNotes,
+  queryProjects,
+  queryRealms,
+  queryTasks,
+  queryTasksByBlockId,
+  reindexNote,
+  scanVault,
+} from "./indexer.js";
+import * as git from "./git.js";
+
+/**
+ * The operations both transports share. HTTP routes in `api.ts` and socket
+ * commands in `protocol.ts` call these and nothing else, so a mutation has one
+ * implementation however it arrives (HANDOFF.md T9: one implementation, two
+ * transports). Each one writes the vault, then reindexes what it wrote, then
+ * reports the touched paths through `onChange` so the socket can push an event.
+ */
+
+/** What every operation needs: the vault, its index, and a change listener. */
+export interface OperationContext {
+  vault: string;
+  database: Database;
+  /** Called with the vault-relative paths a mutation wrote, after reindexing. */
+  onChange?: ((paths: string[]) => void) | undefined;
+}
+
+/**
+ * A failure the caller can act on, with a stable machine-readable `code` and
+ * the HTTP status it maps to. The socket sends the code; HTTP sends both.
+ */
+export class OperationError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly status = 400,
+    public readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = "OperationError";
+  }
+}
+
+/** A task addressed by its line, its `^block` id, or both. */
+export interface TaskTarget {
+  path: string;
+  line?: number;
+  blockId?: string;
+}
+
+function reportChange(context: OperationContext, paths: string[]): void {
+  if (paths.length > 0) context.onChange?.(paths);
+}
+
+/**
+ * Collapses a git status into the one word the status bar shows: `conflict`,
+ * the dirty-file count, `clean`, or `unavailable` when the vault is no repo.
+ */
+export function describeGitState(status: GitStatus): string {
+  if (status.conflicted.length > 0) return "conflict";
+  if (status.dirty > 0) return String(status.dirty);
+  return status.repo ? "clean" : "unavailable";
+}
+
+/** Inputs for {@link serviceStatus} beyond the vault and the index. */
+export interface StatusInputs {
+  port: number;
+  environment: Environment;
+  startedAt: number;
+}
+
+/** The Service's health as `/api/status` and a socket snapshot report it. */
+export function serviceStatus(context: OperationContext, inputs: StatusInputs): ServiceStatus {
+  return {
+    ok: true,
+    port: inputs.port,
+    vault: context.vault,
+    environment: inputs.environment,
+    uptimeSeconds: Math.max(0, Math.floor((Date.now() - inputs.startedAt) / 1000)),
+    gitState: describeGitState(git.gitStatus(context.vault, context.database)),
+    indexCount: countIndexedNotes(context.database),
+  };
+}
+
+/**
+ * Everything a client needs to draw the workspace from nothing. Sent when a
+ * reconnecting socket asks to replay events the Service no longer holds.
+ * Notes carry no body here, as in search results; a client reads a note when
+ * it opens it rather than receiving the whole vault on every reconnect.
+ */
+export function serviceState(context: OperationContext, inputs: StatusInputs): ServiceState {
+  const realms = queryRealms(context.database);
+  const tasks: Task[] = [];
+  const projects: Project[] = [];
+  for (const realm of realms) {
+    tasks.push(...queryTasks(context.database, realm.path));
+    projects.push(...queryProjects(context.database, realm.path));
+  }
+  return {
+    vault: context.vault,
+    realms,
+    notes: queryNotes(context.database),
+    tasks,
+    projects,
+    status: serviceStatus(context, inputs),
+  };
+}
+
+/** Writes a note's full content, then indexes it. */
+export async function saveNoteAndIndex(
+  context: OperationContext,
+  notePath: string,
+  content: string,
+): Promise<Note> {
+  if (typeof content !== "string") {
+    throw new OperationError("invalid_payload", "A note's content must be a string");
+  }
+  const saved = await saveNote(context.vault, notePath, content);
+  await reindexNote(context.database, context.vault, saved.path);
+  reportChange(context, [saved.path]);
+  return saved;
+}
+
+/** What {@link createTaskInRealm} needs. */
+export interface CreateTaskInput {
+  /** The Realm the request came from; the default destination is its Tasks.md. */
+  realm: string;
+  text: string;
+  path?: string;
+  heading?: string;
+}
+
+/**
+ * Appends a task to `<Realm>/Tasks.md` or `<Realm>/Projects/<Name>/index.md`.
+ * Those are the only two places a new task may land, so anything else is
+ * refused rather than written somewhere the pool will not look.
+ */
+export async function createTaskInRealm(
+  context: OperationContext,
+  input: CreateTaskInput,
+): Promise<Task> {
+  const destination = input.path ?? `${input.realm}/Tasks.md`;
+  const destParts = destination.split("/");
+  const destRealm = destParts[0] ?? "";
+  if (
+    destParts.length < 2 ||
+    (destRealm !== input.realm && !context.vault.includes(destRealm))
+  ) {
+    throw new OperationError("invalid_destination", "Invalid destination: must be within a Realm");
+  }
+
+  let heading = input.heading;
+  if (destParts.length === 4 && destParts[1] === "Projects" && destParts[3] === "index.md") {
+    heading = heading ?? "Tasks";
+  } else if (destParts.length === 2 && destParts[1] === "Tasks.md") {
+    heading = heading ?? "Tasks";
+  } else {
+    throw new OperationError(
+      "invalid_destination",
+      "Invalid destination: must be <Realm>/Tasks.md or <Realm>/Projects/<Name>/index.md",
+    );
+  }
+
+  // A new ^id must not collide with any id already in the index.
+  const isTaken = (id: string) => queryTasksByBlockId(context.database, id).length > 0;
+  const options: CreateTaskOptions = { heading, isTaken };
+  const task = await createTask(context.vault, destination, input.text, options);
+  await reindexNote(context.database, context.vault, destination);
+  reportChange(context, [destination]);
+  return task;
+}
+
+/**
+ * Ticks or unticks a task. Completion cascades through subtasks and reaches
+ * both copies of a committed task, so it always goes through `completeTask`
+ * rather than a line edit (HANDOFF.md §8, trap 7).
+ */
+export async function completeTaskAndIndex(
+  context: OperationContext,
+  target: TaskTarget & { done?: boolean },
+): Promise<{ ok: boolean; written: string[]; changed: number }> {
+  const result = await completeTask(context.database, context.vault, {
+    path: target.path,
+    done: target.done !== false,
+    ...(target.blockId === undefined ? {} : { blockId: target.blockId }),
+    ...(target.line === undefined ? {} : { line: target.line }),
+  });
+  for (const written of result.written) await reindexNote(context.database, context.vault, written);
+  reportChange(context, result.written);
+  return { ok: result.changed > 0, ...result };
+}
+
+/** Deletes one task line from its note. */
+export async function removeTaskAndIndex(
+  context: OperationContext,
+  target: TaskTarget,
+): Promise<{ ok: boolean }> {
+  const removed = await removeTask(context.vault, target);
+  await reindexNote(context.database, context.vault, target.path);
+  if (removed) reportChange(context, [target.path]);
+  return { ok: removed };
+}
+
+/**
+ * Commits a task to a day's Daily Note. A parent with unfinished children
+ * cannot be committed: commit the leaves, or finish the parent
+ * (IMPLEMENTATION.md §5).
+ */
+export async function commitTaskToDaily(
+  context: OperationContext,
+  target: TaskTarget & { date?: string },
+): Promise<{ path: string }> {
+  const sourceLines = (await readNote(context.vault, target.path)).content.split(/\r?\n/);
+  const at =
+    target.line !== undefined
+      ? target.line - 1
+      : sourceLines.findIndex(
+          (line: string) => target.blockId !== undefined && line.includes(`^${target.blockId}`),
+        );
+  if (at >= 0 && hasOpenChildren(sourceLines, at)) {
+    throw new OperationError(
+      "open_subtasks",
+      "That task has unfinished subtasks. Commit those, or finish them first.",
+      409,
+    );
+  }
+  const isTaken = (id: string) => queryTasksByBlockId(context.database, id).length > 0;
+  const dailyPath = await commitTask(context.vault, target, target.date, { isTaken });
+  // The source may have just been stamped with a block id, so both files
+  // are reindexed, not only the Daily Note.
+  await reindexNote(context.database, context.vault, target.path);
+  await reindexNote(context.database, context.vault, dailyPath);
+  reportChange(context, [target.path, dailyPath]);
+  return { path: dailyPath };
+}
+
+/** Creates a Realm folder with its `.realm.md` and seed notes, then indexes it. */
+export async function createRealmAndIndex(
+  context: OperationContext,
+  name: string,
+  purpose: string,
+): Promise<Realm> {
+  const realm = await createRealm(context.vault, name, purpose);
+  await scanVault(context.database, context.vault);
+  reportChange(context, [realm.path]);
+  return realm;
+}
+
+/** Creates `<Realm>/Projects/<name>/index.md`, then indexes it. */
+export async function createProjectAndIndex(
+  context: OperationContext,
+  realm: string,
+  name: string,
+): Promise<Project> {
+  const project = await createProject(context.vault, realm, name);
+  await reindexNote(context.database, context.vault, project.index_path);
+  reportChange(context, [project.index_path]);
+  return project;
+}
+
+/** The last `lines` lines of the Service log, clamped to 1..500. */
+export async function tailLogs(
+  logger: { tail: (lineCount: number) => Promise<string> },
+  lines: number | undefined,
+): Promise<{ logs: string }> {
+  const requested = lines === undefined || Number.isNaN(lines) ? 50 : lines;
+  const count = Math.min(500, Math.max(1, requested));
+  return { logs: await logger.tail(count) };
+}
