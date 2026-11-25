@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for Claude Code when working in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## What this is
 
@@ -11,8 +11,10 @@ A **Realm** is an area of work (Coding, Studying, Writing). Each owns a vault fo
 view, its own widget set, its own focus Presets, and its own bound sources. Switching Realm
 changes the whole interface deliberately, to prime a mental context.
 
-**Status: design complete, no application code yet.** `ported/` holds source copied verbatim
-from the predecessor and not yet adapted — see `PORTING.md`.
+**Status: Stage 1 (the local workspace spine) is in progress.** The Service and the app tab work;
+the extension (`packages/extension`) is a Stage 2 placeholder, not debt. `ported/` holds source
+copied verbatim from the predecessor and not yet adapted — reference material, not a second
+implementation; see `PORTING.md`.
 
 ## Read these first
 
@@ -20,8 +22,74 @@ from the predecessor and not yet adapted — see `PORTING.md`.
 |------|-----------|
 | `DESIGN.md` | The agreed design. ~50 decisions, with the rejected alternatives and what each cost. Authoritative for scope. |
 | `CONTEXT.md` | The glossary. Use these words exactly; the `_Avoid_` lines are not suggestions. |
+| `HANDOFF.md` | Build state: what each module does (§5), the HTTP API and vault conventions (§6), the ordered Stage 1 work list (§7), **traps that were once real bugs (§8)**, and what is out of scope (§9). |
+| `IMPLEMENTATION.md` | Protocol envelope, security, config/CLI, vault and task grammar, atomic writes. |
 | `docs/adr/` | Decisions that would otherwise be re-litigated. |
+| `docs/stage1-*.md` | Stage 1 PRD, UI design, completion plan, open recommendations. |
 | `PORTING.md` | What came from the predecessor and what has to change. |
+
+## Commands
+
+Bun workspace (Bun version pinned in `.bun-version`). Run from the repo root:
+
+```sh
+bun install
+bun run dev              # Service (dev mode, against dev-vault/) + Vite on http://127.0.0.1:5173
+bun run test             # service suite, then app suite (separate processes)
+bun run typecheck        # shared, service, app — tsc --noEmit
+bun run build            # shared bundle + app build to packages/app/dist
+bun run ascend -- --vault <path>   # Service in the foreground
+bun run start | stop | status      # background Service via the CLI
+```
+
+Single tests:
+
+```sh
+bun test packages/service/tests/tasks.test.ts
+bun test packages/service/tests/tasks.test.ts -t "cascade"
+cd packages/app && bun test tests/layout.test.ts
+```
+
+App tests need `packages/app` as the working directory: their happy-dom preload lives in
+`packages/app/bunfig.toml`. The root `bunfig.toml` deliberately leaves that preload commented out
+so the DOM globals cannot leak into the service suite.
+
+Service tests go in `packages/service/tests/<topic>.test.ts`, app tests in `packages/app/tests/`,
+both on `bun:test`. A change is done when `bun run test` and `bun run typecheck` are green.
+
+## Code map
+
+- `packages/shared` — the cross-process types (`Note`, `Task`, `Realm`, `ProtocolEnvelope`, …),
+  imported as `@ascend/shared`. `path` is always vault-relative and POSIX; task `line` is 1-based.
+- `packages/service/src` — `cli.ts` is the entry point; `server.ts` runs `Bun.serve()`, the session
+  cookie and the 30 s rescan poll; `api.ts` holds every HTTP route. Logic lives in `vault.ts`
+  (bootstrap, note I/O, task-line parse/render), `tasks.ts` (completion cascade, Daily commit,
+  two-file write-back with rollback), `indexer.ts` (vault into SQLite: notes, tasks, FTS5,
+  backlinks, `^block` ids), `relocate.ts`, `trash.ts`, `git.ts`. `frontmatter.ts` is a deliberate
+  YAML subset, not YAML. The schema lives in `db/schema/NNN_*.sql`; a version bump drops the
+  rebuildable tables and reindexes.
+- `packages/app/src` — React + Vite + Tailwind v4 + CodeMirror 6. `App.tsx` owns state and
+  loading; `api.ts` is the typed HTTP client; `decorations.ts` is the Obsidian-style live preview
+  (widgets only off-cursor; the file stays plain Markdown). In dev, Vite proxies `/api` to the
+  Service's random port; `scripts/dev.ts` passes that port in as `ASCEND_DEV_PORT`.
+- Service config, the lock file and logs live in the OS app-data dir (`%APPDATA%/ascend/`, or
+  `ascend-dev` in dev), never in the vault. The cache is `<vault>/.ascend/` (`.ascend-dev/` in dev).
+
+## House style
+
+- Strict TypeScript with `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`. Type an
+  optional as `T | undefined` and conditionally spread it (`...(x ? { x } : {})`); never assign
+  `undefined`. Use `unknown` plus narrowing, not `any`.
+- Service modules are plain functions over an explicit context object. No classes, no DI, no
+  singletons beyond the lock and the logger. Routes stay thin: parse, call a module, send JSON.
+- One implementation per query. Once the index answers something, delete the old code path.
+  Prefer deleting a second code path to adding a flag.
+- Comments explain *why*, in full sentences, for the next person. Put TSDoc on every export.
+- `Bun.spawn` takes an argument array, never an interpolated string.
+- UI: never use `window.alert`, `confirm` or `prompt`. A Realm sets only `--wash`/`--bg`,
+  `--accent` and the font; every other colour derives from those through `color-mix`.
+- Read `HANDOFF.md` §8 before touching bootstrap, note saving, task rendering, the handshake,
+  editor checkbox widgets or the rescan. Each trap there was a real bug, and several destroyed data.
 
 ## Vocabulary that bites
 

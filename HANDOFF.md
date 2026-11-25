@@ -6,6 +6,15 @@ without reading the repository, plus the ordered work list that finishes Stage 1
 **Written:** 24 October 2026, against commit `d598e5b`. 133 tests pass, `bun run typecheck` is
 clean. If the numbers below disagree with the repo, the repo is right — ask for a fresh audit.
 
+> **Status, 25 November 2026.** T1–T12 are built. `bun run test` passes 222 service tests and
+> 60 app tests; `bun run typecheck` and `bun run build` are clean. §5 below still describes the
+> October code and is out of date in places. In particular, `operations.ts`, `protocol.ts`,
+> `auth.ts` and `inbox.ts` are new, and the live preview in `decorations.ts` is now a
+> `StateField`. What remains is the human part of T12: run `docs/stage1-dogfood-checklist.md`
+> against a real vault, and decide the items in `docs/stage1-known-limitations.md` and the
+> "Still open after T12" list below. The end-to-end loop is
+> `packages/service/tests/e2e.test.ts`.
+
 ---
 
 ## 0. Instructions for the assistant reading this

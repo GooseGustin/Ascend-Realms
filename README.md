@@ -5,7 +5,7 @@ A local-first workspace for focused work, organised around **Realms** — areas 
 Markdown files you own are the only source of truth, served to a pinned browser tab by a
 background Service.
 
-**Status:** design complete, no application code yet.
+**Status:** Stage 1 (the local workspace spine) is built and awaiting its dogfood pass — see [`docs/stage1-dogfood-checklist.md`](./docs/stage1-dogfood-checklist.md) and [`docs/stage1-known-limitations.md`](./docs/stage1-known-limitations.md).
 
 - [`DESIGN.md`](./DESIGN.md) — the agreed design
 - [`CONTEXT.md`](./CONTEXT.md) — the binding glossary
