@@ -1,4 +1,5 @@
 import katex from "katex";
+import { parseReminderTime } from "@ascend/shared";
 
 /**
  * A small Markdown renderer for the Notes widget's Preview view — read-only, so it needs to
@@ -59,19 +60,46 @@ function inline(text: string): string {
     .replace(/(^|\s)(#[A-Za-z][\w/-]*)/g, '$1<span class="asc-tag">$2</span>');
 }
 
-function taskLine(raw: string): string | null {
+/**
+ * The leading Reminder time of an open task's text, wrapped in a highlight;
+ * the rest goes through `inline` as any other text does. The time is matched
+ * on the raw text with the shared grammar — the one the Service schedules by —
+ * and is only digits, a colon or an `@`, so it needs no escaping of its own.
+ */
+function reminderBody(text: string): string {
+  const reminder = parseReminderTime(text);
+  if (!reminder) return inline(escapeHtml(text));
+  const token = text.slice(0, reminder.length);
+  return `<span class="asc-reminder" title="Reminder at ${reminder.time}">${token}</span>${inline(
+    escapeHtml(text.slice(reminder.length)),
+  )}`;
+}
+
+function taskLine(raw: string, reminders: boolean): string | null {
   const match = raw.match(/^(\s*)[-*+]\s+\[([ xX>])\]\s+(.*)$/);
   if (!match) return null;
   const indent = Math.min(Math.floor((match[1] ?? "").length / 2), 3);
   const state = (match[2] ?? " ").toLowerCase();
-  const body = inline(escapeHtml(match[3] ?? ""))
+  const text = match[3] ?? "";
+  const body = (reminders && state === " " ? reminderBody(text) : inline(escapeHtml(text)))
     .replace(/\s*\^[A-Za-z0-9]{6}(?=\s|$)/, "")
     .replace(/\s*%%carried:(\d+)%%/, ' <span class="asc-carried">×$1</span>');
   const mark = state === "x" ? "✓" : state === ">" ? "›" : "";
   return `<div class="asc-task asc-task-${state === "x" ? "done" : state === ">" ? "deferred" : "open"}" style="margin-left:${indent * 18}px"><span class="asc-box">${mark}</span><span>${body}</span></div>`;
 }
 
-export function renderMarkdown(source: string): string {
+/** How a note is rendered, beyond its text. */
+export interface RenderOptions {
+  /**
+   * True for today's Daily Note, where a leading `14:30` or `@1430` on an open
+   * task is a Reminder and is highlighted as one.
+   */
+  reminders?: boolean;
+}
+
+/** Renders a note's Markdown to escaped HTML for the reading view and the Preview panel. */
+export function renderMarkdown(source: string, options: RenderOptions = {}): string {
+  const reminders = options.reminders ?? false;
   // Frontmatter is configuration, not content; the preview is of the note.
   const body = source.replace(/^---\n[\s\S]*?\n---\n?/, "");
   const lines = body.split(/\r?\n/);
@@ -118,7 +146,7 @@ export function renderMarkdown(source: string): string {
       }
     }
 
-    const task = taskLine(line);
+    const task = taskLine(line, reminders);
     if (task) {
       closeList();
       out.push(task);

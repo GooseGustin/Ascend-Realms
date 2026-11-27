@@ -970,3 +970,46 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .switcher-empty { padding: 14px; font-size: 12px; color: var(--ink-dim); }
 .error-banner-hint { display: block; font-size: 12px; opacity: .85; margin-top: 2px; }
+
+/* ── Reminders ─────────────────────────────────────────────────────────── */
+
+/* A leading time on an open task in today's Daily Note: it will ring. Drawn
+   in the editor off-cursor (.cm-reminder) and in reading view (.asc-reminder),
+   from the Realm's accent so it reads as the same mark in either. */
+.cm-reminder,
+.asc-reminder {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+/* The corner stack. Bottom-right but clear of the rail, above panels and
+   below modal overlays, so a Reminder never hides a dialog the user is in. */
+.toasts {
+  position: fixed; right: 76px; bottom: 18px; z-index: 35;
+  display: flex; flex-direction: column; gap: 8px;
+  width: min(340px, calc(100vw - 96px));
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: 10px;
+  background: var(--page-2); color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--ink-line));
+  box-shadow: 0 10px 30px rgb(0 0 0 / .35);
+}
+.toast-missed { border-color: color-mix(in srgb, var(--danger) 55%, var(--ink-line)); }
+.toast-icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--accent); }
+.toast-missed .toast-icon { color: var(--danger); }
+.toast-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; font-size: 13px; }
+.toast-text strong { font-weight: 600; }
+.toast-text span { color: var(--ink-dim); overflow-wrap: anywhere; }
+.toast-dismiss {
+  flex: none; border: none; background: none; cursor: pointer; padding: 2px;
+  color: var(--ink-dim); border-radius: 4px;
+}
+.toast-dismiss:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, transparent); }

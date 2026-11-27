@@ -35,7 +35,9 @@ import { createOutlineLink } from "./outline";
 import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
 
 import { GitConsentPanel } from "./GitConsent";
-import type { GitStatus } from "@ascend/shared";
+import type { GitStatus, ReminderFired } from "@ascend/shared";
+import { connectServiceEvents } from "./events";
+import { addToast, reminderToast, Toasts, type Toast } from "./Toasts";
 
 const EMPTY_NOTE: SharedNote = {
   path: "",
@@ -143,6 +145,21 @@ export function App() {
   const pendingDraft = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setErrorReport] = useState<ErrorReport | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+
+  // Reminders ring on the Service's clock and arrive over the socket; the tab
+  // only shows them. One connection for the life of the app.
+  useEffect(
+    () =>
+      connectServiceEvents({
+        onEvent: (event) => {
+          if (event.type !== "reminder.fired") return;
+          const toast = reminderToast(event.payload as ReminderFired, Date.now());
+          if (toast) setToasts((current) => addToast(current, toast));
+        },
+      }),
+    [],
+  );
   /** A message the app composed itself, which already says what to do. */
   const setError = useCallback(
     (message: string | null) =>
@@ -1001,6 +1018,11 @@ export function App() {
           onClose={() => setSwitching(false)}
         />
       )}
+
+      <Toasts
+        toasts={toasts}
+        onDismiss={(id) => setToasts((current) => current.filter((toast) => toast.id !== id))}
+      />
 
       {/* Save state, spoken. The status row shows it; this says it. */}
       <div className="sr-only" role="status" aria-live="polite">

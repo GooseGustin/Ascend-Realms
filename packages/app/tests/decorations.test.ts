@@ -8,6 +8,7 @@ import {
   frontmatterRange,
   frontmatterSummary,
   type PreviewHandlers,
+  reminderHighlights,
 } from "../src/decorations";
 
 const NOTE = ["---", "id: 0b6f", "status: draft", "tags: [a, b]", "---", "", "# Title", "Body"].join(
@@ -86,5 +87,55 @@ describe("frontmatterSummary", () => {
       ["status", "draft"],
       ["tags", "#a #b"],
     ]);
+  });
+});
+
+describe("Reminder highlights", () => {
+  const DAILY = [
+    "# 2026-11-28",
+    "",
+    "## Plan",
+    "- [ ] 14:30 call the bank",
+    "- [ ] @1600 pick up the parcel",
+    "- [ ] 2024 review",
+    "- [ ] 1200 words of the draft",
+    "- [x] 11:00 already done",
+    "- [>] 12:00 deferred",
+    "- [ ] lunch at 13:00",
+  ].join("\n");
+
+  /** A state as the editor builds it for a note, with the highlight on or off. */
+  function dailyAt(line: number, on = true): EditorState {
+    const base = EditorState.create({
+      doc: DAILY,
+      extensions: [markdown({ base: markdownLanguage }), reminderHighlights.of(on)],
+    });
+    return base.update({ selection: EditorSelection.cursor(base.doc.line(line).from) }).state;
+  }
+
+  /** The text under every reminder mark, in document order. */
+  function highlighted(state: EditorState, focused: boolean): string[] {
+    const found: string[] = [];
+    buildPreview(state, focused, handlers).between(0, state.doc.length, (from, to, value) => {
+      if (value.spec.class === "cm-reminder") found.push(state.doc.sliceString(from, to));
+    });
+    return found;
+  }
+
+  test("marks HH:MM and @HHMM on open task lines, never a bare number", () => {
+    // Cursor on the heading, so every task line is off-cursor.
+    expect(highlighted(dailyAt(1), true)).toEqual(["14:30", "@1600"]);
+  });
+
+  test("shows the raw text on the cursor line", () => {
+    expect(highlighted(dailyAt(4), true)).toEqual(["@1600"]);
+  });
+
+  test("an unfocused editor is a rendered document, so every time is marked", () => {
+    expect(highlighted(dailyAt(4), false)).toEqual(["14:30", "@1600"]);
+  });
+
+  test("marks nothing in a note whose times do not ring", () => {
+    expect(highlighted(dailyAt(1, false), true)).toEqual([]);
   });
 });

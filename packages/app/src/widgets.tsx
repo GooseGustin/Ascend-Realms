@@ -4,6 +4,7 @@ import type {
   Project as SharedProject,
   Task as SharedTask,
 } from "@ascend/shared";
+import { dailyNotePath, localDateString } from "@ascend/shared";
 import { Check, Clock, CornerDownRight, Link as LinkIcon, Trash2 } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
 import { Properties, parseProperties } from "./notes/Properties";
@@ -140,8 +141,15 @@ export function NotesWidget({
   onPin: () => void;
   emptyAction: () => void;
 }) {
+  // Only today's Daily Note schedules Reminders, so only there is a leading
+  // time highlighted. Read on every render, so it moves at midnight with the
+  // next one rather than needing a timer of its own.
+  const reminders = selectedPath === dailyNotePath(localDateString());
   // Preview is a read, so it is rebuilt only when the text or the mode changes.
-  const preview = useMemo(() => (view === "preview" ? renderMarkdown(draft) : ""), [draft, view]);
+  const preview = useMemo(
+    () => (view === "preview" ? renderMarkdown(draft, { reminders }) : ""),
+    [draft, view, reminders],
+  );
 
   // Calculate available height for the note editor
   const { editorRef, maxHeight } = useNoteEditorHeight();
@@ -186,6 +194,7 @@ export function NotesWidget({
               readOnly={false}
               maxHeight={maxHeight}
               containerRef={editorRef}
+              reminders={reminders}
             />
           </>
         ) : (
