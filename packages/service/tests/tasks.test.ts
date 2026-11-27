@@ -344,6 +344,19 @@ describe("defer and carry", () => {
     expect(today).not.toContain("09:30");
   });
 
+  test("a carried line drops an @HHMM time as surely as an HH:MM one", async () => {
+    await write(
+      "Core/Daily/2026-09-21.md",
+      "# 2026-09-21\n\n## Plan\n- [ ] @1430 Call the bank ^y3y3y3\n",
+    );
+    await rebuildIndex(database, vault);
+    await carryTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y3y3y3" }, "2026-09-22");
+
+    const today = await read("Core/Daily/2026-09-22.md");
+    expect(today).toContain("- [ ] Call the bank %%carried:1%% ^y3y3y3");
+    expect(today).not.toContain("1430");
+  });
+
   test("the carried copy lands under ## Plan", async () => {
     await carryTask(vault, { path: "Core/Daily/2026-09-21.md", blockId: "y2y2y2" }, "2026-09-22");
 

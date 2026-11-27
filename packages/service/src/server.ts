@@ -19,6 +19,7 @@ import { rebuildIndex, scanVault } from "./indexer.js";
 import { sweepReviewed } from "./inbox.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
 import * as git from "./git.js";
+import { createReminderSchedule, recomputeReminders, stopReminders } from "./reminders.js";
 import * as trash from "./trash.js";
 import { createAuthState } from "./auth.js";
 import { describeGitState, serviceState } from "./operations.js";
@@ -147,10 +148,45 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   events.listeners.add((event) => {
     server?.publish(EVENTS_TOPIC, JSON.stringify(event));
   });
+  // The Service's own clock drives Reminders; the app only displays them. The
+  // schedule is recomputed from the index after anything that can change it,
+  // which is how a completed or deleted Task cancels its Reminder.
+  const reminders = createReminderSchedule({
+    database: database.database,
+    clock: {
+      now: Date.now,
+      setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
+      clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+    publish: (reminder) => {
+      publishEvent(events, EVENTS.reminderFired, reminder);
+    },
+    refresh: () => scanVault(database.database, vault),
+    onError: (error) =>
+      void logger.log(
+        "warn",
+        `Reminder schedule failed: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+  });
+  const rescheduleReminders = (): void => {
+    try {
+      const { fired } = recomputeReminders(reminders);
+      // A count only: the log never carries vault content.
+      if (fired.length > 0) void logger.log("info", `Fired ${fired.length} reminder(s)`);
+    } catch (error) {
+      void logger.log(
+        "warn",
+        `Reminder schedule failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
   // Mutations from either transport report the files they wrote here.
   const onChange = (paths: string[]): void => {
     publishEvent(events, EVENTS.indexChanged, { paths, changed: paths.length, removed: 0 });
+    rescheduleReminders();
   };
+  // A Reminder whose time passed while the Service was down fires now, late.
+  rescheduleReminders();
 
   const observe = (): Observation => ({
     gitState: describeGitState(git.gitStatus(vault, database.database)),
@@ -174,6 +210,9 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     const current = observe();
     publishObservation(events, lastObservation, current, scan);
     lastObservation = current;
+    // Every tick, not only when the scan found changes: it is also how a new
+    // day's Daily Note gets its Reminders armed after midnight.
+    rescheduleReminders();
   };
   const poll = setInterval(() => {
     void pollTick().catch((error: unknown) =>
@@ -232,6 +271,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     clearInterval(poll);
     clearInterval(commitTimer);
     clearInterval(purgeTimer);
+    stopReminders(reminders);
 
     // Commit on quit
     await autoCommit();
@@ -276,6 +316,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     auth,
     startedAt,
     onChange,
+    onRescan: rescheduleReminders,
     appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
     extensions,
     getPort: () => server?.port ?? 0,

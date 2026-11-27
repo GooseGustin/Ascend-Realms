@@ -7,6 +7,7 @@ import {
   type SocketConnection,
 } from "./extensions.js";
 import { readNote } from "./vault.js";
+import { listReminders } from "./reminders.js";
 import {
   commitTaskToDaily,
   completeTaskAndIndex,
@@ -61,6 +62,7 @@ export const COMMANDS = [
   "project.create",
   "logs.tail",
   "extension.heartbeat",
+  "reminder.list",
 ] as const;
 
 /** Events the Service pushes. */
@@ -73,6 +75,11 @@ export const EVENTS = {
   dailyRollover: "daily.rollover",
   /** A browser's extension connected or went away; the payload is the full list. */
   extensionsChanged: "extensions.changed",
+  /**
+   * A Reminder came due, or was found missed on start-up. The payload is a
+   * `ReminderFired`; the app shows it as a toast.
+   */
+  reminderFired: "reminder.fired",
 } as const;
 
 // ---------------------------------------------------------------- event log
@@ -283,6 +290,10 @@ async function runCommand(
       return tailLogs(context.logger, optionalNumber(payload, "lines"));
     case "extension.heartbeat":
       return heartbeat(context, payload, connection);
+    // Today's Reminders as the Service has them scheduled, past and future, so
+    // a client can show what will ring without re-parsing the Daily Note.
+    case "reminder.list":
+      return { reminders: listReminders(context.database, (context.now ?? Date.now)()) };
     default:
       throw new OperationError(ErrorCodes.unknownCommand, `Unknown command "${type}"`);
   }

@@ -1,0 +1,22 @@
+-- Reminders (Stage 2, issue #20).
+--
+-- `tasks.reminder_time` has been declared since 001_initial.sql and left NULL.
+-- The indexer now fills it with the `HH:MM` that starts a Task line (`14:30`
+-- or `@1430`). This file exists mainly to move the schema version: an existing
+-- cache indexed every note before the column was filled, and scanVault only
+-- re-reads notes that changed, so without a version bump today's Daily Note
+-- would keep its NULLs until the user happened to edit it. The bump drops the
+-- REBUILDABLE tables and the Service reindexes from the vault on start.
+--
+-- The scheduler asks one question of this table, many times a day: which open
+-- lines in today's Daily Note carry a time. The partial index below answers it
+-- without reading the untimed lines, which are nearly all of them.
+--
+-- What is NOT here: a table of fired Reminders. The scheduler keeps a single
+-- watermark, `meta.reminders_watermark` (epoch ms), the last moment it looked.
+-- A Reminder fires when its time falls after the watermark and at or before
+-- now, so each one fires exactly once, and one whose time passed while the
+-- Service was down fires late on the next start. `meta` is never dropped by a
+-- version bump, so the watermark survives this very migration.
+
+CREATE INDEX IF NOT EXISTS idx_tasks_reminder ON tasks(note_path) WHERE reminder_time IS NOT NULL;

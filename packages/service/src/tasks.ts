@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import type { Database } from "bun:sqlite";
-import { localDateString } from "@ascend/shared";
+import { localDateString, stripReminderTime } from "@ascend/shared";
 import {
   createDailyNote,
   parseTaskLine,
@@ -301,7 +301,8 @@ export async function carryTask(
   const dailyLines = (await readFile(dailyFile, "utf8")).split(/\r?\n/);
 
   const carried = (parsed.carried ?? 0) + 1;
-  const text = parsed.text.replace(/^\d{2}:\d{2}\s+/, "");
+  // Through the shared grammar, so an `@1430` is dropped as surely as `14:30`.
+  const text = stripReminderTime(parsed.text);
   const line = renderTaskLine({
     ...parsed,
     text,

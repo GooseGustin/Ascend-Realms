@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Database } from "bun:sqlite";
 import type { Note, Project, Realm, Task } from "@ascend/shared";
+import { parseReminderTime } from "@ascend/shared";
 import {
   isRepeating,
   listMarkdownFiles,
@@ -116,9 +117,13 @@ function indexTaskLines(database: Database, notePath: string, content: string): 
     // them, and left the UI unable to draw the nesting it had just parsed.
     const parentIdentity = parent ? (parent.blockId ?? `${notePath}:${parent.line}`) : null;
     const state = parsed.done ? "done" : parsed.deferred ? "deferred" : "open";
+    // The time is recorded for every line, whatever note holds it, because the
+    // grammar does not depend on the note. Whether it fires — today's Daily
+    // Note, still open — is the scheduler's question, asked of this column.
+    const reminder = parseReminderTime(parsed.text);
     database.run(
       `INSERT INTO tasks (block_id, note_path, parent_block_id, level, role, text, state, reminder_time, carried_count, line_no)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         parsed.blockId ?? null,
         notePath,
@@ -127,6 +132,7 @@ function indexTaskLines(database: Database, notePath: string, content: string): 
         role,
         parsed.text,
         state,
+        reminder?.time ?? null,
         parsed.carried ?? 0,
         parsed.line,
       ],
