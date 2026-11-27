@@ -1,7 +1,15 @@
-import { type EditorState, type Extension, type Range, StateEffect, StateField } from "@codemirror/state";
+import {
+  type EditorState,
+  type Extension,
+  Facet,
+  type Range,
+  StateEffect,
+  StateField,
+} from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
+import { parseReminderTime } from "@ascend/shared";
 import { parseProperties } from "./notes/Properties";
 
 /**
@@ -25,6 +33,20 @@ const TAG = /(^|\s)(#[A-Za-z][\w/-]*)/g;
 const WIKILINK = /(!?)\[\[([^\]|#]+)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g;
 
 type TaskState = "open" | "done" | "deferred";
+
+/**
+ * Whether this note's leading task times are Reminders, so worth highlighting.
+ *
+ * Only today's Daily Note schedules Reminders (CONTEXT.md), and the editor
+ * cannot tell which note it holds, so the caller says. A `14:30` highlighted in
+ * a note that will never ring would be a promise nobody keeps. It is a facet,
+ * not an argument to `livePreview`, so the editor can switch it through a
+ * compartment — at midnight, or on opening another note — without being torn
+ * down and losing its history.
+ */
+export const reminderHighlights = Facet.define<boolean, boolean>({
+  combine: (values) => values.some(Boolean),
+});
 
 function stateOf(box: string): TaskState {
   if (box.toLowerCase() === "x") return "done";
@@ -334,6 +356,7 @@ function lineDecorations(
   focused: boolean,
   collapsed: { from: number; to: number } | null,
 ): void {
+  const reminders = state.facet(reminderHighlights);
   for (let number = 1; number <= state.doc.lines; number += 1) {
     const line = state.doc.line(number);
     if (collapsed && line.from >= collapsed.from && line.to <= collapsed.to) continue;
@@ -353,6 +376,24 @@ function lineDecorations(
             widget: new TaskBoxWidget(taskState, number, handlers.toggle),
           }).range(line.from + indent, line.from + (task[0] ?? "").length),
         );
+        // A Reminder is the time at the start of an *unchecked* line: a done
+        // or deferred one will never ring, so it is not marked as if it would.
+        // The grammar is the shared one the Service's scheduler reads, so the
+        // highlight and the notification cannot disagree.
+        if (reminders && taskState === "open") {
+          const head = (task[0] ?? "").length;
+          const body = text.slice(head);
+          const start = head + (body.length - body.trimStart().length);
+          const reminder = parseReminderTime(text.slice(start));
+          if (reminder) {
+            decorations.push(
+              Decoration.mark({
+                class: "cm-reminder",
+                attributes: { title: `Reminder at ${reminder.time}` },
+              }).range(line.from + start, line.from + start + reminder.length),
+            );
+          }
+        }
       }
     }
 
@@ -506,6 +547,9 @@ export function livePreview(
       const rebuild =
         transaction.docChanged ||
         transaction.selection !== undefined ||
+        // A compartment switching `reminderHighlights` changes what is drawn
+        // without touching the document or the selection.
+        transaction.reconfigured ||
         focused !== value.focused ||
         // The Markdown parse finishes in the background; when it lands, the
         // syntax marks it found have to be hidden too.

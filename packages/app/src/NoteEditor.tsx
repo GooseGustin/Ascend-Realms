@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -14,7 +14,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
 import { tags } from "@lezer/highlight";
-import { livePreview, type LinkTarget, type TaskToggle } from "./decorations";
+import { livePreview, reminderHighlights, type LinkTarget, type TaskToggle } from "./decorations";
 
 /**
  * The note editor.
@@ -127,8 +127,10 @@ function baseExtensions(
   decorations: Extension[],
   onAction?: (change: TaskToggle) => void,
   onFollow?: (link: LinkTarget) => void,
+  reminders: Extension = [],
 ): Extension[] {
   return [
+    reminders,
     history(),
     drawSelection(),
     highlightActiveLine(),
@@ -171,6 +173,8 @@ interface Props {
   maxHeight?: number;
   /** Ref to the editor container for external measurement. */
   containerRef?: React.RefObject<HTMLDivElement | null> | React.RefCallback<HTMLDivElement | null>;
+  /** True for today's Daily Note, the one note whose leading task times are Reminders. */
+  reminders?: boolean;
 }
 
 export function NoteEditor({
@@ -184,7 +188,13 @@ export function NoteEditor({
   highlightLine,
   maxHeight,
   containerRef: forwardedRef,
+  reminders,
 }: Props) {
+  // One compartment per editor, so switching the Reminder highlight is a
+  // reconfigure rather than a rebuild that would drop history and selection.
+  const remindersCompartment = useRef(new Compartment()).current;
+  const remindersRef = useRef(reminders ?? false);
+  remindersRef.current = reminders ?? false;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   
@@ -213,6 +223,7 @@ export function NoteEditor({
           decorations ?? [],
           (change) => onActionRef.current?.(change),
           (link) => onFollowRef.current?.(link),
+          remindersCompartment.of(reminderHighlights.of(remindersRef.current)),
         ),
       }),
       parent: containerRef.current,
@@ -237,6 +248,12 @@ export function NoteEditor({
       effects: programmaticEdit.of(null),
     });
   }, [content]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: remindersCompartment.reconfigure(reminderHighlights.of(reminders ?? false)),
+    });
+  }, [reminders, remindersCompartment]);
 
   useEffect(() => {
     if (scrollTarget === undefined) return;
