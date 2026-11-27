@@ -1,11 +1,12 @@
 import { Bot, Timer } from "lucide-react";
 import type { Note } from "@ascend/shared";
 import { PanelFrame } from "./PanelFrame";
-import { PreviewPanel } from "./PreviewPanel";
+import { OutlinePanel } from "./OutlinePanel";
 import { SearchPanel } from "./SearchPanel";
 import { NewProjectPanel } from "./NewProjectPanel";
 import { TriagePanel } from "./TriagePanel";
 import type { PanelId } from "./Rail";
+import type { OutlineLink } from "../outline";
 
 /**
  * The docked Right Panel. It takes its own column and the page reflows beside
@@ -20,7 +21,7 @@ export function RightPanel({
   panel,
   realm,
   note,
-  draft,
+  outline,
   realms = [realm],
   files = [],
   onSelect,
@@ -31,7 +32,8 @@ export function RightPanel({
   panel: PanelId;
   realm: string;
   note: Note;
-  draft: string;
+  /** The open note's outline, fed by the note editor. */
+  outline: OutlineLink;
   /** Realm names, for Triage's destination picker. */
   realms?: string[];
   /** Every vault file, from which Triage derives the projects and notes to file into. */
@@ -46,8 +48,8 @@ export function RightPanel({
   // rule that floats the panel over the page instead of taking a column.
   return (
     <aside className="right-panel border-l border-[var(--ink-line)] bg-[var(--page)] flex flex-col min-h-0 overflow-hidden">
-      {panel === "preview" && (
-        <PreviewPanel note={note} draft={draft} onSelect={onSelect} onClose={onClose} />
+      {panel === "outline" && (
+        <OutlinePanel note={note} outline={outline} onSelect={onSelect} onClose={onClose} />
       )}
       {panel === "search" && <SearchPanel onSelect={onSelect} onClose={onClose} />}
       {panel === "project" && (

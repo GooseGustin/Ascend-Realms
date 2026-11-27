@@ -1,7 +1,7 @@
 import katex from "katex";
 
 /**
- * A small Markdown renderer for the Preview panel — read-only, so it needs to
+ * A small Markdown renderer for the Notes widget's Preview view — read-only, so it needs to
  * cover what notes actually contain rather than the whole spec: headings,
  * lists, task lines, code, quotes, tables, links and maths.
  *
