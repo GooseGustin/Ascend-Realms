@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Ascend side panel spike",
+  "version": "0.0.1",
+  "description": "Throwaway repro for issue #8: can a click in the app tab open the side panel?",
+  "permissions": ["sidePanel", "tabs"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Ascend spike: click to open the side panel" },
+  "side_panel": { "default_path": "panel.html" },
+  "externally_connectable": { "matches": ["http://127.0.0.1/*", "http://localhost/*"] },
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1/*", "http://localhost/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
