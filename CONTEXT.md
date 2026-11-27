@@ -37,7 +37,7 @@ The read-and-act view of unchecked Tasks across the current Realm's ordinary Not
 _Avoid_: Backlog, inbox, queue
 
 **Inbox**:
-The Note in each Realm that web Captures are appended to, pending triage. It is distinct from `Tasks.md`.
+The single Note, `Core/Inbox.md`, that every Capture and side-panel quick-capture is appended to, pending triage. There is one Inbox for the whole Vault, never one per Realm. It is distinct from `Tasks.md`.
 _Avoid_: Scratchpad, drafts, unsorted
 
 **Tasks.md**:
@@ -95,12 +95,16 @@ Yesterday's uncompleted Tasks offered in Yesterday's Review for re-commitment. N
 _Avoid_: Rollover, backlog, inherited
 
 **Reminder**:
-A notification scheduled by a time written at the start of a Task line.
+A notification scheduled by a 24-hour local time at the start of a Task line in today's Daily Note, written `14:30` or `@1430`. It fires once; if the Service was down at that time, it fires late the same day, marked as missed. A completed Task never fires.
 _Avoid_: Alarm, notification, alert
 
 **Capture**:
-Text or an image saved into a Realm from any browser tab. Text goes to `Inbox.md`; images go to `attachments/`. Capture is Stage 3, not Stage 1 task capture.
+Text or an image saved from any browser tab into the Inbox. Text becomes an Inbox entry; an image is saved to `Core/attachments/` and embedded in an Inbox entry with its page title and URL. Triage moves the entry, and any image, into a Realm. Capture is Stage 3, not Stage 1 task capture.
 _Avoid_: Clip, snip, save
+
+**Quick-capture**:
+A line of text typed into the extension's side panel and appended to the Inbox. It is the side panel's only free-text input; it is not Capture, which starts from content on a page.
+_Avoid_: Quick-add, jot, Capture
 
 **Attachment**:
 An image stored in a Realm's `attachments/` folder, recompressed and named by the hash of its contents.
@@ -112,8 +116,24 @@ _Avoid_: Asset, media, upload, file
 A named, reusable blocking configuration owned by the user in `Core/Presets.md`, not by a Realm. A Realm surfaces and selects Presets. It contains allowlist, blocklist, hard/soft classification, confirmation phrase and a suggested duration; the Dungeon owns the actual duration.
 _Avoid_: Profile, mode, config
 
+**Always-Blocked List**:
+The user's sites and categories that are blocked at all times, in or out of a Dungeon, held in `Core/Blocklist.md`. No Preset or Realm allowlist can reopen them. Adding takes effect at once; removing needs the Lock Passphrase and waits 24 hours as a Pending Removal.
+_Avoid_: Global blocklist, default blocklist, blacklist
+
+**Lock Passphrase**:
+The secret that authorises a Pending Removal from the Always-Blocked List, set by the user or by a person they trust. Distinct from a Preset's phrase, which the user types to Override during a Dungeon.
+_Avoid_: Password, PIN, phrase
+
+**Pending Removal**:
+A site or category taken off the Always-Blocked List that is still enforced until its 24-hour delay ends. It can be cancelled.
+_Avoid_: Unblock, cooldown
+
+**Protection Gap**:
+A period the Service could detect when blocking was not in force, such as no extension heartbeat while the Service ran, or Incognito without extension access.
+_Avoid_: Downtime, bypass, outage
+
 **Dungeon**:
-A focus run of a chosen duration, with an optional Preset. Blocking is enforced by the extension when a Preset is active.
+A focus run of a chosen duration, with an optional Preset, belonging to one Realm chosen before it starts. Switching Realm Tab during the run does not change its Realm or its rules. Blocking is enforced by the extension when a Preset is active.
 _Avoid_: Focus mode, deep work mode, lockdown
 
 **Session**:
@@ -121,19 +141,19 @@ A delimited Markdown record of one Dungeon run in `Core/Sessions/YYYY-MM-DD.md`:
 _Avoid_: Sitting, block, work period
 
 **Interruption**:
-Time within a Session where the user was not working. Distinct from a scheduled break.
+Time within a Session that the user declares they were not working, by pausing the run. Distinct from a scheduled break.
 _Avoid_: Distraction, break
 
 **Override**:
-A deliberate bypass of a block during a Session, requiring friction to complete.
+A deliberate bypass during a Session: passing a Soft Block, or ending the Dungeon early. Each requires typing the Preset's phrase and is counted in the Session.
 _Avoid_: Unblock, skip, bypass
 
 **Hard Block**:
-A site that cannot load during a Session.
+A site that cannot load during a Session. It has no Override; the only way to it is ending the Dungeon early.
 _Avoid_: Blacklist, ban
 
 **Soft Block**:
-A site that interrupts with a challenge the user can pass to continue.
+A site that interrupts with a challenge the user can pass, by typing the Preset's phrase, to continue. A pass opens that site for 10 minutes and counts as one Override.
 _Avoid_: Warning, greylist
 
 **Tab Log**:

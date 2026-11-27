@@ -132,12 +132,20 @@ parses Markdown on render.
 - **An account is never required and never gates local features.** It buys billing, hosted storage and quota. Credentials go in the OS credential store — never the vault, never SQLite. ADR-0016.
 - **A Realm gains character by configuring generic widgets, not by adding widget types.** Chart, Gallery, Query List and Embed read a versioned data contract that a plugin writes. Plugins ship data, never UI code. ADR-0011.
 
-## Issue tracker
+## Agent skills
 
-GitHub issues via the `gh` CLI, once a remote exists.
+### Issue tracker
 
-Triage labels are the five canonical roles: `needs-triage`, `needs-info`, `ready-for-agent`,
-`ready-for-human`, `wontfix`.
+GitHub Issues on `GooseGustin/Ascend-Realms`, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical roles, label strings unchanged: `needs-triage`, `needs-info`,
+`ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one root `CONTEXT.md` plus `docs/adr/`. See `docs/agents/domain.md`.
 
 ## Predecessor
 
