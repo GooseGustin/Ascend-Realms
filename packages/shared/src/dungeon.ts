@@ -1,0 +1,146 @@
+/**
+ * The Dungeon's cross-process shapes, and the one rule resolver both the
+ * launcher and the Service use.
+ *
+ * The resolver lives here rather than in the Service because the launcher has
+ * to show the effective rules *before* a run starts (ADR-0018), and the
+ * Service has to fix the same rules *at* start. Two implementations of one
+ * precedence order is how "why is this blocked?" gets two answers.
+ */
+
+/**
+ * A Preset as `Core/Presets.md` declares it (DESIGN.md §6, ADR-0018). Every
+ * list holds hostnames, never Realm names: a domain is a website here.
+ */
+export interface Preset {
+  name: string;
+  allowlist: string[];
+  blocklist: string[];
+  hard: string[];
+  soft: string[];
+  /** The phrase typed to Override; `undefined` when the Preset sets none. */
+  phrase: string | undefined;
+  suggestedMinutes: number | undefined;
+}
+
+/**
+ * The rules a Dungeon runs under, resolved once at start. `alwaysBlocked` is
+ * the Always-Blocked List (ADR-0032), which no allowlist reopens; it is empty
+ * until that list ships.
+ */
+export interface EffectiveRules {
+  alwaysBlocked: string[];
+  allowlist: string[];
+  hard: string[];
+  soft: string[];
+}
+
+/** A run in progress, as the Service reports it. Times are epoch milliseconds. */
+export interface DungeonRun {
+  id: string;
+  /** The Realm fixed at start; switching Realm Tab never changes it. */
+  realm: string;
+  preset: string | undefined;
+  status: "running" | "paused";
+  startedAt: number;
+  /** Fixed at start. Only +5m and a shortening move it, never a pause. */
+  endsAt: number;
+  /** Set while paused. */
+  pausedAt: number | undefined;
+  /** Paused time already closed off by a resume, in milliseconds. */
+  pausedMs: number;
+  interruptions: number;
+  overrides: number;
+  blockedAttempts: number;
+  /** Whether ending early or shortening needs a phrase typed. */
+  needsPhrase: boolean;
+  rules: EffectiveRules;
+}
+
+/** How a run ended. `recovered` means a Service restart found it already past its end. */
+export type SessionEndReason = "completed" | "ended-early" | "recovered";
+
+/** A finished run: what `Core/Sessions/YYYY-MM-DD.md` records, plus where. */
+export interface SessionRecord {
+  id: string;
+  realm: string;
+  preset: string | undefined;
+  startedAt: number;
+  endedAt: number;
+  focusMinutes: number;
+  interruptions: number;
+  overrides: number;
+  blockedAttempts: number;
+  reason: SessionEndReason;
+  /** The vault-relative Session note the record was appended to. */
+  path: string;
+}
+
+/**
+ * Everything the Dungeon panel draws from. `now` is the Service's clock at the
+ * moment of the answer, so the tab can count down against the Service rather
+ * than its own throttled timers.
+ */
+export interface DungeonState {
+  now: number;
+  run: DungeonRun | undefined;
+  /** The last finished run, until the user starts another or dismisses it. */
+  last: SessionRecord | undefined;
+}
+
+/** The state plus the Presets, which the launcher needs and state events do not carry. */
+export interface DungeonOverview extends DungeonState {
+  presets: Preset[];
+}
+
+function hostList(values: string[]): string[] {
+  const seen = new Set<string>();
+  for (const value of values) {
+    const host = value.trim().toLowerCase();
+    if (host) seen.add(host);
+  }
+  return [...seen].sort();
+}
+
+/**
+ * Resolves the effective rules in ADR-0018's order: the Always-Blocked List
+ * first; then "allowed now", the Realm allowlist united with the Preset's,
+ * which never reopens an always-blocked site; then everything else on the
+ * Preset, Hard or Soft.
+ *
+ * A blocklist entry the Preset classifies as neither is treated as Hard: an
+ * unclassified distraction should fail closed, and a user who wants a way
+ * through can list it under `soft`. An entry listed as both is Hard, for the
+ * same reason. With no Preset, only the Always-Blocked List applies.
+ */
+export function resolveEffectiveRules(
+  realmAllowlist: string[],
+  preset: Preset | undefined,
+  alwaysBlocked: string[] = [],
+): EffectiveRules {
+  const always = hostList(alwaysBlocked);
+  const alwaysSet = new Set(always);
+  if (!preset) return { alwaysBlocked: always, allowlist: [], hard: [], soft: [] };
+
+  const allowlist = hostList([...realmAllowlist, ...preset.allowlist]).filter(
+    (host) => !alwaysSet.has(host),
+  );
+  const allowed = new Set([...allowlist, ...always]);
+  const declaredHard = new Set(hostList(preset.hard));
+  const declaredSoft = new Set(hostList(preset.soft));
+  const hard: string[] = [];
+  const soft: string[] = [];
+  for (const host of hostList([...preset.blocklist, ...preset.hard, ...preset.soft])) {
+    if (allowed.has(host)) continue;
+    if (declaredSoft.has(host) && !declaredHard.has(host)) soft.push(host);
+    else hard.push(host);
+  }
+  return { alwaysBlocked: always, allowlist, hard, soft };
+}
+
+/** Milliseconds of focus so far: the run up to `at`, less every paused stretch. */
+export function focusMillis(run: DungeonRun, at: number): number {
+  const end = Math.min(at, run.endsAt);
+  const openPause = run.pausedAt === undefined ? 0 : Math.max(0, end - run.pausedAt);
+  return Math.max(0, end - run.startedAt - run.pausedMs - openPause);
+}

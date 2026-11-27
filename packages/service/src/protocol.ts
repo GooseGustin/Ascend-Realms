@@ -21,6 +21,7 @@ import {
   tailLogs,
   type TaskTarget,
 } from "./operations.js";
+import { DUNGEON_COMMANDS, type DungeonContext, isDungeonCommand, runDungeonCommand } from "./dungeon.js";
 
 /**
  * The WebSocket protocol (IMPLEMENTATION.md §2, HANDOFF.md T9).
@@ -63,6 +64,7 @@ export const COMMANDS = [
   "logs.tail",
   "extension.heartbeat",
   "reminder.list",
+  ...DUNGEON_COMMANDS,
 ] as const;
 
 /** Events the Service pushes. */
@@ -227,6 +229,17 @@ function taskTarget(payload: Payload): TaskTarget {
   };
 }
 
+/** The Dungeon's view of the protocol context: the same clock, events into the same log. */
+export function dungeonContext(context: ProtocolContext): DungeonContext {
+  return {
+    vault: context.vault,
+    database: context.database,
+    onChange: context.onChange,
+    now: context.now,
+    publish: (type, payload) => publishEvent(context.events, type, payload),
+  };
+}
+
 /** Runs one command and returns its response payload. Throws on failure. */
 async function runCommand(
   context: ProtocolContext,
@@ -295,6 +308,7 @@ async function runCommand(
     case "reminder.list":
       return { reminders: listReminders(context.database, (context.now ?? Date.now)()) };
     default:
+      if (isDungeonCommand(type)) return runDungeonCommand(dungeonContext(context), type, payload);
       throw new OperationError(ErrorCodes.unknownCommand, `Unknown command "${type}"`);
   }
 }

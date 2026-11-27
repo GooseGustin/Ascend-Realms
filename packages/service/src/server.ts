@@ -22,6 +22,7 @@ import * as git from "./git.js";
 import { createReminderSchedule, recomputeReminders, stopReminders } from "./reminders.js";
 import * as trash from "./trash.js";
 import { createAuthState } from "./auth.js";
+import { type DungeonContext, recordHeartbeat, recoverDungeon, tickDungeon } from "./dungeon.js";
 import { describeGitState, serviceState } from "./operations.js";
 import {
   authorizeUpgrade,
@@ -188,6 +189,27 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   // A Reminder whose time passed while the Service was down fires now, late.
   rescheduleReminders();
 
+  // The Service owns the Dungeon's clock. A run that was in progress when the
+  // Service last stopped is resumed, or closed if its end time passed while
+  // nothing was watching; then a one-second beat ends runs on time.
+  const dungeon: DungeonContext = {
+    vault,
+    database: database.database,
+    onChange,
+    publish: (type, payload) => publishEvent(events, type, payload),
+  };
+  try {
+    const recovered = await recoverDungeon(dungeon);
+    if (recovered !== "none") await logger.log("info", `Dungeon ${recovered} after restart`);
+  } catch (error) {
+    await logger.log("warn", `Dungeon recovery failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const dungeonClock = setInterval(() => {
+    void tickDungeon(dungeon).catch((error: unknown) =>
+      logger.log("warn", `Dungeon tick failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
+  }, 1_000);
+
   const observe = (): Observation => ({
     gitState: describeGitState(git.gitStatus(vault, database.database)),
     date: localDateString(),
@@ -272,6 +294,14 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     clearInterval(commitTimer);
     clearInterval(purgeTimer);
     stopReminders(reminders);
+    clearInterval(dungeonClock);
+    // A restart after this reads the heartbeat to decide where a run that
+    // overran the downtime really ended.
+    try {
+      recordHeartbeat(dungeon);
+    } catch {
+      // The database may already be unusable; the last tick's heartbeat stands.
+    }
 
     // Commit on quit
     await autoCommit();
@@ -317,6 +347,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     startedAt,
     onChange,
     onRescan: rescheduleReminders,
+    publish: dungeon.publish,
     appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
     extensions,
     getPort: () => server?.port ?? 0,
@@ -379,6 +410,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     });
   } catch (error) {
     clearInterval(poll);
+    clearInterval(dungeonClock);
     database.close();
     await clearLock(configDir, process.pid);
     throw error;
