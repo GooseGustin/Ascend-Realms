@@ -69,6 +69,8 @@ export interface RequestContext {
   startedAt: number;
   /** Told which vault paths a mutation wrote, so the socket can push an event. */
   onChange?: ((paths: string[]) => void) | undefined;
+  /** Told that a rescan ran, so the Reminder schedule can be recomputed from the fresh index. */
+  onRescan?: (() => void) | undefined;
   appDistDirectory: string;
   /** The extensions connected over the socket, for `GET /api/extensions`. */
   extensions: ExtensionRegistry;
@@ -440,6 +442,7 @@ export async function handleRequest(request: Request, context: RequestContext): 
     // filesystem change notifications.
     if (url.pathname === "/api/reindex" || url.pathname === "/api/rescan") {
       const result = await scanVault(context.database, context.vault);
+      context.onRescan?.();
       return sendJson({ ok: true, ...result }, {}, request, port);
     }
 

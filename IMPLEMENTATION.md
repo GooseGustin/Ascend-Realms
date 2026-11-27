@@ -221,7 +221,7 @@ Every Note has an `id:` UUID v4 in frontmatter, written once when the note is cr
 
 ### Task grammar
 
-Reminder syntax is a leading `HH:MM` at the start of a task line, for example `- [ ] 09:30 Call mom`. A line without a time has no notification; an unparseable time is treated as text.
+Reminder syntax is a leading `HH:MM` or `@HHMM` (24 h, local time) at the start of a task line, for example `- [ ] 09:30 Call mom` or `- [ ] @0930 Call mom`. A line without a time has no notification; an unparseable time (`24:00`, `9:30`, `14:30pm`) and a bare four-digit number (`2024`, `1200`) are treated as text. The grammar is `parseReminderTime` in `@ascend/shared`, used by both the indexer (which fills `tasks.reminder_time`) and the editor highlight. Only open lines in **today's** Daily Note fire. The Service schedules them on its own clock (`reminders.ts`), recomputing after every rescan and write, and pushes a `reminder.fired` event; `reminder.list` returns today's schedule. Each fires once: a watermark in `meta.reminders_watermark` records the last moment the scheduler looked, so a time that passed while the Service was down fires late on the next start with `missed: true`, the same day only, and a time already past when the line was written does not fire.
 
 Block IDs use `^` followed by six base-36 characters, for example `^t7f3a2`. They are generated on first commit when absent, regenerated on collision, and copied to the Daily Note counterpart. A source rename or move does not change the ID; if the source is deleted, the Daily copy remains completable but has no write-back target.
 

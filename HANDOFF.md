@@ -364,7 +364,9 @@ indexing the copy without one rather than failing the scan.
 - [>] Deferred
 ```
 
-- A leading `HH:MM` is a reminder. No time means no notification; an unparseable time is text.
+- A leading `HH:MM` or `@HHMM` is a reminder, and fires only from an open line in today's Daily
+  Note. No time means no notification; an unparseable time, or a bare `2024`, is text. Grammar
+  in `@ascend/shared` (`parseReminderTime`), scheduling in `service/src/reminders.ts`.
 - Block IDs are `^` plus six base-36 characters. Generated on first commit when absent,
   regenerated on collision, copied to the Daily counterpart. A rename or move does not change one.
 - Carry count is inline `%%carried:N%%`. The parser lifts the carry count and the block id off the
