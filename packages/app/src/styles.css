@@ -400,6 +400,14 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .widget-head-actions { display: flex; align-items: center; gap: 10px; }
 .widget.collapsed .widget-head { align-items: center; }
+/* The title is a button so the whole head collapses the widget; it keeps the
+   heading's look rather than a button's. */
+.widget-title {
+  border: none; background: none; padding: 0; cursor: pointer;
+  font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit;
+}
+.widget-title:hover { color: var(--text); }
+.collapse { display: inline-flex; align-items: center; }
 .widget-body { margin-top: 8px; }
 /* A headless widget's own header already carries the spacing. */
 .widget.headless > .widget-body { margin-top: 0; }

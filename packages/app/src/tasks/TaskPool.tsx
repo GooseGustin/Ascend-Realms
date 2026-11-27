@@ -138,7 +138,18 @@ export function PoolHead({
     <div className="pool-head">
       <div className="pool-title">
         <ListChecks className="w-4 h-4 text-[var(--accent)] shrink-0" />
-        <h2>Task Pool — {realm} Workspace</h2>
+        {/* The Realm is already named by the tabs and the sidebar, so the
+            title does not repeat it. Like every widget title, it collapses. */}
+        <h2>
+          <button
+            className="widget-title"
+            onClick={onToggleOpen}
+            aria-expanded={open}
+            type="button"
+          >
+            Task Pool
+          </button>
+        </h2>
         <span className="pool-count">{count} open</span>
       </div>
       <div className="pool-head-actions">
@@ -167,6 +178,7 @@ export function PoolHead({
           className="collapse"
           onClick={onToggleOpen}
           aria-expanded={open}
+          aria-label={open ? "Collapse Task Pool" : "Expand Task Pool"}
           title={open ? "Collapse" : "Expand"}
           type="button"
         >

@@ -22,7 +22,6 @@ import { RenameDialog } from "./explorer/RenameDialog";
 import { shortcutFor } from "./shortcuts";
 import type { LinkTarget } from "./decorations";
 import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
-import { TaskWidget } from "./tasks/TaskWidget";
 import { CaptureOverlay } from "./tasks/CaptureOverlay";
 import { FileExplorer, SidebarEdge } from "./explorer/FileExplorer";
 import {
@@ -123,8 +122,14 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   /** Capture overlay state */
   const [showCapture, setShowCapture] = useState(false);
-  /** Last task destination for the TaskWidget (session memory) */
-  const [lastTaskDest, setLastTaskDest] = useState<string>("");
+  /**
+   * Which widgets are open, keyed `<Realm>:<widget id>`. A widget not in here
+   * uses its `.realm.md` `open:` value. Kept per Realm because each Realm has
+   * its own layout, and for the session only: where collapse state should
+   * persist is an open question (HANDOFF §7), and a toggle is not worth a
+   * write to the user's `.realm.md`.
+   */
+  const [widgetOpen, setWidgetOpen] = useState<Record<string, boolean>>({});
 
   /** What is on disk for the open note, so a draft can be told apart from it. */
   const savedContent = useRef<{ path: string | null; content: string }>({
@@ -620,7 +625,10 @@ export function App() {
     void api.setPins(next).catch(() => setError("Unable to save pins"));
   };
 
-  const renderWidget = (id: string, span: Span, open: boolean) => {
+  const renderWidget = (id: string, span: Span, configOpen: boolean) => {
+    const key = `${selectedRealm}:${id}`;
+    const open = widgetOpen[key] ?? configOpen;
+    const onToggle = () => setWidgetOpen((current) => ({ ...current, [key]: !open }));
     switch (id) {
       case "notes": {
         // A Daily Note opens rendered: it is read far more often than edited.
@@ -633,7 +641,8 @@ export function App() {
             key={id}
             title="Notes"
             span={span}
-            defaultOpen={open}
+            open={open}
+            onToggle={onToggle}
             head={({ open: isOpen, toggle }) => (
               <NoteTabs
                 tabs={openTabs[selectedRealm] ?? []}
@@ -674,7 +683,8 @@ export function App() {
             key={id}
             title="Task Pool"
             span={span}
-            defaultOpen={open}
+            open={open}
+            onToggle={onToggle}
             head={({ open: isOpen, toggle }) => (
               <PoolHead
                 realm={selectedRealm}
@@ -716,13 +726,13 @@ export function App() {
         );
       case "backlinks":
         return (
-          <Widget key={id} title="Backlinks" span={span} defaultOpen={open}>
+          <Widget key={id} title="Backlinks" span={span} open={open} onToggle={onToggle}>
             <BacklinksWidget backlinks={backlinks} onSelect={(path) => void openNote(path)} />
           </Widget>
         );
       case "projects":
         return (
-          <Widget key={id} title="Projects" span={span} defaultOpen={open}>
+          <Widget key={id} title="Projects" span={span} open={open} onToggle={onToggle}>
             <ProjectsWidget
               projects={projects}
               onOpen={(project) => void openNote(project.index_path)}
@@ -734,7 +744,7 @@ export function App() {
         // is worse than no review.
         if (yesterday.length === 0) return null;
         return (
-          <Widget key={id} title="Yesterday's Review" span={span} defaultOpen={open}>
+          <Widget key={id} title="Yesterday's Review" span={span} open={open} onToggle={onToggle}>
             <YesterdayWidget
               tasks={yesterday}
               onComplete={(task) =>
@@ -770,20 +780,6 @@ export function App() {
                   await load(selectedRealm, selectedPath);
                 }, "Unable to carry everything")
               }
-            />
-          </Widget>
-        );
-      case "task-widget":
-        return (
-          <Widget key={id} title="Tasks" span={span} defaultOpen={open}>
-            <TaskWidget
-              realms={realms}
-              projects={projects}
-              selectedRealm={selectedRealm}
-              onTaskCreated={() => {
-                setLastTaskDest("");
-                Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
-              }}
             />
           </Widget>
         );

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,6 +18,10 @@ import {
   type ProtocolContext,
 } from "../src/protocol.js";
 import { SOCKET_PATH, startService, type RunningService } from "../src/server.js";
+
+// The socket-transport tests start a real Service, which under a loaded
+// full-suite run can pass Bun's 5 s default; see bootstrap.test.ts.
+setDefaultTimeout(30_000);
 
 const SCHEMA_DIR = path.join(import.meta.dirname, "..", "src", "db", "schema");
 

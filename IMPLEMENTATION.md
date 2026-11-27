@@ -166,8 +166,6 @@ view:
 widgets:
   - id: notes
     open: true
-  - id: task-widget
-    open: true
   - id: task-pool
     open: true
   - id: projects

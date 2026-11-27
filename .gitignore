@@ -9,6 +9,7 @@ Thumbs.db
 .secrets/
 .ascend-dev/
 dev-vault/
+resources/
 
 # extension build artefacts and signing key — never commit
 dist.crx

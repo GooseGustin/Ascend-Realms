@@ -1,8 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { startService, type RunningService } from "../src/server";
+
+// These start a real Service: bootstrap, migrations, a full index, git status
+// and the trash purge. Under a loaded full-suite run that can pass Bun's 5 s
+// default, and the root bunfig's `timeout` does not reach `bun test <dir>`.
+setDefaultTimeout(30_000);
 
 /**
  * This used to spy on `bootstrapVault` through `mock.module`. Bun's module mocks

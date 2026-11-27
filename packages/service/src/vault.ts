@@ -262,7 +262,7 @@ export async function createRealm(vault: string, name: string, purpose = "", opt
   const trimmedPurpose = purpose.trim();
   const purposeLine = trimmedPurpose ? "purpose: \"" + sanitizePurpose(trimmedPurpose) + "\"\n" : "";
   
-  const frontmatter = `---\nrealm: ${realm}\nkind: realm\nnumber: ${number}\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n    span: full\n  - id: task-widget\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\n  - id: projects\n    open: true\n    span: full\n  - id: backlinks\n    open: false\n    span: half\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`;
+  const frontmatter = `---\nrealm: ${realm}\nkind: realm\nnumber: ${number}\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\n  - id: projects\n    open: true\n    span: full\n  - id: backlinks\n    open: false\n    span: half\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`;
   await writeIfMissing(path.join(directory, ".realm.md"), frontmatter);
   await seedNote(path.join(directory, "Tasks.md"), "- [ ] Add tasks here.\n");
   await mkdir(path.join(directory, "Projects"), { recursive: true });

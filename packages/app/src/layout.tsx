@@ -1,5 +1,5 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
-import { GitBranch, Settings } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
+import { ChevronDown, ChevronRight, GitBranch, Settings } from "lucide-react";
 import type { Realm as SharedRealm } from "@ascend/shared";
 
 /**
@@ -181,18 +181,26 @@ export function RealmTabs({
 
 // -------------------------------------------------------------- widget frame
 
+/**
+ * The frame every workarea widget sits in: a head that collapses it, and a
+ * body. Open state is the caller's, not the frame's, so it can be kept per
+ * Realm and survive a widget leaving the page and coming back (Yesterday's
+ * Review does, whenever nothing is pending).
+ */
 export function Widget({
   title,
   span,
   children,
-  defaultOpen = true,
+  open,
+  onToggle,
   action,
   head,
 }: {
   title: string;
   span: Span;
   children: ReactNode;
-  defaultOpen?: boolean;
+  open: boolean;
+  onToggle: () => void;
   action?: ReactNode;
   /**
    * Replaces the title row entirely. The Notes widget uses it: its tab bar *is*
@@ -201,8 +209,7 @@ export function Widget({
    */
   head?: (state: { open: boolean; toggle: () => void }) => ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
-  const toggle = () => setOpen((value) => !value);
+  const toggle = onToggle;
   return (
     <section
       className={`widget ${open ? "" : "collapsed"} ${head ? "headless" : ""}`}
@@ -212,7 +219,13 @@ export function Widget({
         head({ open, toggle })
       ) : (
         <div className="widget-head">
-          <h2>{title}</h2>
+          {/* The title is itself a toggle: the whole head is the target a
+              pointer reaches for, not only the chevron at its far end. */}
+          <h2>
+            <button className="widget-title" onClick={toggle} aria-expanded={open} type="button">
+              {title}
+            </button>
+          </h2>
           <div className="widget-head-actions">
             {action}
             <button
@@ -223,7 +236,7 @@ export function Widget({
               title={open ? "Collapse" : "Expand"}
               type="button"
             >
-              {open ? "⌄" : "›"}
+              {open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
             </button>
           </div>
         </div>
