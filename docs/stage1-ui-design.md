@@ -160,7 +160,7 @@ carry, defer, drop — plus a **carry-all**.
 
 ### Right panel and rail — `RightPanel.tsx` and its six panels
 
-Triage, Preview, Search, New Project, Dungeon, Steward. The rail collapses to a tab on the edge and
+Triage, Outline and backlinks, Search, New Project, Dungeon, Steward. The rail collapses to a tab on the edge and
 expands on hover; the Triage button carries a count badge. **Steward** shows an *Assembled Prompt
 Context* expander above the conversation, naming the files it read.
 

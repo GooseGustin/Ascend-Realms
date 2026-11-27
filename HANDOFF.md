@@ -202,8 +202,9 @@ are already set in `config.json` (development and production both point at `dev-
 | `notes/Properties.tsx` | Frontmatter display. |
 | `tasks/TaskPool.tsx` | Count badges, grouped headings with counts, card rows with Commit and delete, level-0 default with a flat view. |
 | `widgets.tsx` | `NotesWidget`, `ProjectsWidget`, `YesterdayWidget`, `BacklinksWidget`. |
-| `panels/Rail.tsx`, `RightPanel.tsx`, `PanelFrame.tsx` | The floating rail and the docked panel. Six buttons: **preview**, **search** and **project** are built; **triage**, **chat** (Stage 6) and **dungeon** (Stage 2) render a frame explaining their stage rather than doing nothing. |
-| `panels/PreviewPanel.tsx`, `SearchPanel.tsx`, `NewProjectPanel.tsx`, `markdown.ts` | The three live panels. |
+| `panels/Rail.tsx`, `RightPanel.tsx`, `PanelFrame.tsx` | The floating rail and the docked panel. Six buttons: **outline**, **search** and **project** are built; **triage**, **chat** (Stage 6) and **dungeon** (Stage 2) render a frame explaining their stage rather than doing nothing. |
+| `panels/OutlinePanel.tsx`, `SearchPanel.tsx`, `NewProjectPanel.tsx` | The three live panels. Outline and backlinks lists the open note's `#` to `###` headings from the editor's syntax tree, via `outline.ts`. |
+| `panels/markdown.ts` | The read-only renderer behind the Notes widget's Preview view. |
 
 **`packages/app` has no test harness.** Everything app-side so far was verified by driving a real
 browser. That is the first thing §7 fixes.

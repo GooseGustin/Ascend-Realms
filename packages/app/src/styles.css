@@ -744,10 +744,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .review-actions button:last-child:hover { color: var(--danger); }
 .review-text { flex: 1; color: var(--text); }
 
-/* ── Preview panel rendering ───────────────────────────────────────────── */
+/* ── Rendered Markdown (the Notes widget's Preview view) ───────────────── */
 
-.asc-preview { line-height: 1.65; }
-.asc-preview p { margin: 0 0 10px; }
 .asc-h1, .asc-h2, .asc-h3, .asc-h4, .asc-h5, .asc-h6 {
   margin: 16px 0 6px; font-weight: 700; line-height: 1.3; color: var(--ink);
 }
@@ -755,7 +753,6 @@ button, input, textarea { font: inherit; color: inherit; }
 .asc-h2 { font-size: 17px; }
 .asc-h3 { font-size: 15px; }
 .asc-h4, .asc-h5, .asc-h6 { font-size: 13px; color: var(--ink-dim); }
-.asc-preview > :first-child { margin-top: 0; }
 .asc-ul { margin: 0 0 10px; padding-left: 20px; }
 .asc-ul li { margin: 2px 0; }
 .asc-code {
@@ -772,7 +769,6 @@ button, input, textarea { font: inherit; color: inherit; }
   border-left: 3px solid var(--ink-line); color: var(--ink-dim); font-style: italic;
 }
 .asc-hr { border: none; border-top: 1px solid var(--ink-line); margin: 16px 0; }
-.asc-preview a { color: var(--accent); }
 .asc-wikilink {
   color: var(--accent);
   border-bottom: 1px dashed color-mix(in srgb, var(--accent) 50%, transparent);

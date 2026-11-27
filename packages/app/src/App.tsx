@@ -31,6 +31,7 @@ import {
 } from "./explorer/DestinationPicker";
 import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
+import { createOutlineLink } from "./outline";
 import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
 
 import { GitConsentPanel } from "./GitConsent";
@@ -61,7 +62,7 @@ const SAVE_ANNOUNCEMENT: Record<SaveState, string> = {
 
 /** The Right Panel's accessible name, per panel. */
 const PANEL_NAMES: Record<PanelId, string> = {
-  preview: "Preview and backlinks",
+  outline: "Outline and backlinks",
   search: "Search",
   project: "New project",
   triage: "Triage",
@@ -130,6 +131,8 @@ export function App() {
    * write to the user's `.realm.md`.
    */
   const [widgetOpen, setWidgetOpen] = useState<Record<string, boolean>>({});
+  /** Carries the note editor's headings and cursor to the Outline panel, and jumps back. */
+  const outline = useMemo(() => createOutlineLink(), []);
 
   /** What is on disk for the open note, so a draft can be told apart from it. */
   const savedContent = useRef<{ path: string | null; content: string }>({
@@ -668,6 +671,7 @@ export function App() {
               onAction={(change) => selectedPath && persistToggle(selectedPath, change)}
               onFollow={followLink}
               highlightLine={highlightLine}
+              editorExtensions={[outline.extension]}
               onView={(next) =>
                 selectedPath && setNoteViews((current) => ({ ...current, [selectedPath]: next }))
               }
@@ -892,7 +896,7 @@ export function App() {
               panel={panel}
               realm={selectedRealm}
               note={note}
-              draft={draft}
+              outline={outline}
               onSelect={(path) => void openNote(path)}
               onCreateProject={async (name) => {
                 const created = await api.createProject(selectedRealm, name);

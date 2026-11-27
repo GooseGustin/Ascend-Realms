@@ -10,6 +10,7 @@ import { Properties, parseProperties } from "./notes/Properties";
 import { NoteStatus, type NoteView } from "./notes/NoteTabs";
 import { renderMarkdown } from "./panels/markdown";
 import type { LinkTarget, TaskToggle } from "./decorations";
+import type { Extension } from "@codemirror/state";
 import type { SaveState } from "./App";
 
 /**
@@ -118,6 +119,7 @@ export function NotesWidget({
   onAction,
   onFollow,
   highlightLine,
+  editorExtensions,
   onView,
   onPin,
   emptyAction,
@@ -132,6 +134,8 @@ export function NotesWidget({
   onAction: (change: TaskToggle) => void;
   onFollow: (link: LinkTarget) => void;
   highlightLine: number | undefined;
+  /** Extensions for the Raw editor, such as the Outline panel's tracker. Read once per editor. */
+  editorExtensions?: Extension[] | undefined;
   onView: (next: NoteView) => void;
   onPin: () => void;
   emptyAction: () => void;
@@ -178,6 +182,7 @@ export function NotesWidget({
               onAction={onAction}
               onFollow={onFollow}
               highlightLine={highlightLine}
+              {...(editorExtensions ? { decorations: editorExtensions } : {})}
               readOnly={false}
               maxHeight={maxHeight}
               containerRef={editorRef}

@@ -3,7 +3,7 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
-  Eye,
+  ListTree,
   FolderPlus,
   Inbox,
   Plus,
@@ -18,18 +18,18 @@ import {
  * and better than the always-on cluster it replaces.
  */
 
-export type PanelId = "preview" | "search" | "project" | "triage" | "chat" | "dungeon";
+export type PanelId = "outline" | "search" | "project" | "triage" | "chat" | "dungeon";
 
 interface RailItem {
   id: PanelId;
   label: string;
-  icon: typeof Eye;
+  icon: typeof ListTree;
   /** Shown in the tooltip when the thing behind it is not built yet. */
   stage?: string;
 }
 
 const ITEMS: RailItem[] = [
-  { id: "preview", label: "Preview and backlinks", icon: Eye },
+  { id: "outline", label: "Outline and backlinks", icon: ListTree },
   { id: "search", label: "Search the vault", icon: Search },
   { id: "project", label: "New project", icon: FolderPlus },
   { id: "triage", label: "Triage the inbox", icon: Inbox },
