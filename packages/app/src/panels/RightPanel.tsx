@@ -1,5 +1,6 @@
-import { Bot, Timer } from "lucide-react";
-import type { Note } from "@ascend/shared";
+import { Bot } from "lucide-react";
+import type { Note, Realm } from "@ascend/shared";
+import { DungeonPanel } from "./DungeonPanel";
 import { PanelFrame } from "./PanelFrame";
 import { OutlinePanel } from "./OutlinePanel";
 import { SearchPanel } from "./SearchPanel";
@@ -13,9 +14,9 @@ import type { OutlineLink } from "../outline";
  * it rather than being covered, because a panel that hides the note it is
  * about defeats itself (docs/stage1-ui-design.md §2).
  *
- * Chat and Dungeon are stage-gated rather than absent: the prototype has both
- * built, and they are lifted when Stages 2 and 6 arrive. Saying so here is
- * better than a rail button that silently does nothing.
+ * Chat is stage-gated rather than absent: the prototype has it built, and it
+ * is lifted when Stage 6 arrives. Saying so here is better than a rail button
+ * that silently does nothing.
  */
 export function RightPanel({
   panel,
@@ -27,6 +28,8 @@ export function RightPanel({
   onSelect,
   onCreateProject,
   onInboxChanged = () => undefined,
+  realmConfigs = [],
+  dungeonFocus = 0,
   onClose,
 }: {
   panel: PanelId;
@@ -42,6 +45,10 @@ export function RightPanel({
   onCreateProject: (name: string) => Promise<void>;
   /** Triage reports the new untriaged count after every action, for the explorer badge. */
   onInboxChanged?: (inboxCount: number) => void;
+  /** Every Realm with its config, for the Dungeon launcher's picker and allowlists. */
+  realmConfigs?: Realm[];
+  /** Bumped by the Dungeon shortcut so the launcher moves focus to Start. */
+  dungeonFocus?: number;
   onClose: () => void;
 }) {
   // `right-panel` is what the layout CSS keys on, including the narrow-window
@@ -81,18 +88,13 @@ export function RightPanel({
       )}
 
       {panel === "dungeon" && (
-        <PanelFrame
-          title="Dungeon"
-          subtitle={`${realm} Presets`}
-          icon={<Timer className="w-3.5 h-3.5" />}
+        <DungeonPanel
+          realm={realm}
+          realms={realmConfigs}
+          focusRequest={dungeonFocus}
+          onOpenNote={onSelect}
           onClose={onClose}
-        >
-          <p className="text-xs text-[var(--ink-dim)] leading-relaxed">
-            Arrives at Stage 2, with the extension. Presets and the timer are configured here; the
-            countdown itself lives in the browser&rsquo;s Side Panel so it survives leaving this
-            tab.
-          </p>
-        </PanelFrame>
+        />
       )}
     </aside>
   );

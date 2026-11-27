@@ -89,6 +89,8 @@ export function App() {
   const [pins, setPins] = useState<string[]>([]);
   const [openTabs, setOpenTabs] = useState<Record<string, string[]>>({});
   const [panel, setPanel] = useState<PanelId | null>(null);
+  /** Bumped by Mod+J, so the Dungeon launcher moves focus to Start even when already open. */
+  const [dungeonFocus, setDungeonFocus] = useState(0);
   const [taskText, setTaskText] = useState("");
   const [realmDraft, setRealmDraft] = useState({ name: "", purpose: "" });
   const [creatingRealm, setCreatingRealm] = useState(false);
@@ -496,6 +498,12 @@ export function App() {
       case "switcher":
         event.preventDefault();
         setSwitching(true);
+        return;
+      case "dungeon":
+        // Claimed from the browser, whose own Mod+J opens its downloads.
+        event.preventDefault();
+        setPanel("dungeon");
+        setDungeonFocus((count) => count + 1);
         return;
       case "close-panel":
         if (panel === null) return;
@@ -920,6 +928,8 @@ export function App() {
                 await load(selectedRealm, created.index_path);
               }}
               realms={realms.map((realm) => realm.path)}
+              realmConfigs={realms}
+              dungeonFocus={dungeonFocus}
               files={files}
               onInboxChanged={(count) => {
                 // Filing writes a task list, so the pool refreshes with the badge.

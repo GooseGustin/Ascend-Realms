@@ -17,6 +17,7 @@ export type ShortcutAction =
   | { type: "search" }
   | { type: "save" }
   | { type: "close-panel" }
+  | { type: "dungeon" }
   | { type: "realm"; number: number };
 
 /** The parts of a `KeyboardEvent` a shortcut is decided by. */
@@ -39,6 +40,7 @@ export const SHORTCUTS: readonly ShortcutRow[] = [
   { keys: "Mod+P", description: "Switch note: open tabs and recent notes" },
   { keys: "Mod+K", description: "Open the search panel" },
   { keys: "Mod+S", description: "Save the open note now" },
+  { keys: "Mod+J", description: "Open the Dungeon panel, ready to Start" },
   { keys: "Escape", description: "Close the Right Panel" },
   { keys: "Mod+1 … Mod+9", description: "Switch to the Realm with that number" },
   { keys: "Arrow keys", description: "Move through the file tree; Left and Right fold folders" },
@@ -62,6 +64,9 @@ export function shortcutFor(chord: KeyChord): ShortcutAction | null {
   if (key === "p") return { type: "switcher" };
   if (key === "k") return { type: "search" };
   if (key === "s") return { type: "save" };
+  // J, because CodeMirror binds no Mod-j and D, the obvious letter, is its
+  // select-next-occurrence.
+  if (key === "j") return { type: "dungeon" };
   if (/^[1-9]$/.test(key)) return { type: "realm", number: Number(key) };
   return null;
 }
