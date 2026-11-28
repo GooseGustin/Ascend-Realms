@@ -9,5 +9,6 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["nativeMessaging", "alarms"]
+  "icons": { "128": "icon-128.png" },
+  "permissions": ["nativeMessaging", "alarms", "notifications", "storage"]
 }

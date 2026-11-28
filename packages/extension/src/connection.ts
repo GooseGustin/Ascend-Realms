@@ -1,4 +1,12 @@
-import { HEARTBEAT_INTERVAL_MS, NATIVE_DISCOVER_RESPONSE, type DiscoveryResponse } from "@ascend/shared";
+import {
+  HEARTBEAT_INTERVAL_MS,
+  isNotice,
+  NATIVE_DISCOVER_RESPONSE,
+  NOTICE_ACK,
+  NOTICE_SHOW,
+  type DiscoveryResponse,
+  type Notice,
+} from "@ascend/shared";
 
 /**
  * The extension's one connection to the Service (issue #10, ADR-0019).
@@ -44,6 +52,17 @@ export interface ConnectionDeps {
    * failed discovery leaves no trace in the worker's console.
    */
   onError?: (reason: string) => void;
+  /**
+   * Whether one of this browser's windows has the OS focus. Each heartbeat
+   * reports it, and the Service sends notices to the browser focused last.
+   */
+  focused?: () => boolean;
+  /**
+   * Shows a notice the Service chose this browser for. The connection
+   * acknowledges it once this resolves, and not at all if it rejects, so the
+   * Service offers the notice to another browser.
+   */
+  onNotice?: (notice: Notice) => Promise<unknown>;
 }
 
 /** Where the connection is, for diagnostics and tests. */
@@ -56,6 +75,11 @@ export interface Connection {
   state(): ConnectionState;
   /** The last reason an attempt failed, e.g. `service_not_running`. */
   lastError(): string | undefined;
+  /**
+   * Sends a heartbeat now, out of the 20-second cycle. Called when a window
+   * gains focus, so a notice raised a moment later goes to this browser.
+   */
+  reportFocus(): void;
 }
 
 /**
@@ -99,9 +123,40 @@ export function socketUrl(discovery: DiscoveryResponse): string {
   return `ws://127.0.0.1:${discovery.port}/api/ws?token=${encodeURIComponent(discovery.token)}`;
 }
 
-/** A heartbeat command in the protocol envelope (IMPLEMENTATION.md §2). */
-export function heartbeatEnvelope(id: string, identity: { browser: string; version: string }): string {
-  return JSON.stringify({ v: 1, id, kind: "command", type: "extension.heartbeat", payload: identity });
+/**
+ * A heartbeat command in the protocol envelope (IMPLEMENTATION.md §2).
+ * `focused` is left out when the browser cannot say.
+ */
+export function heartbeatEnvelope(
+  id: string,
+  identity: { browser: string; version: string },
+  focused?: boolean,
+): string {
+  const payload = focused === undefined ? identity : { ...identity, focused };
+  return JSON.stringify({ v: 1, id, kind: "command", type: "extension.heartbeat", payload });
+}
+
+/** The acknowledgement of a shown notice. */
+export function noticeAckEnvelope(id: string, noticeId: string): string {
+  return JSON.stringify({ v: 1, id, kind: "command", type: NOTICE_ACK, payload: { id: noticeId } });
+}
+
+/**
+ * The notice in a raw socket message, when the message is the Service asking
+ * this browser to show one. Every other message is not for this module: the
+ * broadcast `notice.raised` is the app's toast, and the extension ignores it.
+ */
+export function parseNoticeShow(data: string): Notice | undefined {
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+  if (typeof envelope !== "object" || envelope === null) return undefined;
+  const value = envelope as Record<string, unknown>;
+  if (value.kind !== "event" || value.type !== NOTICE_SHOW) return undefined;
+  return isNotice(value.payload) ? value.payload : undefined;
 }
 
 /** Creates the connection. It does nothing until `ensureConnected` is called. */
@@ -112,6 +167,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
   let error: string | undefined;
   let retryTimer: unknown;
   let heartbeatTimer: unknown;
+  let openSocket: SocketLike | undefined;
   // Each attempt gets a number, so callbacks from a superseded socket or a
   // late discovery reply cannot act on the current one.
   let attempt = 0;
@@ -135,7 +191,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
 
   const beat = (socket: SocketLike, current: number): void => {
     if (current !== attempt || state !== "open") return;
-    socket.send(heartbeatEnvelope(newId(), deps.identity));
+    socket.send(heartbeatEnvelope(newId(), deps.identity, deps.focused?.()));
     heartbeatTimer = deps.setTimer(() => beat(socket, current), HEARTBEAT_INTERVAL_MS);
   };
 
@@ -159,6 +215,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
             if (current !== attempt) return;
             opened = true;
             state = "open";
+            openSocket = socket;
             failures = 0;
             error = undefined;
             beat(socket, current);
@@ -167,13 +224,28 @@ export function createConnection(deps: ConnectionDeps): Connection {
             if (current !== attempt) return;
             if (heartbeatTimer !== undefined) deps.clearTimer(heartbeatTimer);
             heartbeatTimer = undefined;
+            openSocket = undefined;
             // A socket that opened and then closed is a Service going away,
             // not a failure to reach it: the first retry comes quickly.
             if (opened) failures = 0;
             fail(opened ? "closed" : "refused");
           },
-          onMessage: () => {
-            // Nothing to act on yet: blocking rules and notices arrive in later tickets.
+          onMessage: (data) => {
+            if (current !== attempt) return;
+            const notice = parseNoticeShow(data);
+            if (!notice || !deps.onNotice) return;
+            deps.onNotice(notice).then(
+              () => {
+                // The socket may have closed while the notification went up.
+                // Then nobody hears this ack; the Service offers the notice
+                // again and the shown-notice record answers the repeat.
+                if (current === attempt && state === "open") socket.send(noticeAckEnvelope(newId(), notice.id));
+              },
+              (caught: unknown) => {
+                // No ack: the Service passes this browser over and asks the next.
+                deps.onError?.(`notice_failed: ${caught instanceof Error ? caught.message : String(caught)}`);
+              },
+            );
           },
         });
       })
@@ -194,5 +266,10 @@ export function createConnection(deps: ConnectionDeps): Connection {
     },
     state: () => state,
     lastError: () => error,
+    reportFocus() {
+      if (state === "open" && openSocket) {
+        openSocket.send(heartbeatEnvelope(newId(), deps.identity, deps.focused?.()));
+      }
+    },
   };
 }

@@ -2,9 +2,10 @@ import { copyFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 
 /**
- * Builds the unpacked extension into `dist/`: the bundled service worker and
- * the manifest beside it. Load `packages/extension/dist` with "Load unpacked"
- * in Chrome or Edge; the manifest's fixed `key` gives it the same ID in both.
+ * Builds the unpacked extension into `dist/`: the bundled service worker, with
+ * the manifest and the notification icon beside it. Load
+ * `packages/extension/dist` with "Load unpacked" in Chrome or Edge; the
+ * manifest's fixed `key` gives it the same ID in both.
  */
 
 const root = import.meta.dirname;
@@ -23,4 +24,5 @@ if (!result.success) {
   process.exit(1);
 }
 await copyFile(path.join(root, "manifest.json"), path.join(dist, "manifest.json"));
+await copyFile(path.join(root, "icon-128.png"), path.join(dist, "icon-128.png"));
 console.log(`Extension built into ${dist}`);
