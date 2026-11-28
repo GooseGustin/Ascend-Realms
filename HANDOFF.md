@@ -15,6 +15,16 @@ clean. If the numbers below disagree with the repo, the repo is right — ask fo
 > "Still open after T12" list below. The end-to-end loop is
 > `packages/service/tests/e2e.test.ts`.
 
+> **Stage 2 blocking, 28 November 2026.** Hard Blocks (#12) and Soft Blocks (#13) are built.
+> The Service holds a Dungeon's rules and its Soft Block passes (`service/src/blocking.ts`,
+> `dungeon.ts`) and pushes them as `blocking.rules`. The extension compiles them into
+> `declarativeNetRequest` rules (`extension/src/rules.ts`). A pass is `blocking.pass
+> { host, phrase }`: 10 minutes on the Service clock, one Override in the Session, pushed to
+> every browser. `packages/extension/README.md` has the flow. One rule there is easy to break:
+> `requestDomains` matches subdomains, so the priority order (always-blocked > allowed now >
+> Hard > open pass > Soft) is what stops a pass on `google.com` from reopening a Hard
+> `mail.google.com`. Change a priority only with `tests/rules.test.ts` open.
+
 ---
 
 ## 0. Instructions for the assistant reading this
