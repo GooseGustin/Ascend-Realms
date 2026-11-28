@@ -3,6 +3,7 @@ import { HEARTBEAT_INTERVAL_MS, NATIVE_DISCOVER_RESPONSE } from "@ascend/shared"
 import {
   backoffDelay,
   createConnection,
+  heartbeatEnvelope,
   parseDiscovery,
   socketUrl,
   type SocketHandlers,
@@ -180,5 +181,97 @@ describe("connection", () => {
     connection.ensureConnected();
     await flush();
     expect(discoveries()).toBe(2);
+  });
+});
+
+// Issue #22: the heartbeat is also the extension's report on its own
+// enforcement, which the Service turns into Protection Gaps.
+describe("protection report", () => {
+  test("one heartbeat builder carries focus, Incognito access and faults together", () => {
+    const envelope = JSON.parse(
+      heartbeatEnvelope(
+        "h1",
+        { browser: "Chrome", version: "0.1.0" },
+        { focused: true, incognitoAllowed: false, faults: [{ code: "dnr:dynamic", detail: "Rule count exceeded" }] },
+      ),
+    );
+    expect(envelope).toEqual({
+      v: 1,
+      id: "h1",
+      kind: "command",
+      type: "extension.heartbeat",
+      payload: {
+        browser: "Chrome",
+        version: "0.1.0",
+        focused: true,
+        incognitoAllowed: false,
+        faults: [{ code: "dnr:dynamic", detail: "Rule count exceeded" }],
+      },
+    });
+    // What the browser cannot say is left out, not guessed.
+    expect(JSON.parse(heartbeatEnvelope("h2", { browser: "Edge", version: "" })).payload).toEqual({
+      browser: "Edge",
+      version: "",
+    });
+  });
+
+  test("a focus heartbeat carries the current faults too", async () => {
+    const { connection, sockets } = harness([discovery(4100, "t")]);
+    connection.ensureConnected();
+    await flush();
+    sockets[0]!.handlers.onOpen();
+    connection.reportFault("dnr:dynamic", "Rule count exceeded");
+    connection.reportFocus();
+    expect(sockets[0]!.sent.at(-1)!.payload).toMatchObject({ faults: [{ code: "dnr:dynamic" }] });
+  });
+
+  test("Incognito access and faults ride every heartbeat until cleared", async () => {
+    const { connection, sockets, advance } = harness([discovery(4100, "t")]);
+    connection.reportIncognito(false);
+    connection.reportFault("ruleset:adult", "Rule count limit exceeded");
+    connection.ensureConnected();
+    await flush();
+    sockets[0]!.handlers.onOpen();
+
+    expect(sockets[0]!.sent[0]!.payload).toEqual({
+      browser: "Edge",
+      version: "0.1.0",
+      incognitoAllowed: false,
+      faults: [{ code: "ruleset:adult", detail: "Rule count limit exceeded" }],
+    });
+    await advance(HEARTBEAT_INTERVAL_MS);
+    expect(sockets[0]!.sent[1]!.payload).toMatchObject({ faults: [{ code: "ruleset:adult" }] });
+
+    connection.clearFault("ruleset:adult");
+    expect(sockets[0]!.sent).toHaveLength(3);
+    expect(sockets[0]!.sent[2]!.payload).toMatchObject({ incognitoAllowed: false, faults: [] });
+  });
+
+  test("a change goes out at once while open, and only when something changed", async () => {
+    const { connection, sockets } = harness([discovery(4100, "t")]);
+    connection.ensureConnected();
+    await flush();
+    sockets[0]!.handlers.onOpen();
+    // Unknown Incognito access is left out rather than guessed.
+    expect(sockets[0]!.sent[0]!.payload).not.toHaveProperty("incognitoAllowed");
+
+    connection.reportIncognito(true);
+    connection.reportIncognito(true);
+    expect(sockets[0]!.sent).toHaveLength(2);
+    expect(sockets[0]!.sent[1]!.payload).toMatchObject({ incognitoAllowed: true });
+  });
+
+  test("a report made while disconnected waits for the next socket", async () => {
+    const { connection, sockets, advance } = harness([discovery(4100, "a"), discovery(4200, "b")]);
+    connection.ensureConnected();
+    await flush();
+    sockets[0]!.handlers.onOpen();
+    sockets[0]!.handlers.onClose();
+    connection.reportFault("ruleset:adult");
+    expect(sockets[0]!.sent).toHaveLength(1);
+
+    await advance(backoffDelay(0));
+    sockets[1]!.handlers.onOpen();
+    expect(sockets[1]!.sent[0]!.payload).toMatchObject({ faults: [{ code: "ruleset:adult" }] });
   });
 });

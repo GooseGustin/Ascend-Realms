@@ -21,6 +21,10 @@ declare namespace chrome {
       addListener(callback: (message: unknown, sender: MessageSender) => void): void;
     };
   }
+  namespace extension {
+    /** Whether the user has let this extension run in Incognito windows. */
+    function isAllowedIncognitoAccess(): Promise<boolean>;
+  }
   namespace alarms {
     interface Alarm {
       name: string;

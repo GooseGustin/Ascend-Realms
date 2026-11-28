@@ -221,16 +221,11 @@ describe("blocked attempts", () => {
   });
 });
 
+// A browser refusing its rules is reported as the `dnr:dynamic` fault in the
+// heartbeat and recorded as a Protection Gap; see protection-gaps.test.ts.
 describe("blocking failures", () => {
-  test("are pushed to the app, naming the browser", async () => {
-    recordHeartbeat(context.extensions, EDGE.id, { browser: "Edge", version: "0.1.0" }, clock);
-    await ok("blocking.failed", { error: "Rule count exceeded" }, EDGE);
-    const event = context.events.buffer.filter((item) => item.type === "blocking.failed").at(-1);
-    expect(event?.payload).toEqual({ browser: "Edge", error: "Rule count exceeded", at: clock });
-  });
-
-  test("may only come from the extension", async () => {
-    const reply = await send("blocking.failed", { error: "x" }, APP);
-    expect((reply.payload as { code: string }).code).toBe("forbidden");
+  test("have no command of their own", async () => {
+    const reply = await send("blocking.failed", { error: "x" }, EDGE);
+    expect((reply.payload as { code: string }).code).toBe("unknown_command");
   });
 });

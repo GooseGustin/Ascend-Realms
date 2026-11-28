@@ -5,7 +5,9 @@ The tracer from issue #10 finds the Service through native messaging (ADR-0019),
 WebSocket and sends a heartbeat every 20 seconds; the app's top bar shows
 "Extension connected: Chrome, Edge". Issue #21 shows Reminders and "Dungeon ended" notices as
 browser notifications (see "Notices" below). Issue #12 enforces a Dungeon's Hard Blocks (see
-"Hard Blocks" below). The side panel comes in a later ticket and builds on this connection.
+"Hard Blocks" below). Issue #22 reports in each heartbeat what the Service records as Protection
+Gaps (see "Protection Gaps" below). The side panel comes in a later ticket and builds on this
+connection.
 
 ## Hard Blocks
 
@@ -30,8 +32,9 @@ the extension.
 `requestDomains` also matches subdomains, so a Hard Block on `google.com` covers
 `mail.google.com`. "Allowed now" is compiled as allow rules that outrank the run's blocks, so an
 allowlisted `docs.google.com` still loads. Soft Blocks are not compiled yet (issue #13), so a Soft
-Block site loads until then. If Chrome refuses the rules, the extension sends `blocking.failed`,
-and the Service pushes it to the app as an event.
+Block site loads until then. If Chrome refuses the rules, the extension reports the
+`dnr:dynamic` fault in every heartbeat until an update succeeds, and the Service records it as a
+Protection Gap (see "Protection Gaps" below).
 
 One dispatch in `src/connection.ts` serves both features: a reply settles the command it
 answers, `notice.show` goes to the notice handler, and every other event goes to `onEvent`.
@@ -66,7 +69,8 @@ The logic is in `src/notices.ts` and `src/connection.ts`, tested under `bun test
 3. The extension opens `ws://127.0.0.1:<port>/api/ws?token=<token>`. The Service accepts the
    upgrade only when the `Origin` is this extension's fixed `chrome-extension://` origin and the
    token is unspent. Every other extension origin is refused.
-4. `extension.heartbeat { browser, version, focused }` goes out on open and every 20 seconds. That traffic
+4. `extension.heartbeat { browser, version, focused, incognitoAllowed, faults }` goes out on open
+   and every 20 seconds, and again at once when focus, Incognito access or a fault changes. That traffic
    also keeps the MV3 service worker alive (Chrome 116+).
 5. When the socket closes (for example, the Service restarts), the extension discovers again
    after a backoff of 1 s, 2 s, 5 s, 10 s, then 30 s. A 30-second alarm wakes a suspended worker
@@ -74,6 +78,53 @@ The logic is in `src/notices.ts` and `src/connection.ts`, tested under `bun test
 
 The logic is in `src/connection.ts` and runs under `bun test` with fakes. `src/background.ts` is
 only the Chrome wiring around it.
+
+## Protection Gaps
+
+A Protection Gap is a period the Service could detect when blocking was not in force. The
+Service records three kinds, keeps them in its SQLite cache (never in the vault), and lists them
+under **Protection Gaps** on the Focus settings page:
+
+- **No extension heartbeat.** No browser sent a heartbeat for longer than 60 seconds while the
+  Service ran. The gap is dated from the last heartbeat and closes at the next one, from any
+  browser. Time the Service itself was not running, or the machine was asleep, is not counted.
+- **Incognito without extension access.** Every heartbeat carries
+  `chrome.extension.isAllowedIncognitoAccess()`. While it is `false`, private windows in that
+  browser are unblocked. Turn on **Allow in Incognito** on the extension's details page.
+- **A fault the extension reports.** Blocking code calls `connection.reportFault(code, detail)`
+  when part of its enforcement fails, and `connection.clearFault(code)` once it is fixed. The
+  fault rides every heartbeat until it is cleared, so a reconnect does not lose it. Two codes
+  exist:
+  - `dnr:dynamic` (`DYNAMIC_RULES_FAULT`): Chrome refused the dynamic rules
+    (`updateDynamicRules` rejected). The enforcer raises it and clears it on the next update that
+    succeeds, or when the rules Chrome holds are already right.
+  - `ruleset:<id>` (`rulesetFaultCode(id)`): a static ruleset that will not enable, such as
+    `adult` hitting the static rule limit (ADR-0033). Nothing raises it until category rulesets
+    ship.
+
+## What the extension cannot stop
+
+The extension blocks only inside a Chromium browser it is installed and allowed in. Ascend
+records the gaps it can detect, but it cannot detect all of them:
+
+- **Uninstalling or disabling it.** A removed extension sends nothing. While the Service runs,
+  that shows as a "No extension heartbeat" gap, unless another browser still has the extension
+  connected, because one heartbeat from any browser closes that gap.
+- **Other browsers.** Firefox, Safari, or a Chromium browser without the extension never connect,
+  so the Service cannot tell they are in use. Install the extension in every browser you use.
+- **Incognito.** Ascend records a gap while Incognito access is off, but recording it does not
+  block anything. Allow the extension in Incognito in every browser.
+- **Other devices.** A phone, a tablet or another computer is outside Ascend altogether.
+- **Ascend itself not running.** While the Service is stopped there are no heartbeats and no
+  records. The extension fails closed: it keeps enforcing the last rules it received until the
+  run's end time.
+
+For a stronger layer, use a **filtering DNS resolver** that blocks adult content and the sites
+you choose on your router or on each device. Examples are Cloudflare for Families
+(`1.1.1.3`), CleanBrowsing, or NextDNS. A resolver set on the router covers every browser and
+every device on that network, which is what the extension cannot do. Set the same resolver on
+mobile devices for when they are off that network. A resolver is not part of Ascend and Ascend
+does not configure it (Stage 2 does no OS-level blocking).
 
 ## Stable ID
 
