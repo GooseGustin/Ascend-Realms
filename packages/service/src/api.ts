@@ -58,6 +58,7 @@ import {
 } from "./operations.js";
 import { isDungeonCommand, runDungeonCommand } from "./dungeon.js";
 import { isPresetCommand, runPresetCommand } from "./presets.js";
+import { listProtectionGaps } from "./protection-gaps.js";
 
 /** Everything a route needs, passed in explicitly by `server.ts`. */
 export interface RequestContext {
@@ -368,6 +369,10 @@ export async function handleRequest(request: Request, context: RequestContext): 
         request,
         port,
       );
+    }
+    // Protection Gaps are read here and over the socket from the same query.
+    if (url.pathname === "/api/protection-gaps" && request.method === "GET") {
+      return sendJson({ gaps: listProtectionGaps(context.database) }, {}, request, port);
     }
     if (url.pathname === "/api/status") {
       return sendJson(

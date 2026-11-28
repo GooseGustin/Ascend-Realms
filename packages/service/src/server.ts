@@ -43,6 +43,12 @@ import {
   publishObservation,
   watchForNotices,
 } from "./protocol.js";
+import {
+  checkProtectionGaps,
+  createProtectionGapMonitor,
+  recoverProtectionGaps,
+  stopWatchingProtectionGaps,
+} from "./protection-gaps.js";
 
 /** The topic every socket subscribes to for pushed events. */
 const EVENTS_TOPIC = "events";
@@ -230,6 +236,29 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   } catch (error) {
     await logger.log("warn", `Dungeon recovery failed: ${error instanceof Error ? error.message : String(error)}`);
   }
+  // Protection Gaps: silence from every extension for as long as the registry
+  // takes to call a socket stale is a gap. Gaps a crash left open close first,
+  // at the last moment they were confirmed; then a five-second beat watches.
+  const protectionGaps = createProtectionGapMonitor({
+    database: database.database,
+    startedAt: Date.now(),
+    publish: (type, payload) => publishEvent(events, type, payload),
+    thresholdMs: extensions.staleAfterMs,
+  });
+  try {
+    const closed = recoverProtectionGaps(protectionGaps);
+    if (closed > 0) await logger.log("info", `Closed ${closed} Protection Gap(s) left open by the last run`);
+  } catch (error) {
+    await logger.log("warn", `Protection Gap recovery failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const protectionClock = setInterval(() => {
+    try {
+      checkProtectionGaps(protectionGaps, Date.now());
+    } catch (error) {
+      void logger.log("warn", `Protection Gap check failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, 5_000);
+
   const dungeonClock = setInterval(() => {
     void tickDungeon(dungeon).catch((error: unknown) =>
       logger.log("warn", `Dungeon tick failed: ${error instanceof Error ? error.message : String(error)}`),
@@ -322,6 +351,13 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     stopReminders(reminders);
     stopNotices(notices);
     clearInterval(dungeonClock);
+    clearInterval(protectionClock);
+    // Nothing watches after this, so no gap can stay open past it.
+    try {
+      stopWatchingProtectionGaps(protectionGaps, Date.now());
+    } catch {
+      // The next start closes whatever is left, at its last confirmed time.
+    }
     // A restart after this reads the heartbeat to decide where a run that
     // overran the downtime really ended.
     try {
@@ -392,6 +428,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     snapshot: () => serviceState({ vault, database: database.database }, statusInputs()),
     extensions,
     notices,
+    protectionGaps,
   };
 
   try {
@@ -440,6 +477,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   } catch (error) {
     clearInterval(poll);
     clearInterval(dungeonClock);
+    clearInterval(protectionClock);
     database.close();
     await clearLock(configDir, process.pid);
     throw error;
