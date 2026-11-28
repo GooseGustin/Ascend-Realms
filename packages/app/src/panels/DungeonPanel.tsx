@@ -134,6 +134,7 @@ function Launcher({
     [realmEntry, presets],
   );
   const [preset, setPreset] = useState<string | undefined>(defaultPreset);
+  const [showAll, setShowAll] = useState(false);
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [showRules, setShowRules] = useState(false);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -159,7 +160,10 @@ function Launcher({
 
   const rules = resolveEffectiveRules(stringList(realmEntry?.config.allowlist), selected);
   const blocked = rules.hard.length + rules.soft.length + rules.alwaysBlocked.length;
-  const chips = selected && !surfaced.includes(selected) ? [...surfaced, selected] : surfaced;
+  // A Preset picked on the Focus settings page shows as a chip even when the
+  // Realm does not surface it, so the selection is never invisible.
+  const shown = showAll ? presets : surfaced;
+  const chips = selected && !shown.includes(selected) ? [...shown, selected] : shown;
   const clamp = (value: number) => Math.min(MAX_MINUTES, Math.max(1, Math.round(value)));
 
   const submit = (event: FormEvent) => {
@@ -207,14 +211,23 @@ function Launcher({
           >
             No Preset
           </button>
-          {onOpenFocusSettings && (
+          {presets.length > surfaced.length && (
             <button
               type="button"
               className="text-[11px] text-[var(--accent)] underline cursor-pointer"
-              onClick={onOpenFocusSettings}
-              title="Every Preset, on the Focus settings page"
+              onClick={() => setShowAll((value) => !value)}
             >
-              All…
+              {showAll ? "Fewer" : "All…"}
+            </button>
+          )}
+          {onOpenFocusSettings && (
+            <button
+              type="button"
+              className="text-[11px] text-[var(--ink-dim)] hover:text-[var(--accent)] underline cursor-pointer"
+              onClick={onOpenFocusSettings}
+              title="Create and edit Presets on the Focus settings page"
+            >
+              Edit Presets…
             </button>
           )}
         </div>
@@ -503,7 +516,7 @@ export function DungeonPanel({
   presetRevision?: number;
   onOpenNote: (path: string) => void;
   /**
-   * Opens the Focus settings page from "All…". It is handed a function that
+   * Opens the Focus settings page from "Edit Presets…". It is handed a function that
    * selects a Preset in this launcher, for the page's "Use in the launcher".
    */
   onOpenFocusSettings?: ((choose: (name: string) => void) => void) | undefined;
