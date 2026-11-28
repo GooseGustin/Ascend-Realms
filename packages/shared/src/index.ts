@@ -206,3 +206,4 @@ export * from "./extension.js";
 export * from "./reminders.js";
 export * from "./dungeon.js";
 export * from "./notices.js";
+export * from "./blocking.js";
