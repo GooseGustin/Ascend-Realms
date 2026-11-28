@@ -4,7 +4,11 @@
   "type": "module",
   "scripts": {
     "build": "bun run build.ts",
-    "typecheck": "bun build ./src/background.ts --target=browser --outfile /dev/null"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@ascend/shared": "workspace:*"
   },
   "devDependencies": {
     "bun-types": "latest",

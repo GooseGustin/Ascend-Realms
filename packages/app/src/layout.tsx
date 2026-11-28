@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { ChevronDown, ChevronRight, GitBranch, Settings } from "lucide-react";
 import type { Realm as SharedRealm } from "@ascend/shared";
+import { ExtensionIndicator } from "./ExtensionIndicator";
 
 /**
  * The frame: Realm tab bar, file explorer, widget frame, floating rail and the
@@ -170,6 +171,7 @@ export function RealmTabs({
         </button>
       </nav>
       <div className="topbar-right">
+        <ExtensionIndicator />
         <GitIndicator state={gitState} onClick={onGitIndicatorClick} />
         <button className="icon-button" title="Settings" aria-label="Settings" type="button">
           <Settings className="w-4 h-4" />

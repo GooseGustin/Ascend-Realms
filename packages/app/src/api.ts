@@ -1,4 +1,5 @@
 import type {
+  ExtensionConnection,
   GitStatus,
   InboxDestination,
   InboxItem,
@@ -137,6 +138,8 @@ export const api = {
       gitState: string;
       indexCount: number;
     }>("/api/status"),
+  /** The browsers whose extension is connected and heartbeating. */
+  extensions: () => request<{ extensions: ExtensionConnection[] }>("/api/extensions"),
   realms: () => request<{ realms: Realm[] }>("/api/realms"),
   createRealm: (name: string, purpose = "") =>
     request<Realm>("/api/realm", {
