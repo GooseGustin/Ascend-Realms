@@ -98,6 +98,10 @@ _Avoid_: Rollover, backlog, inherited
 A notification scheduled by a 24-hour local time at the start of a Task line in today's Daily Note, written `14:30` or `@1430`. It fires once; if the Service was down at that time, it fires late the same day, marked as missed. A completed Task never fires.
 _Avoid_: Alarm, notification, alert
 
+**Notice**:
+What the Service tells the user unasked: a Reminder firing, or a Dungeon ending on its own. It shows as a toast in every open app tab and as a browser notification in exactly one browser, the one used most recently. While the user is looking at an app tab, the toast alone is enough.
+_Avoid_: Alert, push, message
+
 **Capture**:
 Text or an image saved from any browser tab into the Inbox. Text becomes an Inbox entry; an image is saved to `Core/attachments/` and embedded in an Inbox entry with its page title and URL. Triage moves the entry, and any image, into a Realm. Capture is Stage 3, not Stage 1 task capture.
 _Avoid_: Clip, snip, save

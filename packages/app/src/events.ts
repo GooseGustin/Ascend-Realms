@@ -1,4 +1,4 @@
-import type { ProtocolEnvelope } from "@ascend/shared";
+import { APP_PRESENCE, type ProtocolEnvelope } from "@ascend/shared";
 
 /**
  * The app's ear on the Service's WebSocket (IMPLEMENTATION.md §2).
@@ -6,7 +6,10 @@ import type { ProtocolEnvelope } from "@ascend/shared";
  * The app still does its reading and writing over HTTP; this listens for the
  * events the Service pushes, which is the only way it can learn something
  * happened on the Service's own clock — a Reminder coming due — rather than in
- * answer to a request. The Service owns the clock; the tab only shows it.
+ * answer to a request. The Service owns the clock; the tab only shows it. The
+ * one thing it sends besides `hello` is `app.presence`, whether the user is
+ * looking at the tab, which decides whether a notice needs a browser
+ * notification on top of its toast.
  *
  * Every (re)connect says `hello`. The Service replays the events this tab has
  * not seen when its ring still holds them, so a socket that dropped for a few
@@ -34,6 +37,40 @@ export interface ServiceEventOptions {
   /** The first reconnect delay; it doubles up to `maxRetryMs`. */
   retryMs?: number | undefined;
   maxRetryMs?: number | undefined;
+  /**
+   * Whether the user is looking at this tab. When given, the client reports it
+   * on every (re)connect and whenever it changes, so the Service can let this
+   * tab's toast stand in for a browser notification (issue #21).
+   */
+  presence?: Presence | undefined;
+}
+
+/** Where the client learns whether the user is looking at the tab. */
+export interface Presence {
+  looking: () => boolean;
+  /** Calls `onChange` whenever `looking` may have changed; returns the unsubscribe. */
+  subscribe: (onChange: () => void) => () => void;
+}
+
+/**
+ * The page's own presence: visible and holding the OS focus. Visible alone is
+ * not enough, because a tab can be the selected one in a window the user has
+ * left for another program, and then the toast is in front of nobody.
+ */
+export function documentPresence(): Presence {
+  return {
+    looking: () => document.visibilityState === "visible" && document.hasFocus(),
+    subscribe: (onChange) => {
+      document.addEventListener("visibilitychange", onChange);
+      window.addEventListener("focus", onChange);
+      window.addEventListener("blur", onChange);
+      return () => {
+        document.removeEventListener("visibilitychange", onChange);
+        window.removeEventListener("focus", onChange);
+        window.removeEventListener("blur", onChange);
+      };
+    },
+  };
 }
 
 function defaultUrl(): string {
@@ -62,9 +99,22 @@ export function connectServiceEvents(options: ServiceEventOptions): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
 
-  const hello = (payload: Record<string, unknown>): void => {
-    socket?.send(JSON.stringify({ v: 1, id: crypto.randomUUID(), kind: "command", type: "hello", payload }));
+  const command = (type: string, payload: Record<string, unknown>): void => {
+    socket?.send(JSON.stringify({ v: 1, id: crypto.randomUUID(), kind: "command", type, payload }));
   };
+  const hello = (payload: Record<string, unknown>): void => command("hello", payload);
+  // The Service keeps presence per socket and forgets it when the socket
+  // closes, so every new socket reports afresh. Only a change is sent between.
+  let reported: boolean | undefined;
+  let opened = false;
+  const reportPresence = (): void => {
+    if (!options.presence || !socket || !opened) return;
+    const looking = options.presence.looking();
+    if (looking === reported) return;
+    reported = looking;
+    command(APP_PRESENCE, { looking });
+  };
+  const unsubscribe = options.presence?.subscribe(reportPresence);
 
   const onHello = (payload: Record<string, unknown>): void => {
     const nextEpoch = typeof payload.epoch === "string" ? payload.epoch : undefined;
@@ -113,13 +163,17 @@ export function connectServiceEvents(options: ServiceEventOptions): () => void {
     socket = current;
     current.onopen = () => {
       retry = firstRetry;
+      opened = true;
+      reported = undefined;
       hello(epoch === undefined ? { since: 0 } : { since: seq, epoch });
+      reportPresence();
     };
     current.onmessage = (event) => onMessage(event.data);
     current.onerror = () => undefined;
     current.onclose = () => {
       if (closed || socket !== current) return;
       socket = undefined;
+      opened = false;
       timer = setTimeout(connect, retry);
       retry = Math.min(retry * 2, maxRetry);
     };
@@ -128,6 +182,7 @@ export function connectServiceEvents(options: ServiceEventOptions): () => void {
   connect();
   return () => {
     closed = true;
+    unsubscribe?.();
     if (timer !== undefined) clearTimeout(timer);
     socket?.close();
     socket = undefined;
