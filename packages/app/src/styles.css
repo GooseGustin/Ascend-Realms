@@ -756,6 +756,28 @@ button, input, textarea { font: inherit; color: inherit; }
   border-left: 1px solid var(--ink-line);
   background: color-mix(in srgb, var(--accent) 4%, var(--page));
 }
+/* Protection Gaps span the page under the Presets and the Always-Blocked List.
+   An open gap is marked, not alarmed: danger only at the edge. */
+.focus-settings-gaps {
+  grid-column: 1 / -1;
+  padding: 16px 20px 20px;
+  border-top: 1px solid var(--ink-line);
+}
+.gap-open-count {
+  margin-left: 6px; padding: 0 6px; border-radius: 999px;
+  text-transform: none; letter-spacing: 0;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--page));
+}
+.gap-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.gap-row {
+  padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--ink-line);
+  background: color-mix(in srgb, var(--accent) 3%, var(--page-2));
+}
+.gap-row.open {
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--page-2));
+}
 .focus-preset {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent;
