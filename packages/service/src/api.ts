@@ -56,6 +56,7 @@ import {
   serviceStatus,
   tailLogs,
 } from "./operations.js";
+import { isDungeonCommand, runDungeonCommand } from "./dungeon.js";
 
 /** Everything a route needs, passed in explicitly by `server.ts`. */
 export interface RequestContext {
@@ -71,6 +72,8 @@ export interface RequestContext {
   onChange?: ((paths: string[]) => void) | undefined;
   /** Told that a rescan ran, so the Reminder schedule can be recomputed from the fresh index. */
   onRescan?: (() => void) | undefined;
+  /** Pushes an event to every socket; the Dungeon announces its state through it. */
+  publish?: ((type: string, payload: unknown) => void) | undefined;
   appDistDirectory: string;
   /** The extensions connected over the socket, for `GET /api/extensions`. */
   extensions: ExtensionRegistry;
@@ -771,6 +774,28 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(result, { status: result.rewritten !== undefined ? 200 : 400 }, request, port);
     }
 
+
+    // The Dungeon: GET reads the state and Presets, POST /api/dungeon/<action>
+    // runs the same command the socket's `dungeon.<action>` does.
+    if (url.pathname === "/api/dungeon" || url.pathname.startsWith("/api/dungeon/")) {
+      const action = url.pathname === "/api/dungeon" ? "state" : url.pathname.slice("/api/dungeon/".length);
+      const type = `dungeon.${action}`;
+      const isRead = action === "state";
+      if (isDungeonCommand(type) && request.method === (isRead ? "GET" : "POST")) {
+        const body = isRead ? {} : await readBody<unknown>(request);
+        const payload =
+          typeof body === "object" && body !== null && !Array.isArray(body)
+            ? (body as Record<string, unknown>)
+            : {};
+        const dungeon = {
+          vault: context.vault,
+          database: context.database,
+          onChange: context.onChange,
+          publish: context.publish,
+        };
+        return sendJson(await runDungeonCommand(dungeon, type, payload), {}, request, port);
+      }
+    }
 
     if (url.pathname === "/api/backlinks") {
       const target = decodePath(url.searchParams.get("path") ?? "");

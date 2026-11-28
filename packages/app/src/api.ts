@@ -1,4 +1,6 @@
 import type {
+  DungeonOverview,
+  DungeonState,
   ExtensionConnection,
   GitStatus,
   InboxDestination,
@@ -111,6 +113,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 function withRealm(path: string, realm: string): string {
   const separator = path.includes("?") ? "&" : "?";
   return `${path}${separator}realm=${encodeURIComponent(realm)}`;
+}
+
+/** Every Dungeon action is a POST that answers with the new state. */
+function dungeonCommand(action: string, body: Record<string, unknown> = {}): Promise<DungeonState> {
+  return request<DungeonState>(`/api/dungeon/${action}`, { method: "POST", body: JSON.stringify(body) });
 }
 
 export const api = {
@@ -310,6 +317,27 @@ export const api = {
         method: "DELETE",
         body: JSON.stringify({ line: item.line, hash: item.hash }),
       }),
+  },
+
+  // The Dungeon. The Service keeps the clock; every call answers with the
+  // whole state, including the Service's `now`, so the panel counts down
+  // against the Service rather than this tab's throttled timers.
+  dungeon: {
+    state: () => request<DungeonOverview>("/api/dungeon"),
+    start: (input: { realm: string; preset: string | undefined; minutes: number }) =>
+      dungeonCommand("start", {
+        realm: input.realm,
+        minutes: input.minutes,
+        ...(input.preset === undefined ? {} : { preset: input.preset }),
+      }),
+    pause: () => dungeonCommand("pause"),
+    resume: () => dungeonCommand("resume"),
+    extend: (minutes: number) => dungeonCommand("extend", { minutes }),
+    shorten: (minutes: number, phrase: string | undefined) =>
+      dungeonCommand("shorten", { minutes, ...(phrase === undefined ? {} : { phrase }) }),
+    end: (phrase: string | undefined) =>
+      dungeonCommand("end", phrase === undefined ? {} : { phrase }),
+    dismiss: () => dungeonCommand("dismiss"),
   },
 
   // Git
