@@ -28,6 +28,11 @@ interface Entry {
   version: string;
   connectedAt: number;
   lastHeartbeatAt: number;
+  /**
+   * The last moment this browser reported a focused window, or its connection
+   * time if it has not reported one. It decides which browser a notice goes to.
+   */
+  lastActiveAt: number;
 }
 
 /** The connected extensions, keyed by socket id. */
@@ -54,24 +59,45 @@ const KNOWN_BROWSERS = new Set(["Chrome", "Edge", "Brave", "Opera", "Chromium"])
  * The browser name is reported by the extension and only displayed, never
  * trusted for a decision, so an unknown one is folded into "Chromium" rather
  * than refused.
+ *
+ * `focused` says whether one of the browser's windows had the OS focus when it
+ * sent the beat. The extension also sends an extra beat the moment a window
+ * gains focus, so switching browsers moves notices at once rather than at the
+ * next 20-second beat.
  */
 export function recordHeartbeat(
   registry: ExtensionRegistry,
   connectionId: string,
-  report: { browser: string; version: string },
+  report: { browser: string; version: string; focused?: boolean | undefined },
   now: number,
 ): boolean {
   const browser = KNOWN_BROWSERS.has(report.browser) ? report.browser : "Chromium";
   const version = report.version.slice(0, 32);
   const existing = registry.connections.get(connectionId);
   const fresh = existing === undefined || now - existing.lastHeartbeatAt > registry.staleAfterMs;
+  const connectedAt = existing && !fresh ? existing.connectedAt : now;
+  const lastActiveAt = existing && !fresh ? existing.lastActiveAt : connectedAt;
   registry.connections.set(connectionId, {
     browser,
     version,
-    connectedAt: existing && !fresh ? existing.connectedAt : now,
+    connectedAt,
     lastHeartbeatAt: now,
+    lastActiveAt: report.focused === true ? now : lastActiveAt,
   });
   return fresh;
+}
+
+/**
+ * The extension sockets a notice may go to, best first: the browser the user
+ * was in most recently, then the rest by the same measure (Stage 2 spec,
+ * story 64). Only connections with a recent heartbeat count. A tie goes to
+ * the one heard from last, which is the likelier to be awake.
+ */
+export function noticeRecipients(registry: ExtensionRegistry, now: number): string[] {
+  return [...registry.connections.entries()]
+    .filter(([, entry]) => now - entry.lastHeartbeatAt <= registry.staleAfterMs)
+    .sort(([, a], [, b]) => b.lastActiveAt - a.lastActiveAt || b.lastHeartbeatAt - a.lastHeartbeatAt)
+    .map(([id]) => id);
 }
 
 /** Drops a closed socket. Returns whether it was counted as connected. */

@@ -1,4 +1,15 @@
-import type { ProtocolEnvelope, ProtocolError, ServiceState } from "@ascend/shared";
+import {
+  APP_PRESENCE,
+  dungeonEndedNotice,
+  NOTICE_ACK,
+  type Notice,
+  type ProtocolEnvelope,
+  type ProtocolError,
+  reminderNotice,
+  type ReminderFired,
+  type ServiceState,
+  type SessionRecord,
+} from "@ascend/shared";
 import { queryRealms } from "./indexer.js";
 import {
   connectedExtensions,
@@ -21,7 +32,14 @@ import {
   tailLogs,
   type TaskTarget,
 } from "./operations.js";
-import { DUNGEON_COMMANDS, type DungeonContext, isDungeonCommand, runDungeonCommand } from "./dungeon.js";
+import {
+  DUNGEON_COMMANDS,
+  DUNGEON_EVENTS,
+  type DungeonContext,
+  isDungeonCommand,
+  runDungeonCommand,
+} from "./dungeon.js";
+import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
 
 /**
@@ -65,6 +83,8 @@ export const COMMANDS = [
   "logs.tail",
   "extension.heartbeat",
   "reminder.list",
+  NOTICE_ACK,
+  APP_PRESENCE,
   ...DUNGEON_COMMANDS,
   ...PRESET_COMMANDS,
 ] as const;
@@ -84,6 +104,12 @@ export const EVENTS = {
    * `ReminderFired`; the app shows it as a toast.
    */
   reminderFired: "reminder.fired",
+  /**
+   * A notice was raised: a Reminder fired, or a Dungeon ended on its own. The
+   * payload is a `Notice`, and every app tab toasts it. The browser
+   * notification goes separately, to one extension only (see `notices.ts`).
+   */
+  noticeRaised: "notice.raised",
 } as const;
 
 // ---------------------------------------------------------------- event log
@@ -176,6 +202,8 @@ export interface ProtocolContext extends OperationContext {
   snapshot: () => ServiceState;
   /** Which browsers have a connected extension, fed by `extension.heartbeat`. */
   extensions: ExtensionRegistry;
+  /** Single-recipient notice delivery. Without it, acks and presence are accepted and ignored. */
+  notices?: NoticeDispatcher | undefined;
   now?: (() => number) | undefined;
 }
 
@@ -309,6 +337,10 @@ async function runCommand(
     // a client can show what will ring without re-parsing the Daily Note.
     case "reminder.list":
       return { reminders: listReminders(context.database, (context.now ?? Date.now)()) };
+    case NOTICE_ACK:
+      return noticeAck(context, payload, connection);
+    case APP_PRESENCE:
+      return appPresence(context, payload, connection);
     default:
       if (isDungeonCommand(type)) return runDungeonCommand(dungeonContext(context), type, payload);
       if (isPresetCommand(type)) return runPresetCommand(context, type, payload);
@@ -366,13 +398,53 @@ function heartbeat(
   const report = {
     browser: requireString(payload, "browser"),
     version: optionalString(payload, "version") ?? "",
+    focused: optionalBoolean(payload, "focused"),
   };
   if (recordHeartbeat(context.extensions, connection.id, report, now)) {
     publishEvent(context.events, EVENTS.extensionsChanged, {
       extensions: connectedExtensions(context.extensions, now),
     });
+    // A browser that has just connected can take what no other browser did.
+    if (context.notices) deliverPending(context.notices);
   }
   return { ok: true, staleAfterMs: context.extensions.staleAfterMs };
+}
+
+/**
+ * `notice.ack { id }`: the extension showed a notice. Only the extension may
+ * send one, because an app tab acknowledging would silence the browser
+ * notification for a notice that no browser showed.
+ */
+function noticeAck(
+  context: ProtocolContext,
+  payload: Payload,
+  connection: SocketConnection | undefined,
+): { ok: true; delivered: boolean } {
+  if (connection?.client !== "extension") {
+    throw new OperationError(ErrorCodes.forbidden, "Only the extension acknowledges notices");
+  }
+  const id = requireString(payload, "id");
+  const browser = context.extensions.connections.get(connection.id)?.browser ?? "extension";
+  return { ok: true, delivered: context.notices ? acknowledgeNotice(context.notices, id, browser) : false };
+}
+
+/**
+ * `app.presence { looking }`: whether the user is looking at this app tab,
+ * which the tab reports whenever its visibility or focus changes. Only an app
+ * socket may send one.
+ */
+function appPresence(
+  context: ProtocolContext,
+  payload: Payload,
+  connection: SocketConnection | undefined,
+): { ok: true } {
+  if (connection?.client !== "app") {
+    throw new OperationError(ErrorCodes.forbidden, "Only the app reports presence");
+  }
+  const looking = optionalBoolean(payload, "looking");
+  if (looking === undefined) throw invalid('"looking" must be a boolean');
+  if (context.notices) reportPresence(context.notices, connection.id, looking);
+  return { ok: true };
 }
 
 /**
@@ -463,6 +535,30 @@ export async function handleMessage(
   const reply = execute(context, id, type, payload, connection);
   context.dedup.entries.set(id, { expiresAt: now + context.dedup.ttlMs, reply });
   return reply;
+}
+
+// ---------------------------------------------------------------- notices
+
+/**
+ * The notice an event raises, if any: a fired Reminder always, and a written
+ * Session when its run ended on its own. Deciding from the event log means
+ * every path that fires a Reminder or ends a Dungeon (the timer, a restart,
+ * either transport) notifies through this one place.
+ */
+export function noticeForEvent(event: ProtocolEnvelope, now: number): Notice | undefined {
+  if (event.type === EVENTS.reminderFired) return reminderNotice(event.payload as ReminderFired);
+  if (event.type === DUNGEON_EVENTS.sessionWritten) {
+    return dungeonEndedNotice(event.payload as SessionRecord, now);
+  }
+  return undefined;
+}
+
+/** Raises a notice for every event published to `log` that calls for one. */
+export function watchForNotices(log: EventLog, dispatcher: NoticeDispatcher): void {
+  log.listeners.add((event) => {
+    const notice = noticeForEvent(event, dispatcher.context.clock.now());
+    if (notice) raiseNotice(dispatcher, notice);
+  });
 }
 
 // --------------------------------------------------------------- observing

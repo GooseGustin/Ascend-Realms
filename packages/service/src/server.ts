@@ -20,6 +20,7 @@ import { sweepReviewed } from "./inbox.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
 import * as git from "./git.js";
 import { createReminderSchedule, recomputeReminders, stopReminders } from "./reminders.js";
+import { connectionClosed, createNoticeDispatcher, stopNotices } from "./notices.js";
 import * as trash from "./trash.js";
 import { createAuthState } from "./auth.js";
 import { type DungeonContext, recordHeartbeat, recoverDungeon, tickDungeon } from "./dungeon.js";
@@ -40,6 +41,7 @@ import {
   type ProtocolContext,
   publishEvent,
   publishObservation,
+  watchForNotices,
 } from "./protocol.js";
 
 /** The topic every socket subscribes to for pushed events. */
@@ -142,13 +144,37 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const dedup = createDedupCache();
   const extensions = createExtensionRegistry();
   let server: Bun.Server<SocketConnection> | undefined;
-  const sockets = new Set<Bun.ServerWebSocket<SocketConnection>>();
+  const sockets = new Map<string, Bun.ServerWebSocket<SocketConnection>>();
   // Every event goes to every open socket. Sockets subscribe on open, so one
   // that is connected while an event fires receives it live; one that was not
   // asks for it with hello { since } when it reconnects.
   events.listeners.add((event) => {
     server?.publish(EVENTS_TOPIC, JSON.stringify(event));
   });
+  // A Reminder firing or a Dungeon ending raises a notice: a toast in every
+  // app tab, and one browser notification through one extension. Undelivered
+  // notices from before a restart are in SQLite and go to the first browser
+  // that connects.
+  const notices = createNoticeDispatcher({
+    database: database.database,
+    clock: {
+      now: Date.now,
+      setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
+      clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+    extensions,
+    send: (connectionId, envelope) => {
+      const socket = sockets.get(connectionId);
+      if (!socket) return false;
+      // 0 means dropped; a negative count is queued behind backpressure, which
+      // still arrives.
+      return socket.send(JSON.stringify(envelope)) !== 0;
+    },
+    broadcast: (notice) => {
+      publishEvent(events, EVENTS.noticeRaised, notice);
+    },
+  });
+  watchForNotices(events, notices);
   // The Service's own clock drives Reminders; the app only displays them. The
   // schedule is recomputed from the index after anything that can change it,
   // which is how a completed or deleted Task cancels its Reminder.
@@ -294,6 +320,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     clearInterval(commitTimer);
     clearInterval(purgeTimer);
     stopReminders(reminders);
+    stopNotices(notices);
     clearInterval(dungeonClock);
     // A restart after this reads the heartbeat to decide where a run that
     // overran the downtime really ended.
@@ -309,7 +336,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
 
     // Open sockets keep a graceful stop waiting for ever, so they are closed
     // first. Clients reconnect and catch up with hello { since }.
-    for (const socket of sockets) socket.close(1001, "Service stopping");
+    for (const socket of sockets.values()) socket.close(1001, "Service stopping");
     sockets.clear();
     if (server) await server.stop(false);
     database.close();
@@ -364,6 +391,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     describe: () => ({ vault, environment, port: server?.port ?? 0 }),
     snapshot: () => serviceState({ vault, database: database.database }, statusInputs()),
     extensions,
+    notices,
   };
 
   try {
@@ -390,11 +418,12 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
       },
       websocket: {
         open(ws) {
-          sockets.add(ws);
+          sockets.set(ws.data.id, ws);
           ws.subscribe(EVENTS_TOPIC);
         },
         close(ws) {
-          sockets.delete(ws);
+          sockets.delete(ws.data.id);
+          connectionClosed(notices, ws.data.id);
           // An extension going away is news to the app, just as its arrival was.
           if (forgetConnection(extensions, ws.data.id, Date.now())) {
             publishEvent(events, EVENTS.extensionsChanged, {
