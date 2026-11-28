@@ -1,7 +1,8 @@
 import type { ServiceConfig } from "@ascend/shared";
+import { EXTENSION_ID, EXTENSION_ORIGIN, NATIVE_HOST_NAME } from "@ascend/shared";
 import { homedir } from "node:os";
 import path from "node:path";
-import { mkdir, writeFile, chmod, copyFile } from "node:fs/promises";
+import { access, mkdir, writeFile, chmod } from "node:fs/promises";
 import { clearLock, isProcessRunning, readLock, readToken, startService } from "./internal.js";
 import { getConfigDir, getEnvironment, readConfig, writeConfig } from "./config.js";
 import { bootstrapVault } from "./vault.js";
@@ -75,7 +76,7 @@ Usage:
   ascend status                Show Service status
   ascend config get <key>      Read one configuration value
   ascend config set <key> <v>  Write one configuration value
-  ascend native-host           Install the Chrome Native Messaging host manifest
+  ascend native-host           Register (or re-register) the extension's native messaging host
 
 Options:
   --vault <path>               Use or create this vault
@@ -128,127 +129,186 @@ async function killProcess(pid: number): Promise<void> {
   }
 }
 
-// The extension does not exist until Stage 2, so there is no ID to default to.
-// A fabricated one would install a manifest that silently matches nothing.
-function requireExtensionId(): string {
-  const extensionId = process.env.ASCEND_EXTENSION_ID;
-  if (!extensionId || !/^[a-p]{32}$/.test(extensionId)) {
-    throw new Error(
-      "Set ASCEND_EXTENSION_ID to the extension's 32-character ID before installing the native host.",
-    );
-  }
-  return extensionId;
+/**
+ * Where browsers look for a native messaging host (ADR-0019). On Windows,
+ * Chrome and Edge read a registry key whose default value is the manifest's
+ * path and never scan a directory; on macOS and Linux they scan a per-browser
+ * directory for `<name>.json`. Firefox is out of scope until Stage 3, and its
+ * manifest format differs (`allowed_extensions`, not `allowed_origins`).
+ */
+export interface NativeHostTargets {
+  /** Directories the browser scans for `<name>.json` (macOS, Linux). */
+  directories: string[];
+  /** Registry keys under HKCU whose default value names the manifest (Windows). */
+  registryKeys: string[];
 }
 
-function nativeMessagingHostDirectories(): string[] {
+function defaultNativeHostTargets(): NativeHostTargets {
   const home = homedir();
-  const appData = process.env.APPDATA ?? path.join(home, "AppData", "Roaming");
   if (process.platform === "win32") {
-    return [
-      path.join(appData, "Google", "Chrome", "NativeMessagingHosts"),
-      path.join(appData, "Microsoft", "Edge", "User Data", "NativeMessagingHosts"),
-      path.join(appData, "Mozilla", "Firefox", "NativeMessagingHosts"),
-    ];
+    return {
+      directories: [],
+      registryKeys: [
+        `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NATIVE_HOST_NAME}`,
+        `HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\${NATIVE_HOST_NAME}`,
+      ],
+    };
   }
   if (process.platform === "darwin") {
-    return [
-      path.join(home, "Library", "Application Support", "Google", "Chrome", "NativeMessagingHosts"),
-      path.join(home, "Library", "Application Support", "Microsoft Edge", "NativeMessagingHosts"),
-      path.join(home, "Library", "Application Support", "Firefox", "NativeMessagingHosts"),
-    ];
+    const support = path.join(home, "Library", "Application Support");
+    return {
+      directories: [
+        path.join(support, "Google", "Chrome", "NativeMessagingHosts"),
+        path.join(support, "Microsoft Edge", "NativeMessagingHosts"),
+        path.join(support, "Chromium", "NativeMessagingHosts"),
+      ],
+      registryKeys: [],
+    };
   }
-  return [
-    path.join(home, ".config", "google-chrome", "NativeMessagingHosts"),
-    path.join(home, ".config", "microsoft-edge", "NativeMessagingHosts"),
-    path.join(home, ".mozilla", "native-messaging-hosts"),
-  ];
+  return {
+    directories: [
+      path.join(home, ".config", "google-chrome", "NativeMessagingHosts"),
+      path.join(home, ".config", "microsoft-edge", "NativeMessagingHosts"),
+      path.join(home, ".config", "chromium", "NativeMessagingHosts"),
+    ],
+    registryKeys: [],
+  };
+}
+
+/** Sets a registry key's default value. A function so tests can record calls instead. */
+export type RegistryWriter = (key: string, value: string) => Promise<void>;
+
+const writeRegistryDefault: RegistryWriter = async (key, value) => {
+  const child = Bun.spawn(["reg", "add", key, "/ve", "/t", "REG_SZ", "/d", value, "/f"], {
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  if ((await child.exited) !== 0) {
+    throw new Error(`reg add failed: ${(await new Response(child.stderr).text()).trim()}`);
+  }
+};
+
+const MANIFEST_FILE = `${NATIVE_HOST_NAME}.json`;
+
+/** The host manifest's path for a config directory; its presence means "installed". */
+export function nativeHostManifestPath(configDir: string): string {
+  return path.join(configDir, "native-host", MANIFEST_FILE);
 }
 
 /**
- * Every browser looks the host up by filename: `<name>.json` in its
- * NativeMessagingHosts directory, where `name` is the manifest's own `name`
- * field. A file called `manifest.json` is never found.
- */
-const HOST_NAME = "ascend-realms-native-host";
-const MANIFEST_FILE = `${HOST_NAME}.json`;
-
-async function installNativeHostIntoDirectory(
-  sourceDir: string,
-  targetDir: string,
-  executable: string,
-  manifest: Record<string, unknown>,
-): Promise<void> {
-  if (path.resolve(sourceDir) === path.resolve(targetDir)) return;
-  await mkdir(targetDir, { recursive: true });
-  for (const file of [executable, "native-host.ts"]) {
-    await copyFile(path.join(sourceDir, file), path.join(targetDir, file));
-  }
-  if (process.platform !== "win32") {
-    await chmod(path.join(targetDir, executable), 0o755);
-  }
-  await writeFile(
-    path.join(targetDir, MANIFEST_FILE),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
-}
-
-/**
- * `targets` exists so a test can install into a temporary directory. Production
- * never passes it; the alternative was mocking `node:fs/promises`, and Bun's
- * module mocks are process-global and permanent, which broke every other test
- * file in the same run.
+ * Installs the native messaging host for the extension's fixed ID, and
+ * reinstalls it over whatever is there when run again.
+ *
+ * The host is bundled into one script, `native-host.js`, because it imports
+ * from the rest of the Service; copying `native-host.ts` alone once installed a
+ * host that crashed on its first import. The launcher names this `bun` by its
+ * absolute path, because a browser starts the host with its own environment,
+ * where `bun` may not be on PATH. The manifest's `path` is absolute too: macOS
+ * and Linux require it, and the per-browser copies sit far from the launcher.
+ *
+ * `targets` and `registry` exist so a test can install into a temporary
+ * directory and record registry writes; a test must never write into the
+ * developer's own browser profile or registry.
  */
 export async function installNativeHost(
   configDir: string,
-  targets: string[] = nativeMessagingHostDirectories(),
-): Promise<void> {
-  const extensionId = requireExtensionId();
+  targets: NativeHostTargets = defaultNativeHostTargets(),
+  registry: RegistryWriter = writeRegistryDefault,
+): Promise<string> {
   const hostDir = path.join(configDir, "native-host");
   await mkdir(hostDir, { recursive: true });
-  const executable = process.platform === "win32" ? "native-host.cmd" : "native-host.sh";
-  await copyFile(path.join(import.meta.dirname, "..", executable), path.join(hostDir, executable));
-  // The launcher scripts live at the package root; the host itself lives in src/
-  // beside this file. Copying both from ".." installed a .cmd next to nothing.
-  await copyFile(
-    path.join(import.meta.dirname, "native-host.ts"),
-    path.join(hostDir, "native-host.ts"),
+
+  // `bun build` in a child process rather than `Bun.build()` in this one: on
+  // Windows a second in-process build fails with "Unexpected reading file" on
+  // a module the first build already read.
+  const build = Bun.spawn(
+    [
+      process.execPath,
+      "build",
+      path.join(import.meta.dirname, "native-host.ts"),
+      "--target=bun",
+      `--outfile=${path.join(hostDir, "native-host.js")}`,
+    ],
+    { stdout: "ignore", stderr: "pipe" },
   );
-  if (process.platform !== "win32") {
-    await chmod(path.join(hostDir, executable), 0o755);
+  if ((await build.exited) !== 0) {
+    throw new Error(`Unable to bundle the native host: ${(await new Response(build.stderr).text()).trim()}`);
   }
+
+  const windows = process.platform === "win32";
+  const launcher = path.join(hostDir, windows ? "native-host.cmd" : "native-host.sh");
+  // `@echo off` matters: anything cmd echoes lands on stdout, which belongs to
+  // the native messaging frames.
+  await writeFile(
+    launcher,
+    windows
+      ? `@echo off\r\n"${process.execPath}" "%~dp0native-host.js" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/native-host.js" "$@"\n`,
+    "utf8",
+  );
+  if (!windows) await chmod(launcher, 0o755);
+
   const manifest = {
-    name: HOST_NAME,
+    name: NATIVE_HOST_NAME,
     description: "Ascend Realms Service discovery",
     type: "stdio",
-    path: executable,
-    max_message_size: "4194304b",
-    allowed_extensions: [extensionId],
+    path: launcher,
+    // Chromium wants the origin with its trailing slash.
+    allowed_origins: [`${EXTENSION_ORIGIN}/`],
   };
-  const manifestPath = path.join(hostDir, MANIFEST_FILE);
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
+  const manifestPath = nativeHostManifestPath(configDir);
+  await writeFile(manifestPath, manifestText, "utf8");
 
   const installed: string[] = [];
   const failures: string[] = [];
-  for (const targetDir of targets) {
+  for (const directory of targets.directories) {
     try {
-      await installNativeHostIntoDirectory(hostDir, targetDir, executable, manifest);
-      installed.push(targetDir);
+      await mkdir(directory, { recursive: true });
+      await writeFile(path.join(directory, MANIFEST_FILE), manifestText, "utf8");
+      installed.push(path.join(directory, MANIFEST_FILE));
     } catch (error) {
-      failures.push(`${targetDir}: ${error instanceof Error ? error.message : String(error)}`);
+      failures.push(`${directory}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-
-  if (!installed.length) {
-    throw new Error(`Unable to install native host. ${failures.join("; ")}`);
+  for (const key of targets.registryKeys) {
+    try {
+      await registry(key, manifestPath);
+      installed.push(key);
+    } catch (error) {
+      failures.push(`${key}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (!installed.length && (targets.directories.length || targets.registryKeys.length)) {
+    throw new Error(`Unable to register the native host. ${failures.join("; ")}`);
   }
 
-  console.log(`Native host installed for ${installed.length} browser directory(ies)`);
-  for (const targetDir of installed) {
-    console.log(`  ${path.join(targetDir, MANIFEST_FILE)}`);
+  console.log(`Native host registered for extension ${EXTENSION_ID}`);
+  for (const place of installed) console.log(`  ${place}`);
+  for (const failure of failures) console.log(`  failed: ${failure}`);
+  console.log(`Host manifest: ${manifestPath}`);
+  return manifestPath;
+}
+
+/**
+ * The first run registers the native host (ADR-0019), so the extension finds
+ * the Service without the user knowing a host exists. Later runs leave it
+ * alone; `ascend native-host` re-registers on request. A failure here must not
+ * stop the Service, which is useful without the extension.
+ */
+async function ensureNativeHost(configDir: string): Promise<void> {
+  try {
+    await access(nativeHostManifestPath(configDir));
+  } catch {
+    try {
+      await installNativeHost(configDir);
+    } catch (error) {
+      console.error(
+        `Native host not registered (${error instanceof Error ? error.message : String(error)}). ` +
+          "Run `ascend native-host` to retry.",
+      );
+    }
   }
-  console.log(`Host bundle: ${manifestPath}`);
-  console.log(`Extension ID: ${extensionId}`);
 }
 
 async function foreground(parsed: ParsedArgs): Promise<void> {
@@ -260,6 +320,7 @@ async function foreground(parsed: ParsedArgs): Promise<void> {
   const resolved = path.resolve(vault);
   if (!parsed.noBootstrap) await bootstrapVault(resolved, environment);
   await writeConfig(configDir, { ...config, environment, vault: resolved });
+  await ensureNativeHost(configDir);
   const service = await startService({ configDir, environment, vault: resolved, bootstrap: false });
   console.log(`Ascend Service listening on http://127.0.0.1:${service.server.port}`);
   console.log(`Vault: ${service.vault}`);

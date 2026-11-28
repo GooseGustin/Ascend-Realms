@@ -51,7 +51,7 @@ The extension synchronises blocking rules on every connection or reconnection by
 
 ## 3. Security
 
-Native messaging is the Service-discovery mechanism. The OS-mediated native host returns `{ port, token }`; there is no fixed port, port scan, or extension-readable discovery file. The CLI installs the host manifest and updates it when an extension reinstall changes its ID.
+Native messaging is the Service-discovery mechanism. The OS-mediated native host returns `{ port, token }`; there is no fixed port, port scan, or extension-readable discovery file. The `token` is a one-time handshake token the host mints with the CLI credential, which never leaves the host; the WebSocket upgrade spends it, so every connection rediscovers. The extension ID is fixed by the manifest `key` (`EXTENSION_ID` in `@ascend/shared`), so a reinstall keeps it. The CLI registers the host on first run and again with `ascend native-host`. The extension's origin must also present that token on the upgrade; any other `chrome-extension://` origin is refused.
 
 All HTTP and WebSocket routes pass through the same authentication middleware. The Service issues a one-time-use token for the initial app-tab handshake. The first authenticated request exchanges that token for a loopback-bound `HttpOnly`, `SameSite=Strict` session cookie. The token never appears in a URL that survives navigation.
 

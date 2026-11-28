@@ -1,5 +1,11 @@
 import type { ProtocolEnvelope, ProtocolError, ServiceState } from "@ascend/shared";
 import { queryRealms } from "./indexer.js";
+import {
+  connectedExtensions,
+  type ExtensionRegistry,
+  recordHeartbeat,
+  type SocketConnection,
+} from "./extensions.js";
 import { readNote } from "./vault.js";
 import {
   commitTaskToDaily,
@@ -37,6 +43,8 @@ export const ErrorCodes = {
   invalidPayload: "invalid_payload",
   notFound: "not_found",
   operationFailed: "operation_failed",
+  /** The command is not open to this kind of client, e.g. a heartbeat from the app. */
+  forbidden: "forbidden",
 } as const;
 
 /** Every command the socket accepts, besides `hello`. */
@@ -52,6 +60,7 @@ export const COMMANDS = [
   "realm.create",
   "project.create",
   "logs.tail",
+  "extension.heartbeat",
 ] as const;
 
 /** Events the Service pushes. */
@@ -62,6 +71,8 @@ export const EVENTS = {
   gitStateChanged: "git.state.changed",
   /** The local date moved past midnight, so today's Daily Note is a new file. */
   dailyRollover: "daily.rollover",
+  /** A browser's extension connected or went away; the payload is the full list. */
+  extensionsChanged: "extensions.changed",
 } as const;
 
 // ---------------------------------------------------------------- event log
@@ -152,6 +163,8 @@ export interface ProtocolContext extends OperationContext {
   describe: () => { vault: string; environment: string; port: number };
   /** A full state snapshot, for a client whose missed events are gone. */
   snapshot: () => ServiceState;
+  /** Which browsers have a connected extension, fed by `extension.heartbeat`. */
+  extensions: ExtensionRegistry;
   now?: (() => number) | undefined;
 }
 
@@ -208,7 +221,12 @@ function taskTarget(payload: Payload): TaskTarget {
 }
 
 /** Runs one command and returns its response payload. Throws on failure. */
-async function runCommand(context: ProtocolContext, type: string, payload: Payload): Promise<unknown> {
+async function runCommand(
+  context: ProtocolContext,
+  type: string,
+  payload: Payload,
+  connection: SocketConnection | undefined,
+): Promise<unknown> {
   switch (type) {
     case "note.read":
       return readNote(context.vault, requireString(payload, "path"));
@@ -263,6 +281,8 @@ async function runCommand(context: ProtocolContext, type: string, payload: Paylo
       );
     case "logs.tail":
       return tailLogs(context.logger, optionalNumber(payload, "lines"));
+    case "extension.heartbeat":
+      return heartbeat(context, payload, connection);
     default:
       throw new OperationError(ErrorCodes.unknownCommand, `Unknown command "${type}"`);
   }
@@ -290,13 +310,41 @@ async function execute(
   id: string,
   type: string,
   payload: Payload,
+  connection: SocketConnection | undefined,
 ): Promise<ProtocolEnvelope[]> {
   try {
-    const result = await runCommand(context, type, payload);
+    const result = await runCommand(context, type, payload, connection);
     return [{ v: 1, id, kind: "response", type, payload: result }];
   } catch (error) {
     return [errorEnvelope(id, type, toProtocolError(error))];
   }
+}
+
+/**
+ * `extension.heartbeat { browser, version }`. Only a socket the upgrade marked
+ * as the extension's may send one: the app reporting itself as a browser
+ * extension would make the indicator lie. The first beat on a socket tells
+ * every client, so the app learns of a new browser without polling for it.
+ */
+function heartbeat(
+  context: ProtocolContext,
+  payload: Payload,
+  connection: SocketConnection | undefined,
+): { ok: true; staleAfterMs: number } {
+  if (connection?.client !== "extension") {
+    throw new OperationError(ErrorCodes.forbidden, "Only the extension sends heartbeats");
+  }
+  const now = (context.now ?? Date.now)();
+  const report = {
+    browser: requireString(payload, "browser"),
+    version: optionalString(payload, "version") ?? "",
+  };
+  if (recordHeartbeat(context.extensions, connection.id, report, now)) {
+    publishEvent(context.events, EVENTS.extensionsChanged, {
+      extensions: connectedExtensions(context.extensions, now),
+    });
+  }
+  return { ok: true, staleAfterMs: context.extensions.staleAfterMs };
 }
 
 /**
@@ -325,8 +373,16 @@ function hello(context: ProtocolContext, id: string, payload: Payload): Protocol
  * that socket, in order. It never throws: every failure becomes an `error`
  * envelope with a stable code, because a socket handler that throws drops the
  * reply and leaves the client waiting forever.
+ *
+ * `connection` is the socket the message arrived on, as the upgrade classified
+ * it. Commands that depend on who is asking, such as the heartbeat, read it;
+ * without one, the caller counts as nobody in particular.
  */
-export async function handleMessage(context: ProtocolContext, raw: string): Promise<ProtocolEnvelope[]> {
+export async function handleMessage(
+  context: ProtocolContext,
+  raw: string,
+  connection?: SocketConnection,
+): Promise<ProtocolEnvelope[]> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -376,7 +432,7 @@ export async function handleMessage(context: ProtocolContext, raw: string): Prom
   pruneDedup(context.dedup, now);
   const seen = context.dedup.entries.get(id);
   if (seen) return seen.reply;
-  const reply = execute(context, id, type, payload);
+  const reply = execute(context, id, type, payload, connection);
   context.dedup.entries.set(id, { expiresAt: now + context.dedup.ttlMs, reply });
   return reply;
 }

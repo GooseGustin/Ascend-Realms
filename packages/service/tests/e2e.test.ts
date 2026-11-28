@@ -8,6 +8,7 @@
  * shipped. The assertions read the files, not the index, because the note is
  * truth and the index is only a cache of it.
  */
+import { createExtensionRegistry } from "../src/extensions.js";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -50,6 +51,7 @@ function context() {
     auth: createAuthState("e2e-token"),
     startedAt: Date.now(),
     appDistDirectory: path.join(vault, "dist"),
+    extensions: createExtensionRegistry(),
     getPort: () => PORT,
     stop: async () => {},
   };

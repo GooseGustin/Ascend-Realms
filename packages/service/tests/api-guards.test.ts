@@ -3,6 +3,7 @@
  * it asked: overwrite a note on create, land a task in a Realm that does not
  * exist, or leave the index pointing at a path a rename had just vacated.
  */
+import { createExtensionRegistry } from "../src/extensions.js";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -51,6 +52,7 @@ function call(method: string, route: string, body?: unknown): Promise<Response> 
       auth: createAuthState("guards-token"),
       startedAt: Date.now(),
       appDistDirectory: path.join(vault, "dist"),
+      extensions: createExtensionRegistry(),
       getPort: () => PORT,
       stop: async () => {},
     },
