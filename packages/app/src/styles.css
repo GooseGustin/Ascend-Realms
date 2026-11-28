@@ -295,6 +295,16 @@ button, input, textarea { font: inherit; color: inherit; }
 .git-indicator.dirty { color: var(--accent); }
 .git-indicator.off { opacity: .6; }
 
+/* Which browsers have the extension connected. Same pill as git, never louder. */
+.extension-indicator {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; letter-spacing: .01em;
+  border: 1px solid var(--ink-line); background: var(--page-2); color: var(--ink-dim);
+}
+.extension-indicator.connected { color: color-mix(in srgb, var(--accent) 70%, var(--ink-dim)); }
+.extension-indicator.off { opacity: .6; }
+
 /* Untriaged captures. Reads as a count, not a notification. */
 .inbox-count {
   display: inline-flex; align-items: center; justify-content: center;

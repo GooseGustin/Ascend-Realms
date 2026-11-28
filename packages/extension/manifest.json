@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Ascend Realms",
+  "description": "Connects your browser to the Ascend Service on this machine.",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsEKzoSy9ffLBIPYIcSvmwy6kLyl0CqegNjTkk+U91o7cDMe4wVW8PCcE9yb8p47WRaAtSL6RrcNC+NJiIFG7jFdi0nHTPb0wvxbc540xpp+chSRiapWkV85ncEw8ndceo68qsaleA3sT6lpN0UyQAjeFp5+x/8Fa5aNBfFw+HHEa4WxKPHo28QLvxknGIfMZ3GnPVQf/Aru/ieYLPdhn4//F29oYRPR8eVfuxOLRfyIjdjRDfJt14JqtTcbPCf9iLGnuaddelCPgHivZDGPWr4eDb7L43MTjUlDqgHWC1IIe/vRgjWbfOUoSROca+j7k1Z3olzWWaAWCU4ZPxbxnjQIDAQAB",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["nativeMessaging", "alarms"]
+}

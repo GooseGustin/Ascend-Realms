@@ -1,0 +1,180 @@
+import { describe, expect, test } from "bun:test";
+import { HEARTBEAT_INTERVAL_MS, NATIVE_DISCOVER_RESPONSE } from "@ascend/shared";
+import {
+  backoffDelay,
+  createConnection,
+  parseDiscovery,
+  socketUrl,
+  type SocketHandlers,
+} from "../src/connection";
+
+// A hand-run clock and fake browser: timers fire only when the test says so,
+// and every socket the connection opens is recorded with what it sent.
+
+interface FakeSocket {
+  url: string;
+  sent: Array<{ type: string; payload: unknown; kind: string }>;
+  handlers: SocketHandlers;
+  closed: boolean;
+}
+
+function harness(replies: unknown[]) {
+  let now = 0;
+  let nextHandle = 0;
+  const timers = new Map<number, { at: number; callback: () => void }>();
+  const sockets: FakeSocket[] = [];
+  let discoveries = 0;
+
+  const connection = createConnection({
+    discover: async () => {
+      discoveries += 1;
+      const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
+      return reply;
+    },
+    openSocket: (url, handlers) => {
+      const socket: FakeSocket = { url, sent: [], handlers, closed: false };
+      sockets.push(socket);
+      return {
+        send: (data) => socket.sent.push(JSON.parse(data)),
+        close: () => {
+          socket.closed = true;
+        },
+      };
+    },
+    setTimer: (callback, ms) => {
+      nextHandle += 1;
+      timers.set(nextHandle, { at: now + ms, callback });
+      return nextHandle;
+    },
+    clearTimer: (handle) => {
+      timers.delete(handle as number);
+    },
+    identity: { browser: "Edge", version: "0.1.0" },
+  });
+
+  /** Moves the clock, firing due timers in order, and lets promises settle. */
+  async function advance(ms: number): Promise<void> {
+    const until = now + ms;
+    for (;;) {
+      const due = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+      if (!due) break;
+      timers.delete(due[0]);
+      now = due[1].at;
+      due[1].callback();
+      await flush();
+    }
+    now = until;
+  }
+
+  return { connection, sockets, advance, discoveries: () => discoveries };
+}
+
+async function flush(): Promise<void> {
+  for (let index = 0; index < 5; index += 1) await Promise.resolve();
+}
+
+const discovery = (port: number, token: string) => ({ type: NATIVE_DISCOVER_RESPONSE, port, token }) as const;
+
+describe("parseDiscovery", () => {
+  test("accepts a well-formed reply and names the host's error otherwise", () => {
+    expect(parseDiscovery(discovery(4100, "t"))).toEqual(discovery(4100, "t"));
+    expect(parseDiscovery({ type: "error", error: "service_not_running" })).toEqual({ error: "service_not_running" });
+    expect(parseDiscovery({ type: NATIVE_DISCOVER_RESPONSE, port: 0, token: "t" })).toEqual({ error: "bad_reply" });
+    expect(parseDiscovery(undefined)).toEqual({ error: "no_reply" });
+  });
+
+  test("the socket URL is always loopback, with the token in the query", () => {
+    expect(socketUrl(discovery(4100, "a b"))).toBe("ws://127.0.0.1:4100/api/ws?token=a%20b");
+  });
+});
+
+describe("connection", () => {
+  test("discovers, opens the socket and heartbeats every 20 seconds", async () => {
+    const { connection, sockets, advance } = harness([discovery(4100, "one-time")]);
+
+    connection.ensureConnected();
+    await flush();
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]!.url).toBe("ws://127.0.0.1:4100/api/ws?token=one-time");
+
+    sockets[0]!.handlers.onOpen();
+    expect(connection.state()).toBe("open");
+    expect(sockets[0]!.sent).toHaveLength(1);
+    expect(sockets[0]!.sent[0]).toMatchObject({
+      v: 1,
+      kind: "command",
+      type: "extension.heartbeat",
+      payload: { browser: "Edge", version: "0.1.0" },
+    });
+
+    await advance(HEARTBEAT_INTERVAL_MS * 3);
+    expect(sockets[0]!.sent).toHaveLength(4);
+    // Every command carries its own id, so the Service's dedup never swallows a beat.
+    expect(new Set(sockets[0]!.sent.map((envelope) => (envelope as unknown as { id: string }).id)).size).toBe(4);
+  });
+
+  test("reconnects after a Service restart, rediscovering the new port and token", async () => {
+    const { connection, sockets, advance } = harness([discovery(4100, "first"), discovery(4200, "second")]);
+    connection.ensureConnected();
+    await flush();
+    sockets[0]!.handlers.onOpen();
+
+    sockets[0]!.handlers.onClose();
+    expect(connection.state()).toBe("waiting");
+    await advance(backoffDelay(0));
+
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.url).toBe("ws://127.0.0.1:4200/api/ws?token=second");
+    sockets[1]!.handlers.onOpen();
+    expect(connection.state()).toBe("open");
+    // The old socket's heartbeat stopped with it.
+    const before = sockets[0]!.sent.length;
+    await advance(HEARTBEAT_INTERVAL_MS * 2);
+    expect(sockets[0]!.sent).toHaveLength(before);
+  });
+
+  test("keeps retrying with backoff while the Service is down", async () => {
+    const down = { type: "error", error: "service_not_running" };
+    const { connection, sockets, advance, discoveries } = harness([down, down, down, discovery(4100, "t")]);
+
+    connection.ensureConnected();
+    await flush();
+    expect(connection.lastError()).toBe("service_not_running");
+    await advance(1_000);
+    await advance(2_000);
+    expect(discoveries()).toBe(3);
+    expect(sockets).toHaveLength(0);
+    await advance(5_000);
+
+    expect(discoveries()).toBe(4);
+    expect(sockets).toHaveLength(1);
+  });
+
+  test("a missing native host counts as a failure, not a crash", async () => {
+    const { connection, advance, sockets } = harness([new Error("Specified native messaging host not found."), discovery(4100, "t")]);
+    connection.ensureConnected();
+    await flush();
+    expect(connection.state()).toBe("waiting");
+    expect(connection.lastError()).toContain("native messaging host");
+    await advance(1_000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  test("ensureConnected is a no-op while connected, and cuts a wait short", async () => {
+    const down = { type: "error", error: "service_not_running" };
+    const { connection, sockets, discoveries } = harness([down, discovery(4100, "t")]);
+    connection.ensureConnected();
+    await flush();
+    expect(connection.state()).toBe("waiting");
+
+    // The alarm firing during a backoff wait tries at once.
+    connection.ensureConnected();
+    await flush();
+    expect(sockets).toHaveLength(1);
+    sockets[0]!.handlers.onOpen();
+    connection.ensureConnected();
+    await flush();
+    expect(discoveries()).toBe(2);
+  });
+});
