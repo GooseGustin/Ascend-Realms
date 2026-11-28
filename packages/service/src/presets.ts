@@ -3,7 +3,8 @@ import type { Preset } from "@ascend/shared";
 import { normaliseHost, PRESETS_PATH, presetBlocks } from "@ascend/shared";
 import { parseFrontmatter, renderScalarString, replaceFrontmatterEntry } from "./frontmatter.js";
 import { type OperationContext, OperationError, saveNoteAndIndex } from "./operations.js";
-import { resolveInside } from "./vault.js";
+import { reindexNote } from "./indexer.js";
+import { listRealms, resolveInside, writeFileAtomic } from "./vault.js";
 
 /**
  * Presets: the user-level focus rules in `Core/Presets.md` (ADR-0013,
@@ -235,25 +236,105 @@ export async function createPreset(context: OperationContext, input: unknown): P
   });
 }
 
+/** One `.realm.md` a rename rewrites: what it held, and what it will hold. */
+interface RealmEdit {
+  path: string;
+  before: string;
+  after: string;
+}
+
+/**
+ * The `.realm.md` files that name the Preset `from`, in `presets:` or
+ * `default-preset:`, each with only those keys rewritten to `to`. Read from
+ * disk, not the index, for the same reason Presets.md is. A Realm that does
+ * not name the Preset is not in the list and is never written.
+ */
+async function realmRenames(vault: string, from: string, to: string): Promise<RealmEdit[]> {
+  const edits: RealmEdit[] = [];
+  for (const realm of await listRealms(vault)) {
+    const relative = `${realm.path}/.realm.md`;
+    const before = await readFile(resolveInside(vault, relative), "utf8").catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (before === undefined) continue;
+    const frontmatter = parseFrontmatter(before).frontmatter;
+    let after = before;
+    const surfaced = frontmatter.presets;
+    if (Array.isArray(surfaced) && surfaced.includes(from)) {
+      after = replaceFrontmatterEntry(after, "presets", surfaced.map((item) => (item === from ? to : item)));
+    }
+    if (frontmatter["default-preset"] === from) {
+      after = replaceFrontmatterEntry(after, "default-preset", to);
+    }
+    if (after === before) continue;
+    // replaceFrontmatterEntry answers in `\n`; a Realm file written with
+    // `\r\n` keeps its own line endings, so only the renamed keys change.
+    if (before.includes("\r\n")) after = after.replace(/\n/g, "\r\n");
+    edits.push({ path: relative, before, after });
+  }
+  return edits;
+}
+
+/** What a Preset edit needs; `write` is a seam so a test can make a Realm write fail. */
+export interface PresetContext extends OperationContext {
+  /** Writes one `.realm.md`; defaults to the atomic write every vault file uses. */
+  write?: ((filePath: string, contents: string) => Promise<void>) | undefined;
+}
+
 /**
  * Replaces the Preset called `name` in place, keeping its position in the
- * file. Renaming is allowed, into any name no other Preset holds.
+ * file. Renaming is allowed, into any name no other Preset holds, and carries
+ * every Realm that names the Preset with it: its `presets:` list and its
+ * `default-preset:`, so a Realm's launcher does not quietly lose its default.
+ *
+ * A rename is one operation across several files. Presets.md is written
+ * first, then each Realm; if any Realm write fails, every file already
+ * written is put back as it was, as `tasks.ts` does for two-file write-back,
+ * so the vault never holds a Preset under one name and a Realm pointing at
+ * the other.
  */
 export async function updatePreset(
-  context: OperationContext,
+  context: PresetContext,
   name: string,
   input: unknown,
 ): Promise<PresetList> {
   const preset = normalisePreset(input);
-  return rewrite(context, (entries) => {
-    const index = indexOfName(entries, name);
-    if (index === -1) throw new OperationError("unknown_preset", `No Preset called "${name}"`, 404);
-    assertNameFree(entries, preset.name, index);
-    const previous = entries[index];
-    const next = [...entries];
-    next[index] = toEntry(preset, typeof previous === "object" && previous !== null ? (previous as Entry) : undefined);
-    return next;
-  });
+  const content = await readPresetsFile(context.vault);
+  const current = parseFrontmatter(content).frontmatter.presets;
+  const entries = Array.isArray(current) ? [...current] : [];
+  const index = indexOfName(entries, name);
+  if (index === -1) throw new OperationError("unknown_preset", `No Preset called "${name}"`, 404);
+  assertNameFree(entries, preset.name, index);
+  const previous = entries[index];
+  entries[index] = toEntry(preset, typeof previous === "object" && previous !== null ? (previous as Entry) : undefined);
+  const next = replaceFrontmatterEntry(content, "presets", entries);
+  const realmEdits = preset.name === name ? [] : await realmRenames(context.vault, name, preset.name);
+
+  await saveNoteAndIndex(context, PRESETS_PATH, next);
+  const write = context.write ?? writeFileAtomic;
+  const written: RealmEdit[] = [];
+  try {
+    for (const edit of realmEdits) {
+      await write(resolveInside(context.vault, edit.path), edit.after);
+      written.push(edit);
+    }
+  } catch (error) {
+    for (const edit of written.reverse()) {
+      await writeFileAtomic(resolveInside(context.vault, edit.path), edit.before);
+    }
+    await writeFileAtomic(resolveInside(context.vault, PRESETS_PATH), content);
+    await reindexNote(context.database, context.vault, PRESETS_PATH);
+    if (written[0]) await reindexNote(context.database, context.vault, written[0].path);
+    context.onChange?.([PRESETS_PATH, ...written.map((edit) => edit.path)]);
+    throw error;
+  }
+  if (written[0]) {
+    // Reindexing one `.realm.md` reindexes every Realm's config.
+    await reindexNote(context.database, context.vault, written[0].path);
+    context.onChange?.(written.map((edit) => edit.path));
+  }
+  return { presets: loadPresets(context) };
 }
 
 /** Removes the Preset called `name`. */
@@ -280,7 +361,7 @@ function requireName(payload: Record<string, unknown>): string {
  * here, and the HTTP routes parse their body into the same payload.
  */
 export async function runPresetCommand(
-  context: OperationContext,
+  context: PresetContext,
   type: string,
   payload: Record<string, unknown>,
 ): Promise<PresetList> {

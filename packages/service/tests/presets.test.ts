@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
@@ -7,14 +7,15 @@ import type { Preset, ProtocolEnvelope } from "@ascend/shared";
 import { normaliseHost, presetBlocks } from "@ascend/shared";
 import { createExtensionRegistry } from "../src/extensions.js";
 import { migrateDatabase } from "../src/migrate.js";
-import { rebuildIndex, scanVault } from "../src/indexer.js";
-import { bootstrapVault } from "../src/vault.js";
+import { queryRealms, rebuildIndex, scanVault } from "../src/indexer.js";
+import { bootstrapVault, writeFileAtomic } from "../src/vault.js";
 import { serviceState } from "../src/operations.js";
 import { createDedupCache, createEventLog, handleMessage, type ProtocolContext } from "../src/protocol.js";
 import { parseFrontmatter, renderFrontmatterEntry, replaceFrontmatterEntry } from "../src/frontmatter.js";
 import { handleRequest } from "../src/api.js";
 import { createAuthState } from "../src/auth.js";
 import { PRESETS_PATH } from "@ascend/shared";
+import { updatePreset } from "../src/presets.js";
 
 // Presets through their public seam — socket commands and HTTP routes over a
 // real bootstrapped vault — asserting what the user could see: the list the
@@ -215,6 +216,79 @@ describe("the round trip to Core/Presets.md", () => {
     const presets = await ok("preset.create", { preset: READING });
     expect(presets.map((preset) => preset.name)).toEqual(["Reading"]);
     expect(parseFrontmatter(await file()).frontmatter.id).toBeString();
+  });
+});
+
+describe("renaming a Preset carries the Realms that name it", () => {
+  const CODING = "---\r\nrealm: Coding\r\nkind: realm\r\npresets: [Deep, Skim]\r\ndefault-preset: Deep\r\nallowlist: [github.com]\r\n---\r\n\r\n# Coding\r\n";
+  const WRITING = "---\nrealm: Writing\nkind: realm\npresets: [Skim]\ndefault-preset: Skim\n---\n\n# Writing\n";
+
+  async function realmFile(name: string): Promise<string> {
+    return readFile(path.join(vault, name, ".realm.md"), "utf8");
+  }
+
+  beforeEach(async () => {
+    for (const [name, text] of [["Coding", CODING], ["Writing", WRITING]] as const) {
+      await mkdir(path.join(vault, name), { recursive: true });
+      await writeFile(path.join(vault, name, ".realm.md"), text, "utf8");
+    }
+    await rebuildIndex(database, vault);
+  });
+
+  async function renameDeep(write?: (filePath: string, contents: string) => Promise<void>) {
+    const deep = (await ok("preset.list"))[0]!;
+    return updatePreset({ vault, database, ...(write ? { write } : {}) }, "Deep", { ...deep, name: "Deep Work" });
+  }
+
+  test("rewrites presets: and default-preset:, and nothing else in the file", async () => {
+    const core = await realmFile("Core");
+    await renameDeep();
+
+    const coding = await realmFile("Coding");
+    const config = parseFrontmatter(coding).frontmatter;
+    expect(config.presets).toEqual(["Deep Work", "Skim"]);
+    expect(config["default-preset"]).toBe("Deep Work");
+    expect(config.allowlist).toEqual(["github.com"]);
+    // Only the two keys moved; the rest, and the file's own line endings, stay.
+    expect(coding).toBe(
+      "---\r\nrealm: Coding\r\nkind: realm\r\npresets:\r\n  - Deep Work\r\n  - Skim\r\ndefault-preset: Deep Work\r\nallowlist: [github.com]\r\n---\r\n\r\n# Coding\r\n",
+    );
+    // Core names Deep only as its default; its empty list is left as it was.
+    expect(await realmFile("Core")).toBe(core.replace("default-preset: Deep\n", "default-preset: Deep Work\n"));
+    // The index sees the new names at once, so the launcher keeps its default.
+    const indexed = queryRealms(database).find((realm) => realm.path === "Coding");
+    expect(indexed?.config["default-preset"]).toBe("Deep Work");
+  });
+
+  test("a Realm that does not name the Preset is left byte for byte", async () => {
+    await renameDeep();
+    expect(await realmFile("Writing")).toBe(WRITING);
+  });
+
+  test("a failed Realm write puts every file back", async () => {
+    const before = {
+      presets: await file(),
+      core: await realmFile("Core"),
+      coding: await realmFile("Coding"),
+    };
+    // Core is written first and succeeds; Coding then fails.
+    const failing = async (filePath: string, contents: string) => {
+      if (filePath.includes(`${path.sep}Coding${path.sep}`)) throw new Error("disk full");
+      await writeFileAtomic(filePath, contents);
+    };
+    await expect(renameDeep(failing)).rejects.toThrow("disk full");
+
+    expect(await file()).toBe(before.presets);
+    expect(await realmFile("Core")).toBe(before.core);
+    expect(await realmFile("Coding")).toBe(before.coding);
+    expect((await ok("preset.list")).map((preset) => preset.name)).toEqual(["Deep"]);
+    expect(queryRealms(database).find((realm) => realm.path === "Core")?.config["default-preset"]).toBe("Deep");
+  });
+
+  test("an edit that keeps the name writes no Realm", async () => {
+    const deep = (await ok("preset.list"))[0]!;
+    await ok("preset.update", { name: "Deep", preset: { ...deep, suggestedMinutes: 25 } });
+    expect(await realmFile("Coding")).toBe(CODING);
   });
 });
 
