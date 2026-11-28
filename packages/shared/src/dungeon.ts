@@ -8,6 +8,8 @@
  * precedence order is how "why is this blocked?" gets two answers.
  */
 
+import type { SoftPass } from "./blocking.js";
+
 /** Where the user-level Presets live, vault-relative (ADR-0013). */
 export const PRESETS_PATH = "Core/Presets.md";
 
@@ -55,9 +57,11 @@ export interface DungeonRun {
   interruptions: number;
   overrides: number;
   blockedAttempts: number;
-  /** Whether ending early or shortening needs a phrase typed. */
+  /** Whether ending early, shortening or passing a Soft Block needs a phrase typed. */
   needsPhrase: boolean;
   rules: EffectiveRules;
+  /** Soft Blocks passed in this run and still open (issue #13). */
+  passes: SoftPass[];
 }
 
 /** How a run ended. `recovered` means a Service restart found it already past its end. */
