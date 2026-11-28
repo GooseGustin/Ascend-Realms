@@ -37,9 +37,9 @@ import { createOutlineLink } from "./outline";
 import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
 
 import { GitConsentPanel } from "./GitConsent";
-import type { GitStatus, ReminderFired } from "@ascend/shared";
-import { connectServiceEvents } from "./events";
-import { addToast, reminderToast, Toasts, type Toast } from "./Toasts";
+import { type GitStatus, isNotice } from "@ascend/shared";
+import { connectServiceEvents, documentPresence } from "./events";
+import { addToast, noticeToast, Toasts, type Toast } from "./Toasts";
 
 const EMPTY_NOTE: SharedNote = {
   path: "",
@@ -160,11 +160,15 @@ export function App() {
   const [error, setErrorReport] = useState<ErrorReport | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  // Reminders ring on the Service's clock and arrive over the socket; the tab
-  // only shows them. One connection for the life of the app.
+  // Notices (a Reminder ringing, a Dungeon ending on its own) are raised on
+  // the Service's clock and arrive over the socket; the tab only shows them.
+  // The tab also says whether the user is looking at it, so the Service can
+  // skip the browser notification while the toast is in front of them. One
+  // connection for the life of the app.
   useEffect(
     () =>
       connectServiceEvents({
+        presence: documentPresence(),
         onEvent: (event) => {
           // A write or a poll that touched Core/Presets.md, from this tab,
           // another one, or a hand edit the 30 s rescan found.
@@ -183,8 +187,8 @@ export function App() {
             }
             return;
           }
-          if (event.type !== "reminder.fired") return;
-          const toast = reminderToast(event.payload as ReminderFired, Date.now());
+          if (event.type !== "notice.raised" || !isNotice(event.payload)) return;
+          const toast = noticeToast(event.payload, Date.now());
           if (toast) setToasts((current) => addToast(current, toast));
         },
       }),
