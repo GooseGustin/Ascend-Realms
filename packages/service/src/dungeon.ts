@@ -7,12 +7,16 @@ import type {
   Preset,
   SessionEndReason,
   SessionRecord,
+  SoftPass,
+  SoftPassGrant,
 } from "@ascend/shared";
 import {
   BLOCKING_MESSAGES,
   blockingRulesFor,
   focusMillis,
   localDateString,
+  normaliseHost,
+  PASS_MINUTES,
   resolveEffectiveRules,
 } from "@ascend/shared";
 import { queryRealms, reindexNote } from "./indexer.js";
@@ -121,9 +125,19 @@ function clearSlot(context: DungeonContext, slot: "run" | "last"): void {
   context.database.run("DELETE FROM dungeon WHERE slot = ?", [slot]);
 }
 
+/**
+ * The stored run, ended or not. A run stored before Soft Block passes existed
+ * (issue #13) has no pass list; it reads as having none.
+ */
+function readRun(context: DungeonContext): StoredRun | undefined {
+  const run = readSlot<StoredRun>(context, "run");
+  if (!run) return undefined;
+  return Array.isArray(run.passes) ? run : { ...run, passes: [] };
+}
+
 /** The run in progress, or undefined; a run that has ended is not in progress. */
 function activeRun(context: DungeonContext): StoredRun | undefined {
-  const run = readSlot<StoredRun>(context, "run");
+  const run = readRun(context);
   return run && run.endedAt === undefined ? run : undefined;
 }
 
@@ -149,6 +163,7 @@ function publicRun(run: StoredRun): DungeonRun {
     blockedAttempts: run.blockedAttempts,
     needsPhrase: run.needsPhrase,
     rules: run.rules,
+    passes: run.passes,
   };
 }
 
@@ -162,7 +177,7 @@ function stringList(value: unknown): string[] {
 
 /** What the panel draws: the run in progress, the last finished one, and the time. */
 export function dungeonState(context: DungeonContext): DungeonState {
-  const stored = readSlot<StoredRun>(context, "run");
+  const stored = readRun(context);
   const run = stored && stored.endedAt === undefined ? publicRun(stored) : undefined;
   // A run that has ended but whose Session is still being written is shown as
   // ended already: the user is done with it, whatever the disk is doing.
@@ -236,6 +251,7 @@ export function startDungeon(context: DungeonContext, input: StartInput): Dungeo
     blockedAttempts: 0,
     needsPhrase: preset?.phrase !== undefined,
     rules: resolveEffectiveRules(stringList(realm.config.allowlist), preset),
+    passes: [],
     phrase: preset?.phrase,
     seenAt: now,
   };
@@ -382,6 +398,51 @@ export function recordBlockedAttempts(
   return true;
 }
 
+/** The passes still open at `now`. One whose time has come is already closed. */
+function openPasses(run: StoredRun, now: number): SoftPass[] {
+  return run.passes.filter((pass) => pass.until > now);
+}
+
+/**
+ * Passes a Soft Block: the Preset's phrase, typed on the challenge page,
+ * opens that one site for `PASS_MINUTES` and counts one Override (CONTEXT.md,
+ * "Override"). A wrong phrase opens nothing and counts nothing.
+ *
+ * Only a site the run fixed as Soft can be passed. A Hard Block has no
+ * Override, and the extension naming a host it was never asked to challenge
+ * is not a reason to open it.
+ *
+ * Asking again while the site is still open grants nothing new: two browsers
+ * showing the challenge at once, or a double submit, would otherwise count
+ * two Overrides for one decision. The open pass is returned as it stands.
+ */
+export function passSoftBlock(
+  context: DungeonContext,
+  input: { host: string; phrase?: string | undefined },
+): SoftPassGrant {
+  const run = requireRun(context);
+  const host = normaliseHost(input.host);
+  const soft = new Set(run.rules.soft.map((item) => normaliseHost(item)));
+  if (host === undefined || !soft.has(host)) {
+    throw new OperationError("not_soft_block", `"${input.host}" is not a Soft Block in this Dungeon`, 400);
+  }
+  checkPhrase(run, input.phrase);
+  const now = clock(context);
+  const passes = openPasses(run, now);
+  const existing = passes.find((pass) => pass.host === host);
+  if (existing) return { pass: existing, rules: blockingRulesFor(publicRun({ ...run, passes })) };
+
+  const pass: SoftPass = { host, until: now + PASS_MINUTES * 60_000 };
+  writeSlot(context, "run", {
+    ...run,
+    passes: [...passes, pass],
+    overrides: run.overrides + 1,
+    seenAt: now,
+  } satisfies StoredRun);
+  const state = announce(context);
+  return { pass, rules: blockingRulesFor(state.run) };
+}
+
 /** Clears the ended summary, returning the panel to its launcher. */
 export function dismissSession(context: DungeonContext): DungeonState {
   clearSlot(context, "last");
@@ -503,7 +564,7 @@ async function flush(context: DungeonContext, ended: StoredRun): Promise<Session
  * Returns the record when this tick ended a run.
  */
 export async function tickDungeon(context: DungeonContext): Promise<SessionRecord | undefined> {
-  const stored = readSlot<StoredRun>(context, "run");
+  const stored = readRun(context);
   if (!stored) return undefined;
   const now = clock(context);
   if (stored.endedAt !== undefined) {
@@ -513,6 +574,14 @@ export async function tickDungeon(context: DungeonContext): Promise<SessionRecor
     return undefined;
   }
   if (now >= stored.endsAt) return finish(context, stored, "completed", stored.endsAt);
+  const passes = openPasses(stored, now);
+  if (passes.length < stored.passes.length) {
+    // A pass ran out. Taking it back here, on the Service clock, and pushing
+    // the rules is what brings the challenge back in every browser at once.
+    writeSlot(context, "run", { ...stored, passes, seenAt: now });
+    announce(context);
+    return undefined;
+  }
   if (now - stored.seenAt >= HEARTBEAT_MS) writeSlot(context, "run", { ...stored, seenAt: now });
   return undefined;
 }
@@ -535,7 +604,7 @@ export function recordHeartbeat(context: DungeonContext): void {
 export async function recoverDungeon(
   context: DungeonContext,
 ): Promise<"none" | "resumed" | "closed"> {
-  const stored = readSlot<StoredRun>(context, "run");
+  const stored = readRun(context);
   if (!stored) return "none";
   if (stored.endedAt !== undefined) {
     await flush(context, stored);
@@ -543,7 +612,7 @@ export async function recoverDungeon(
   }
   const now = clock(context);
   if (now < stored.endsAt) {
-    writeSlot(context, "run", { ...stored, seenAt: now });
+    writeSlot(context, "run", { ...stored, passes: openPasses(stored, now), seenAt: now });
     announce(context);
     return "resumed";
   }

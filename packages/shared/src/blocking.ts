@@ -25,7 +25,38 @@ export const BLOCKING_MESSAGES = {
   // A browser refusing its rules has no message of its own: the extension
   // carries it as the `DYNAMIC_RULES_FAULT` in every heartbeat, which the
   // Service records as a Protection Gap until it clears (issue #22).
+  /**
+   * Command, extension only: `{ host, phrase }` typed on a Soft Block's
+   * challenge page (issue #13). Answered with a `SoftPassGrant`, or the error
+   * `wrong_phrase`. The pass reaches every browser as a `blocking.rules` event.
+   */
+  pass: "blocking.pass",
 } as const;
+
+/** How long one pass keeps a Soft Block open (CONTEXT.md, "Soft Block"). */
+export const PASS_MINUTES = 10;
+
+/**
+ * A Soft Block the user passed: `host` loads until `until`, epoch
+ * milliseconds on the Service clock. The Service holds the pass and takes it
+ * back at that time. The extension also lets it go then by itself, so a pass
+ * never outlives its ten minutes because the Service went away.
+ */
+export interface SoftPass {
+  host: string;
+  until: number;
+}
+
+/** What `blocking.pass` answers: the pass, and the rules it put in force. */
+export interface SoftPassGrant {
+  pass: SoftPass;
+  /**
+   * The full rules with the pass in them. The asking browser applies these
+   * before it opens the site rather than waiting for the event, so the page
+   * it opens is not met by the challenge again.
+   */
+  rules: BlockingRules;
+}
 
 /** A Dungeon's share of the rules: in force until `endsAt`, and not a moment after. */
 export interface DungeonBlocking {
@@ -37,13 +68,22 @@ export interface DungeonBlocking {
    */
   endsAt: number;
   rules: EffectiveRules;
+  /** The Realm the run is in, so the challenge page can name the Dungeon. */
+  realm: string;
+  /** The run's Preset. A run with Soft Blocks always has one. */
+  preset: string | undefined;
+  /** Whether a pass needs the Preset's phrase. A Preset may set none. */
+  needsPhrase: boolean;
+  /** Soft Blocks passed and still open. They end with the run, whatever their `until`. */
+  passes: SoftPass[];
 }
 
 /**
  * Everything the extension enforces. One field per source of blocking, so a
  * source can be added without changing the meaning of another: the
  * Always-Blocked List (issue #15) joins as its own field with no end time,
- * and Soft Block passes (issue #13) as theirs.
+ * and Soft Block passes (issue #13) ride on the run they were granted in,
+ * since a pass means nothing once its Dungeon is over.
  */
 export interface BlockingRules {
   /** The run in progress, or `undefined` when no Dungeon runs. */
@@ -57,7 +97,17 @@ export interface BlockingRules {
  */
 export function blockingRulesFor(run: DungeonRun | undefined): BlockingRules {
   return {
-    dungeon: run ? { runId: run.id, endsAt: run.endsAt, rules: run.rules } : undefined,
+    dungeon: run
+      ? {
+          runId: run.id,
+          endsAt: run.endsAt,
+          rules: run.rules,
+          realm: run.realm,
+          preset: run.preset,
+          needsPhrase: run.needsPhrase,
+          passes: run.passes,
+        }
+      : undefined,
   };
 }
 
@@ -70,10 +120,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function passArray(value: unknown): SoftPass[] {
+  if (!Array.isArray(value)) return [];
+  const passes: SoftPass[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const { host, until } = item;
+    if (typeof host === "string" && host.length > 0 && typeof until === "number" && Number.isFinite(until)) {
+      passes.push({ host, until });
+    }
+  }
+  return passes;
+}
+
 /**
  * Narrows a `BlockingRules` that came over the socket or out of storage.
  * Returns `undefined` for anything malformed, so a bad message is ignored
  * rather than clearing the rules the browser is enforcing.
+ *
+ * The fields issue #13 added are read leniently. Rules an older extension
+ * stored before an upgrade lack them, and refusing those would leave the
+ * browser enforcing nothing until it next reached the Service. A missing
+ * pass list reads as no passes, which is the closed side.
  */
 export function parseBlockingRules(value: unknown): BlockingRules | undefined {
   if (!isRecord(value)) return undefined;
@@ -88,5 +156,16 @@ export function parseBlockingRules(value: unknown): BlockingRules | undefined {
   const hard = hostArray(rules.hard);
   const soft = hostArray(rules.soft);
   if (!alwaysBlocked || !allowlist || !hard || !soft) return undefined;
-  return { dungeon: { runId, endsAt, rules: { alwaysBlocked, allowlist, hard, soft } } };
+  return {
+    dungeon: {
+      runId,
+      endsAt,
+      rules: { alwaysBlocked, allowlist, hard, soft },
+      realm: typeof dungeon.realm === "string" ? dungeon.realm : "",
+      preset: typeof dungeon.preset === "string" ? dungeon.preset : undefined,
+      // Unknown means ask: a phrase field the Service then ignores costs nothing.
+      needsPhrase: dungeon.needsPhrase !== false,
+      passes: passArray(dungeon.passes),
+    },
+  };
 }
