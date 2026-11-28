@@ -10,6 +10,7 @@ import {
   type ReminderFired,
   stripReminderTime,
 } from "@ascend/shared";
+import { createExtensionRegistry } from "../src/extensions.js";
 import { migrateDatabase } from "../src/migrate.js";
 import { rebuildIndex, scanVault } from "../src/indexer.js";
 import { bootstrapVault, createDailyNote } from "../src/vault.js";
@@ -172,6 +173,7 @@ beforeEach(async () => {
     logger: { tail: async (count) => `last ${count}` },
     events: createEventLog(100),
     dedup: createDedupCache(60_000),
+    extensions: createExtensionRegistry(),
     describe: () => ({ vault, environment: "development", port: 0 }),
     snapshot: () =>
       serviceState({ vault, database }, { port: 0, environment: "development", startedAt: 0 }),
