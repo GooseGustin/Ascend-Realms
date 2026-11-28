@@ -6,7 +6,7 @@ import { api, ApiError } from "../api";
 
 /**
  * Focus settings: one page for every blocking rule (Stage 2 spec, stories
- * 45–47), reached from the Dungeon launcher's "All…" link and from Settings.
+ * 45–47), reached from the Dungeon launcher's "Edit Presets…" link and from Settings.
  *
  * Presets live in `Core/Presets.md`, and every edit here is written to it at
  * once. A discrete change — adding a site, switching it between Hard and

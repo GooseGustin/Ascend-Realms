@@ -53,7 +53,7 @@ export function RightPanel({
   dungeonFocus?: number;
   /** Moves when the Presets may have changed; the Dungeon launcher reads them again. */
   presetRevision?: number;
-  /** Opens Focus settings from the launcher's "All…", with a way to pick a Preset back. */
+  /** Opens Focus settings from the launcher's "Edit Presets…", with a way to pick a Preset back. */
   onOpenFocusSettings?: ((choose: (name: string) => void) => void) | undefined;
   onClose: () => void;
 }) {

@@ -188,7 +188,18 @@ describe("DungeonPanel — the launcher", () => {
     expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("50");
   });
 
-  test("All… opens Focus settings, and a Preset chosen there is selected with its duration", async () => {
+  test("All… shows every Preset, and choosing one brings its duration", async () => {
+    renderPanel(fakeClient());
+    fireEvent.click(await screen.findByRole("button", { name: "All…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write" }));
+    expect(pressed("Write")).toBe("true");
+    expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("90");
+    fireEvent.click(screen.getByRole("button", { name: "Fewer" }));
+    // The selection stays visible after the list folds back.
+    expect(pressed("Write")).toBe("true");
+  });
+
+  test("Edit Presets… opens Focus settings, and a Preset chosen there is selected with its duration", async () => {
     const onOpenFocusSettings = mock((_choose: (name: string) => void) => undefined);
     render(
       <DungeonPanel
@@ -200,7 +211,7 @@ describe("DungeonPanel — the launcher", () => {
         client={fakeClient()}
       />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "All…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Presets…" }));
     expect(onOpenFocusSettings).toHaveBeenCalledTimes(1);
     const choose = onOpenFocusSettings.mock.calls[0]![0];
     act(() => choose("Write"));
