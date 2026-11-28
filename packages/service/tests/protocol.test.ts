@@ -18,6 +18,7 @@ import {
   type ProtocolContext,
 } from "../src/protocol.js";
 import { SOCKET_PATH, startService, type RunningService } from "../src/server.js";
+import { createExtensionRegistry } from "../src/extensions.js";
 
 // The socket-transport tests start a real Service, which under a loaded
 // full-suite run can pass Bun's 5 s default; see bootstrap.test.ts.
@@ -51,6 +52,7 @@ beforeEach(async () => {
     describe: () => ({ vault, environment: "development", port: 0 }),
     snapshot: () =>
       serviceState({ vault, database }, { port: 0, environment: "development", startedAt: 0 }),
+    extensions: createExtensionRegistry(),
     now: () => clock,
   };
 });

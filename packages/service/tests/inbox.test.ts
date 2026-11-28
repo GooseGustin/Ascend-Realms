@@ -1,3 +1,4 @@
+import { createExtensionRegistry } from "../src/extensions.js";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -274,6 +275,7 @@ describe("routes", () => {
       auth: createAuthState("t"),
       startedAt: Date.now(),
       appDistDirectory: path.join(vault, "dist"),
+      extensions: createExtensionRegistry(),
       getPort: () => 45998,
       stop: async () => {},
     };

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Environment, ServiceConfig, ServiceInfo } from "@ascend/shared";
 import { localDateString } from "@ascend/shared";
-import { handleRequest, isAuthorized, type RequestContext } from "./api.js";
+import { handleRequest, type RequestContext } from "./api.js";
 import {
   ensureDirectory,
   getCacheDirectory,
@@ -23,6 +23,13 @@ import * as trash from "./trash.js";
 import { createAuthState } from "./auth.js";
 import { describeGitState, serviceState } from "./operations.js";
 import {
+  authorizeUpgrade,
+  connectedExtensions,
+  createExtensionRegistry,
+  forgetConnection,
+  type SocketConnection,
+} from "./extensions.js";
+import {
   createDedupCache,
   createEventLog,
   EVENTS,
@@ -42,7 +49,7 @@ export const SOCKET_PATH = "/api/ws";
 
 /** A started Service: its server, where it keeps things, and how to stop it. */
 export interface RunningService {
-  server: Bun.Server<undefined>;
+  server: Bun.Server<SocketConnection>;
   config: ServiceConfig;
   configDir: string;
   vault: string;
@@ -131,8 +138,9 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const auth = createAuthState(token);
   const events = createEventLog();
   const dedup = createDedupCache();
-  let server: Bun.Server<undefined> | undefined;
-  const sockets = new Set<Bun.ServerWebSocket<undefined>>();
+  const extensions = createExtensionRegistry();
+  let server: Bun.Server<SocketConnection> | undefined;
+  const sockets = new Set<Bun.ServerWebSocket<SocketConnection>>();
   // Every event goes to every open socket. Sockets subscribe on open, so one
   // that is connected while an event fires receives it live; one that was not
   // asks for it with hello { since } when it reconnects.
@@ -269,6 +277,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     startedAt,
     onChange,
     appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
+    extensions,
     getPort: () => server?.port ?? 0,
     stop,
   };
@@ -282,6 +291,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     dedup,
     describe: () => ({ vault, environment, port: server?.port ?? 0 }),
     snapshot: () => serviceState({ vault, database: database.database }, statusInputs()),
+    extensions,
   };
 
   try {
@@ -294,11 +304,14 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
           // The upgrade passes the same check as every HTTP route. A browser's
           // WebSocket handshake always carries Origin, so a hostile page is
           // refused here before any socket exists (cross-site WebSocket hijacking).
+          // The extension's origin also has to spend a native-host token here;
+          // see authorizeUpgrade.
           const port = bunServer.port ?? 0;
-          if (!isAuthorized(request, url, auth, port)) {
+          const client = authorizeUpgrade(request, url, auth, port);
+          if (client === undefined) {
             return withCspHeaders(new Response("Unauthorized", { status: 401 }));
           }
-          if (bunServer.upgrade(request)) return undefined;
+          if (bunServer.upgrade(request, { data: { id: randomUUID(), client } })) return undefined;
           return withCspHeaders(new Response("Expected a WebSocket upgrade", { status: 426 }));
         }
         return withCspHeaders(await handleRequest(request, requestContext));
@@ -310,9 +323,15 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
         },
         close(ws) {
           sockets.delete(ws);
+          // An extension going away is news to the app, just as its arrival was.
+          if (forgetConnection(extensions, ws.data.id, Date.now())) {
+            publishEvent(events, EVENTS.extensionsChanged, {
+              extensions: connectedExtensions(extensions, Date.now()),
+            });
+          }
         },
         async message(ws, rawMessage) {
-          const replies = await handleMessage(protocolContext, String(rawMessage));
+          const replies = await handleMessage(protocolContext, String(rawMessage), ws.data);
           for (const reply of replies) ws.send(JSON.stringify(reply));
         },
       },

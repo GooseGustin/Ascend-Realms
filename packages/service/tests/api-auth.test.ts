@@ -1,3 +1,4 @@
+import { createExtensionRegistry } from "../src/extensions.js";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -41,6 +42,7 @@ function context() {
     auth,
     startedAt: Date.now(),
     appDistDirectory: path.join(vault, "dist"),
+    extensions: createExtensionRegistry(),
     getPort: () => PORT,
     stop: async () => {},
   };

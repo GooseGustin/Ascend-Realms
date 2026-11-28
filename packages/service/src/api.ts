@@ -2,7 +2,8 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { ServiceConfig } from "@ascend/shared";
-import { localDateString, shiftDate } from "@ascend/shared";
+import { EXTENSION_ORIGIN, localDateString, shiftDate } from "@ascend/shared";
+import { connectedExtensions, type ExtensionRegistry } from "./extensions.js";
 import {
   createDailyNote,
   listMarkdownFiles,
@@ -69,6 +70,8 @@ export interface RequestContext {
   /** Told which vault paths a mutation wrote, so the socket can push an event. */
   onChange?: ((paths: string[]) => void) | undefined;
   appDistDirectory: string;
+  /** The extensions connected over the socket, for `GET /api/extensions`. */
+  extensions: ExtensionRegistry;
   getPort: () => number;
   stop: () => Promise<void>;
 }
@@ -97,15 +100,12 @@ export function parseCookie(request: Request, name: string): string | null {
   return null;
 }
 
-// Extension IDs are not known until the extension ships in Stage 2; until then
-// this is the hook that will carry them, fed from the environment.
-function allowedExtensionOrigins(): string[] {
-  return (process.env.ASCEND_EXTENSION_ORIGINS ?? "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value.startsWith("chrome-extension://"));
-}
-
+/**
+ * Whether a browser request comes from an origin the Service trusts: the app
+ * on this port, Vite in dev, or the extension. The extension has exactly one
+ * origin, fixed by its manifest key (ADR-0019), so every other
+ * `chrome-extension://` origin is refused like any other page.
+ */
 export function isAllowedOrigin(request: Request, port: number): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
@@ -115,7 +115,7 @@ export function isAllowedOrigin(request: Request, port: number): boolean {
     `http://localhost:${port}`,
     // Vite dev server origin (fixed port 5173 in dev mode)
     ...(isDev ? ["http://127.0.0.1:5173", "http://localhost:5173"] : []),
-    ...allowedExtensionOrigins(),
+    EXTENSION_ORIGIN,
   ];
   return allowed.includes(origin);
 }
@@ -355,6 +355,14 @@ export async function handleRequest(request: Request, context: RequestContext): 
         request,
         port,
       );
+    if (url.pathname === "/api/extensions" && request.method === "GET") {
+      return sendJson(
+        { extensions: connectedExtensions(context.extensions, Date.now()) },
+        {},
+        request,
+        port,
+      );
+    }
     if (url.pathname === "/api/status") {
       return sendJson(
         serviceStatus(context, {

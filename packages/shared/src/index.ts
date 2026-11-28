@@ -202,3 +202,4 @@ export type InboxDestination =
   | { kind: "note"; path: string };
 
 export * from "./dates.js";
+export * from "./extension.js";
