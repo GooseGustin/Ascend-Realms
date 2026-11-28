@@ -264,6 +264,7 @@ POST /api/handshake              → { ok, port, vault, environment }   sets the
 POST /api/handshake/token        → { token }   CLI credential only, no Origin; a one-time handshake token
 GET  /api/ws                     → WebSocket upgrade (T9 protocol, src/protocol.ts); same auth as HTTP
 GET  /api/health                 → { ok, port, vault, environment }
+GET  /api/protection-gaps        → { gaps: ProtectionGap[] } newest first, cache only (#22)
 GET  /api/status                 → ServiceStatus            gitState is HARDCODED "unavailable"
 GET  /api/bootstrap              → { ok, vault, realms, files, inboxCount }
 GET  /api/vault                  → { ok, root, realms, files, inboxCount }

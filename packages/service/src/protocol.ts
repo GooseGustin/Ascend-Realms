@@ -3,6 +3,8 @@ import {
   dungeonEndedNotice,
   NOTICE_ACK,
   type Notice,
+  PROTECTION_FAULT_CODE_RULE,
+  type ProtectionFault,
   type ProtocolEnvelope,
   type ProtocolError,
   reminderNotice,
@@ -42,6 +44,12 @@ import {
 import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
 import { BLOCKING_COMMANDS, isBlockingCommand, runBlockingCommand } from "./blocking.js";
+import {
+  listProtectionGaps,
+  PROTECTION_GAP_EVENT,
+  type ProtectionGapContext,
+  recordExtensionReport,
+} from "./protection-gaps.js";
 
 /**
  * The WebSocket protocol (IMPLEMENTATION.md §2, HANDOFF.md T9).
@@ -86,6 +94,7 @@ export const COMMANDS = [
   "reminder.list",
   NOTICE_ACK,
   APP_PRESENCE,
+  "protection.gap.list",
   ...DUNGEON_COMMANDS,
   ...PRESET_COMMANDS,
   ...BLOCKING_COMMANDS,
@@ -112,6 +121,8 @@ export const EVENTS = {
    * notification goes separately, to one extension only (see `notices.ts`).
    */
   noticeRaised: "notice.raised",
+  /** A Protection Gap opened or closed; the payload is the `ProtectionGap`. */
+  protectionGap: PROTECTION_GAP_EVENT,
 } as const;
 
 // ---------------------------------------------------------------- event log
@@ -206,6 +217,11 @@ export interface ProtocolContext extends OperationContext {
   extensions: ExtensionRegistry;
   /** Single-recipient notice delivery. Without it, acks and presence are accepted and ignored. */
   notices?: NoticeDispatcher | undefined;
+  /**
+   * Turns heartbeats into Protection Gaps. Optional so a context built for an
+   * unrelated test needs none; the Service always passes one.
+   */
+  protectionGaps?: ProtectionGapContext | undefined;
   now?: (() => number) | undefined;
 }
 
@@ -343,6 +359,8 @@ async function runCommand(
       return noticeAck(context, payload, connection);
     case APP_PRESENCE:
       return appPresence(context, payload, connection);
+    case "protection.gap.list":
+      return { gaps: listProtectionGaps(context.database, optionalNumber(payload, "limit")) };
     default:
       if (isDungeonCommand(type)) return runDungeonCommand(dungeonContext(context), type, payload);
       if (isPresetCommand(type)) return runPresetCommand(context, type, payload);
@@ -393,6 +411,8 @@ async function execute(
  * as the extension's may send one: the app reporting itself as a browser
  * extension would make the indicator lie. The first beat on a socket tells
  * every client, so the app learns of a new browser without polling for it.
+ * The optional `incognitoAllowed` and `faults` are the extension's report on
+ * its own enforcement, which the Protection Gap monitor records.
  */
 function heartbeat(
   context: ProtocolContext,
@@ -408,12 +428,20 @@ function heartbeat(
     version: optionalString(payload, "version") ?? "",
     focused: optionalBoolean(payload, "focused"),
   };
+  const incognitoAllowed = optionalBoolean(payload, "incognitoAllowed");
+  const faults = optionalFaults(payload);
   if (recordHeartbeat(context.extensions, connection.id, report, now)) {
     publishEvent(context.events, EVENTS.extensionsChanged, {
       extensions: connectedExtensions(context.extensions, now),
     });
     // A browser that has just connected can take what no other browser did.
     if (context.notices) deliverPending(context.notices);
+  }
+  if (context.protectionGaps) {
+    // The registry has already folded an unknown browser name into one it
+    // displays, so the gap is filed under the name the indicator shows.
+    const browser = context.extensions.connections.get(connection.id)?.browser ?? report.browser;
+    recordExtensionReport(context.protectionGaps, { browser, incognitoAllowed, faults }, now);
   }
   return { ok: true, staleAfterMs: context.extensions.staleAfterMs };
 }
@@ -453,6 +481,27 @@ function appPresence(
   if (looking === undefined) throw invalid('"looking" must be a boolean');
   if (context.notices) reportPresence(context.notices, connection.id, looking);
   return { ok: true };
+}
+
+/**
+ * The `faults` a heartbeat carries (see `ProtectionFault`). Absent means the
+ * extension claims nothing; present, it is the whole list of what is failing
+ * now. A malformed list refuses the heartbeat rather than opening a gap under
+ * a code nothing can match later.
+ */
+function optionalFaults(payload: Payload): ProtectionFault[] | undefined {
+  const value = payload.faults;
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 32) throw invalid('"faults" must be a list of at most 32 faults');
+  return value.map((item: unknown) => {
+    if (!isRecord(item) || typeof item.code !== "string" || !PROTECTION_FAULT_CODE_RULE.test(item.code)) {
+      throw invalid('Each fault needs a "code" of lowercase letters, digits and "_.:-"');
+    }
+    if (item.detail !== undefined && typeof item.detail !== "string") {
+      throw invalid('A fault\'s "detail" must be a string');
+    }
+    return { code: item.code, ...(item.detail ? { detail: item.detail.slice(0, 200) } : {}) };
+  });
 }
 
 /**
