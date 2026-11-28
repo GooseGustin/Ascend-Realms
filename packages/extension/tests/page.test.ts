@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { blockedHost, isFreshAttempt } from "../src/blocked";
+import { blockedHost, isFreshAttempt } from "../src/page";
 
-// The blocked page's two decisions: which site to name, and whether this
-// load is a new attempt worth counting.
+// The two decisions the blocked and challenge pages share: which site to
+// name, and whether this load is a new attempt worth counting.
 
 describe("the blocked page", () => {
   test("counts a fresh navigation, not a reload or a step through history", () => {

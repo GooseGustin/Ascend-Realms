@@ -18,12 +18,31 @@ declare namespace chrome {
     const onStartup: { addListener(callback: () => void): void };
     const onInstalled: { addListener(callback: () => void): void };
     const onMessage: {
-      addListener(callback: (message: unknown, sender: MessageSender) => void): void;
+      /**
+       * Returning `true` keeps the channel open, so `sendResponse` may be
+       * called after the listener has returned.
+       */
+      addListener(
+        callback: (
+          message: unknown,
+          sender: MessageSender,
+          sendResponse: (response: unknown) => void,
+        ) => boolean | void,
+      ): void;
     };
   }
   namespace extension {
     /** Whether the user has let this extension run in Incognito windows. */
     function isAllowedIncognitoAccess(): Promise<boolean>;
+  }
+  namespace tabs {
+    interface Tab {
+      id?: number;
+      /** Present for every tab, since the extension holds `<all_urls>` host access. */
+      url?: string;
+    }
+    function query(queryInfo: Record<string, never>): Promise<Tab[]>;
+    function reload(tabId: number): Promise<void>;
   }
   namespace alarms {
     interface Alarm {

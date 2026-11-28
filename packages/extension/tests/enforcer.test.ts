@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BlockingRules } from "@ascend/shared";
+import type { BlockingRules, SoftPass } from "@ascend/shared";
 import { createEnforcer, emptyStore, type EnforcerStore } from "../src/enforcer";
 import type { DnrRule } from "../src/rules";
 
@@ -11,8 +11,24 @@ import type { DnrRule } from "../src/rules";
 const NOW = 1_000_000;
 const ENDS = NOW + 30 * 60_000;
 
-function rulesFor(runId: string, hard: string[], endsAt = ENDS): BlockingRules {
-  return { dungeon: { runId, endsAt, rules: { alwaysBlocked: [], allowlist: [], hard, soft: [] } } };
+function rulesFor(
+  runId: string,
+  hard: string[],
+  endsAt = ENDS,
+  soft: string[] = [],
+  passes: SoftPass[] = [],
+): BlockingRules {
+  return {
+    dungeon: {
+      runId,
+      endsAt,
+      rules: { alwaysBlocked: [], allowlist: [], hard, soft },
+      realm: "Coding",
+      preset: "Deep",
+      needsPhrase: true,
+      passes,
+    },
+  };
 }
 
 function fakeBrowser() {
@@ -27,6 +43,7 @@ function fakeBrowser() {
   const errors: string[] = [];
   /** The fault the connection would be carrying in its heartbeats, if any. */
   const faultsRaised: string[] = [];
+  const closed: string[][] = [];
   let updates = 0;
   /** Which runs the Service still counts attempts for. */
   const liveRuns = new Set<string>();
@@ -59,6 +76,7 @@ function fakeBrowser() {
       clearFault: () => {
         faultsRaised.length = 0;
       },
+      passesClosed: (hosts) => closed.push(hosts),
     });
 
   return {
@@ -70,6 +88,7 @@ function fakeBrowser() {
     errors,
     faultsRaised,
     faults: () => [...faultsRaised],
+    closed,
     updates: () => updates,
     setNow: (value: number) => {
       now = value;
@@ -230,5 +249,51 @@ describe("blocked attempts", () => {
     browser.setNow(ENDS);
     await browser.wake().blocked();
     expect(browser.store().pending).toEqual({});
+  });
+});
+
+describe("Soft Block passes", () => {
+  const PASS_ENDS = NOW + 10 * 60_000;
+  const passed = () => rulesFor("run-1", [], ENDS, ["reddit.com"], [{ host: "reddit.com", until: PASS_ENDS }]);
+  const challenged = (rules: DnrRule[]) =>
+    rules.some((rule) => rule.action.type === "redirect" && rule.condition.requestDomains.includes("reddit.com"));
+  const opened = (rules: DnrRule[]) =>
+    rules.some((rule) => rule.action.type === "allow" && rule.condition.requestDomains.includes("reddit.com"));
+
+  test("arm the wake for the pass closing, which comes before the run's end", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(passed());
+    expect(opened(browser.dynamic())).toBe(true);
+    expect(browser.expiries.at(-1)).toBe(PASS_ENDS);
+  });
+
+  test("close at their time with no Service, and reload the tabs on the site", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(passed());
+    browser.setNow(PASS_ENDS + 1_000);
+    await browser.wake().reconcile();
+    expect(opened(browser.dynamic())).toBe(false);
+    expect(challenged(browser.dynamic())).toBe(true);
+    expect(browser.closed).toEqual([["reddit.com"]]);
+    expect(browser.expiries.at(-1)).toBe(ENDS);
+  });
+
+  test("close when the Service takes them back, in every browser it pushes to", async () => {
+    const chrome = fakeBrowser();
+    const edge = fakeBrowser();
+    for (const browser of [chrome, edge]) await browser.wake().receive(passed());
+    for (const browser of [chrome, edge]) {
+      await browser.wake().receive(rulesFor("run-1", [], ENDS, ["reddit.com"]));
+      expect(challenged(browser.dynamic())).toBe(true);
+      expect(browser.closed).toEqual([["reddit.com"]]);
+    }
+  });
+
+  test("ending with the run reloads nothing: the site is simply open", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(passed());
+    await browser.wake().receive({ dungeon: undefined });
+    expect(browser.dynamic()).toEqual([]);
+    expect(browser.closed).toEqual([]);
   });
 });
