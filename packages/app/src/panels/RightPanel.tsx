@@ -30,6 +30,8 @@ export function RightPanel({
   onInboxChanged = () => undefined,
   realmConfigs = [],
   dungeonFocus = 0,
+  presetRevision = 0,
+  onOpenFocusSettings,
   onClose,
 }: {
   panel: PanelId;
@@ -49,6 +51,10 @@ export function RightPanel({
   realmConfigs?: Realm[];
   /** Bumped by the Dungeon shortcut so the launcher moves focus to Start. */
   dungeonFocus?: number;
+  /** Moves when the Presets may have changed; the Dungeon launcher reads them again. */
+  presetRevision?: number;
+  /** Opens Focus settings from the launcher's "All…", with a way to pick a Preset back. */
+  onOpenFocusSettings?: ((choose: (name: string) => void) => void) | undefined;
   onClose: () => void;
 }) {
   // `right-panel` is what the layout CSS keys on, including the narrow-window
@@ -92,6 +98,8 @@ export function RightPanel({
           realm={realm}
           realms={realmConfigs}
           focusRequest={dungeonFocus}
+          presetRevision={presetRevision}
+          onOpenFocusSettings={onOpenFocusSettings}
           onOpenNote={onSelect}
           onClose={onClose}
         />

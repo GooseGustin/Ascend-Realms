@@ -6,6 +6,7 @@ import type {
   InboxDestination,
   InboxItem,
   Note,
+  Preset,
   Project,
   Realm,
   Task,
@@ -118,6 +119,11 @@ function withRealm(path: string, realm: string): string {
 /** Every Dungeon action is a POST that answers with the new state. */
 function dungeonCommand(action: string, body: Record<string, unknown> = {}): Promise<DungeonState> {
   return request<DungeonState>(`/api/dungeon/${action}`, { method: "POST", body: JSON.stringify(body) });
+}
+
+/** Every Preset change is a POST that answers with the whole list. */
+function presetCommand(action: string, body: Record<string, unknown>): Promise<{ presets: Preset[] }> {
+  return request<{ presets: Preset[] }>(`/api/presets/${action}`, { method: "POST", body: JSON.stringify(body) });
 }
 
 export const api = {
@@ -338,6 +344,15 @@ export const api = {
     end: (phrase: string | undefined) =>
       dungeonCommand("end", phrase === undefined ? {} : { phrase }),
     dismiss: () => dungeonCommand("dismiss"),
+  },
+
+  // Presets, in Core/Presets.md. Every call answers with the whole list as
+  // the Service's index holds it after the write.
+  presets: {
+    list: () => request<{ presets: Preset[] }>("/api/presets"),
+    create: (preset: Preset) => presetCommand("create", { preset }),
+    update: (name: string, preset: Preset) => presetCommand("update", { name, preset }),
+    remove: (name: string) => presetCommand("delete", { name }),
   },
 
   // Git

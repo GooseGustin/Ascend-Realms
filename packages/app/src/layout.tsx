@@ -109,6 +109,7 @@ export function RealmTabs({
   onSelect,
   onCreate,
   onGitIndicatorClick,
+  onOpenSettings,
 }: {
   realms: SharedRealm[];
   selected: string;
@@ -116,6 +117,8 @@ export function RealmTabs({
   onSelect: (realm: string) => void;
   onCreate: () => void;
   onGitIndicatorClick: () => void;
+  /** The gear. Settings is Focus settings for now; it is the only settings page there is. */
+  onOpenSettings?: (() => void) | undefined;
 }) {
   return (
     <header className="topbar">
@@ -173,7 +176,13 @@ export function RealmTabs({
       <div className="topbar-right">
         <ExtensionIndicator />
         <GitIndicator state={gitState} onClick={onGitIndicatorClick} />
-        <button className="icon-button" title="Settings" aria-label="Settings" type="button">
+        <button
+          className="icon-button"
+          title="Settings"
+          aria-label="Settings"
+          type="button"
+          onClick={onOpenSettings}
+        >
           <Settings className="w-4 h-4" />
         </button>
       </div>
