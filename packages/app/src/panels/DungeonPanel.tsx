@@ -359,6 +359,7 @@ function Running({
           {run.status === "paused" ? "Paused · " : ""}
           ends {clockTime(run.endsAt)} · {focused} min focused
           {run.interruptions > 0 ? ` · ${run.interruptions} interruption${run.interruptions === 1 ? "" : "s"}` : ""}
+          {run.blockedAttempts > 0 ? ` · ${run.blockedAttempts} blocked` : ""}
         </div>
       </div>
 
