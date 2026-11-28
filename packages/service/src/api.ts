@@ -57,6 +57,7 @@ import {
   tailLogs,
 } from "./operations.js";
 import { isDungeonCommand, runDungeonCommand } from "./dungeon.js";
+import { isPresetCommand, runPresetCommand } from "./presets.js";
 
 /** Everything a route needs, passed in explicitly by `server.ts`. */
 export interface RequestContext {
@@ -794,6 +795,22 @@ export async function handleRequest(request: Request, context: RequestContext): 
           publish: context.publish,
         };
         return sendJson(await runDungeonCommand(dungeon, type, payload), {}, request, port);
+      }
+    }
+
+    // Presets: GET lists them, POST /api/presets/<action> runs the same
+    // command the socket's `preset.<action>` does, writing Core/Presets.md.
+    if (url.pathname === "/api/presets" || url.pathname.startsWith("/api/presets/")) {
+      const action = url.pathname === "/api/presets" ? "list" : url.pathname.slice("/api/presets/".length);
+      const type = `preset.${action}`;
+      const isRead = action === "list";
+      if (isPresetCommand(type) && request.method === (isRead ? "GET" : "POST")) {
+        const body = isRead ? {} : await readBody<unknown>(request);
+        const payload =
+          typeof body === "object" && body !== null && !Array.isArray(body)
+            ? (body as Record<string, unknown>)
+            : {};
+        return sendJson(await runPresetCommand(context, type, payload), {}, request, port);
       }
     }
 
