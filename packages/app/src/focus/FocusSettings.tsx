@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Plus, ShieldBan, Trash2, X } from "lucide-react";
-import type { Preset, PresetBlock } from "@ascend/shared";
+import type { Preset, PresetBlock, ProtectionGap } from "@ascend/shared";
 import { normaliseHost, presetBlocks } from "@ascend/shared";
 import { api, ApiError } from "../api";
+import { ProtectionGaps } from "./ProtectionGaps";
 
 /**
  * Focus settings: one page for every blocking rule (Stage 2 spec, stories
@@ -18,7 +19,8 @@ import { api, ApiError } from "../api";
  *
  * Deleting asks inline, never through a browser dialog (HANDOFF.md §6.4).
  * The Always-Blocked List gets its own section beside the Presets when it
- * ships; the space for it is already here.
+ * ships; the space for it is already here. Protection Gaps (issue #22) sit
+ * below both, across the page, because they report on every rule at once.
  */
 
 /** The slice of the client this page uses; a seam for tests. */
@@ -396,7 +398,13 @@ export function FocusSettings({
   onChoose,
   onChanged,
   client = api.presets,
+  gapRevision = 0,
+  loadGaps,
 }: {
+  /** Moves on every `protection.gap` event, so the Protection Gaps list reads again. */
+  gapRevision?: number;
+  /** Reads the Protection Gaps; a seam for tests, defaulting to the Service. */
+  loadGaps?: (() => Promise<{ gaps: ProtectionGap[] }>) | undefined;
   /** Moves when the vault may have changed, e.g. after a rescan; the list is read again. */
   revision?: number;
   onClose: () => void;
@@ -574,6 +582,8 @@ export function FocusSettings({
               once; removing waits for the Lock Passphrase and 24 hours. Not built yet.
             </p>
           </section>
+
+          <ProtectionGaps revision={gapRevision} {...(loadGaps ? { load: loadGaps } : {})} />
         </div>
       </div>
     </div>

@@ -8,6 +8,7 @@ import type {
   Note,
   Preset,
   Project,
+  ProtectionGap,
   Realm,
   Task,
   TrashEntry,
@@ -153,6 +154,8 @@ export const api = {
     }>("/api/status"),
   /** The browsers whose extension is connected and heartbeating. */
   extensions: () => request<{ extensions: ExtensionConnection[] }>("/api/extensions"),
+  /** Protection Gaps the Service recorded, newest first; kept in the cache, never the vault. */
+  protectionGaps: () => request<{ gaps: ProtectionGap[] }>("/api/protection-gaps"),
   realms: () => request<{ realms: Realm[] }>("/api/realms"),
   createRealm: (name: string, purpose = "") =>
     request<Realm>("/api/realm", {

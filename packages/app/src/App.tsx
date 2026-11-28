@@ -102,6 +102,8 @@ export function App() {
   } | null>(null);
   /** Moves when Core/Presets.md may have changed, so every view of the Presets reads them again. */
   const [presetRevision, setPresetRevision] = useState(0);
+  /** Moves on each `protection.gap` event, so an open Focus settings page re-reads its gaps. */
+  const [gapRevision, setGapRevision] = useState(0);
   const [taskText, setTaskText] = useState("");
   const [realmDraft, setRealmDraft] = useState({ name: "", purpose: "" });
   const [creatingRealm, setCreatingRealm] = useState(false);
@@ -185,6 +187,10 @@ export function App() {
                 .then((result) => setRealms(result.realms))
                 .catch(() => undefined);
             }
+            return;
+          }
+          if (event.type === "protection.gap") {
+            setGapRevision((count) => count + 1);
             return;
           }
           if (event.type !== "notice.raised" || !isNotice(event.payload)) return;
@@ -867,6 +873,7 @@ export function App() {
       {focusSettings && (
         <FocusSettings
           revision={presetRevision}
+          gapRevision={gapRevision}
           onClose={() => setFocusSettings(null)}
           onChoose={
             focusSettings.choose
