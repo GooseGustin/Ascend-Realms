@@ -333,6 +333,9 @@ function Running({
   const remaining = run.endsAt - now;
   const focused = Math.floor(focusMillis(run, now) / 60_000);
   const scope = run.preset ? `${run.realm} · ${run.preset}` : run.realm;
+  // Filtered on the local clock too, so a pass does not linger for the
+  // second before the Service's push arrives.
+  const openPasses = run.passes.filter((pass) => pass.until > now);
 
   // A wrong phrase keeps the form open for another try; success closes it.
   const confirm = async (event: FormEvent) => {
@@ -360,7 +363,20 @@ function Running({
           ends {clockTime(run.endsAt)} · {focused} min focused
           {run.interruptions > 0 ? ` · ${run.interruptions} interruption${run.interruptions === 1 ? "" : "s"}` : ""}
           {run.blockedAttempts > 0 ? ` · ${run.blockedAttempts} blocked` : ""}
+          {run.overrides > 0 ? ` · ${run.overrides} override${run.overrides === 1 ? "" : "s"}` : ""}
         </div>
+        {/* A Soft Block passed in a browser is open everywhere; saying so here
+            keeps the pass from being a quiet hole in the run. The Service
+            drops a pass at its time, so this list is only ever what is open. */}
+        {openPasses.length > 0 && (
+          <ul className="mt-1 text-[10px] font-mono text-[var(--ink-dim)]" aria-label="Open Soft Blocks">
+            {openPasses.map((pass) => (
+              <li key={pass.host}>
+                {pass.host} open until {clockTime(pass.until)}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-1.5 justify-center">

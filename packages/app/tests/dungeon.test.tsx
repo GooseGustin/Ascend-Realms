@@ -85,6 +85,7 @@ function fakeClient(presets: Preset[] = [DEEP, SKIM, WRITE]) {
         blockedAttempts: 0,
         needsPhrase: preset?.phrase !== undefined,
         rules: resolveEffectiveRules([], preset),
+        passes: [],
         phrase: preset?.phrase,
       };
       return state();
@@ -441,6 +442,7 @@ describe("DungeonPanel — blocked attempts", () => {
         blockedAttempts: 3,
         needsPhrase: true,
         rules: resolveEffectiveRules([], DEEP),
+        passes: [],
       },
       last: undefined,
       presets: [DEEP],
@@ -448,5 +450,44 @@ describe("DungeonPanel — blocked attempts", () => {
     renderPanel(client);
     await screen.findByRole("timer");
     expect(screen.getByText(/3 blocked/)).toBeTruthy();
+  });
+});
+
+describe("DungeonPanel — Soft Block passes", () => {
+  test("a running Dungeon shows its Overrides and which Soft Blocks are open, and until when", async () => {
+    const now = Date.now();
+    const until = now + 8 * MINUTE;
+    const client = fakeClient();
+    client.state = mock(async () => ({
+      now,
+      run: {
+        id: "run-1",
+        realm: "Coding",
+        preset: "Deep",
+        status: "running" as const,
+        startedAt: now - 5 * MINUTE,
+        endsAt: now + 45 * MINUTE,
+        pausedAt: undefined,
+        pausedMs: 0,
+        interruptions: 0,
+        overrides: 2,
+        blockedAttempts: 0,
+        needsPhrase: true,
+        rules: resolveEffectiveRules([], DEEP),
+        passes: [
+          { host: "reddit.com", until },
+          { host: "x.com", until: now - 1_000 },
+        ],
+      },
+      last: undefined,
+      presets: [DEEP],
+    }));
+    renderPanel(client);
+    await screen.findByRole("timer");
+    expect(screen.getByText(/2 overrides/)).toBeTruthy();
+    const open = screen.getByRole("list", { name: "Open Soft Blocks" });
+    expect(open.textContent).toContain("reddit.com open until");
+    // A pass whose time has come is not shown as open.
+    expect(open.textContent).not.toContain("x.com");
   });
 });
