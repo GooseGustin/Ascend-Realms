@@ -22,6 +22,7 @@ import {
   type TaskTarget,
 } from "./operations.js";
 import { DUNGEON_COMMANDS, type DungeonContext, isDungeonCommand, runDungeonCommand } from "./dungeon.js";
+import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
 
 /**
  * The WebSocket protocol (IMPLEMENTATION.md §2, HANDOFF.md T9).
@@ -65,6 +66,7 @@ export const COMMANDS = [
   "extension.heartbeat",
   "reminder.list",
   ...DUNGEON_COMMANDS,
+  ...PRESET_COMMANDS,
 ] as const;
 
 /** Events the Service pushes. */
@@ -309,6 +311,7 @@ async function runCommand(
       return { reminders: listReminders(context.database, (context.now ?? Date.now)()) };
     default:
       if (isDungeonCommand(type)) return runDungeonCommand(dungeonContext(context), type, payload);
+      if (isPresetCommand(type)) return runPresetCommand(context, type, payload);
       throw new OperationError(ErrorCodes.unknownCommand, `Unknown command "${type}"`);
   }
 }

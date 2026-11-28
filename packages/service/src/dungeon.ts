@@ -11,6 +11,7 @@ import type {
 import { focusMillis, localDateString, resolveEffectiveRules } from "@ascend/shared";
 import { queryRealms, reindexNote } from "./indexer.js";
 import { type OperationContext, OperationError } from "./operations.js";
+import { loadPresets } from "./presets.js";
 import { resolveInside, writeFileAtomic } from "./vault.js";
 
 /**
@@ -144,51 +145,10 @@ function publicRun(run: StoredRun): DungeonRun {
   };
 }
 
-// ------------------------------------------------------------------ presets
+// ------------------------------------------------------------------ realms
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-}
-
-/**
- * The Presets in `Core/Presets.md`, read from the index's copy of its
- * frontmatter rather than the file — the note is truth, the index makes it
- * queryable, and nothing parses Markdown on render. Entries without a name
- * are skipped; the first of two with one name wins.
- */
-export function loadPresets(context: Pick<DungeonContext, "database">): Preset[] {
-  const row = context.database
-    .query("SELECT frontmatter_json FROM notes WHERE path = 'Core/Presets.md'")
-    .get() as { frontmatter_json?: string | null } | null;
-  if (!row?.frontmatter_json) return [];
-  let frontmatter: unknown;
-  try {
-    frontmatter = JSON.parse(row.frontmatter_json);
-  } catch {
-    return [];
-  }
-  const entries = (frontmatter as { presets?: unknown } | null)?.presets;
-  if (!Array.isArray(entries)) return [];
-  const presets: Preset[] = [];
-  for (const entry of entries) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const record = entry as Record<string, unknown>;
-    const name = typeof record.name === "string" ? record.name.trim() : "";
-    if (!name || presets.some((preset) => preset.name === name)) continue;
-    const phrase = typeof record.phrase === "string" && record.phrase.trim() ? record.phrase : undefined;
-    const minutes = record["suggested-duration-minutes"];
-    presets.push({
-      name,
-      allowlist: stringList(record.allowlist),
-      blocklist: stringList(record.blocklist),
-      hard: stringList(record.hard),
-      soft: stringList(record.soft),
-      phrase,
-      suggestedMinutes:
-        typeof minutes === "number" && Number.isInteger(minutes) && minutes > 0 ? minutes : undefined,
-    });
-  }
-  return presets;
 }
 
 // -------------------------------------------------------------------- state

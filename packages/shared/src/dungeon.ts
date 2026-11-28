@@ -8,6 +8,9 @@
  * precedence order is how "why is this blocked?" gets two answers.
  */
 
+/** Where the user-level Presets live, vault-relative (ADR-0013). */
+export const PRESETS_PATH = "Core/Presets.md";
+
 /**
  * A Preset as `Core/Presets.md` declares it (DESIGN.md §6, ADR-0018). Every
  * list holds hostnames, never Realm names: a domain is a website here.
@@ -126,16 +129,56 @@ export function resolveEffectiveRules(
     (host) => !alwaysSet.has(host),
   );
   const allowed = new Set([...allowlist, ...always]);
-  const declaredHard = new Set(hostList(preset.hard));
-  const declaredSoft = new Set(hostList(preset.soft));
   const hard: string[] = [];
   const soft: string[] = [];
-  for (const host of hostList([...preset.blocklist, ...preset.hard, ...preset.soft])) {
-    if (allowed.has(host)) continue;
-    if (declaredSoft.has(host) && !declaredHard.has(host)) soft.push(host);
-    else hard.push(host);
+  for (const block of presetBlocks(preset)) {
+    if (allowed.has(block.host)) continue;
+    (block.kind === "soft" ? soft : hard).push(block.host);
   }
   return { alwaysBlocked: always, allowlist, hard, soft };
+}
+
+/** One site a Preset blocks, and how: Hard never loads, Soft asks for the phrase. */
+export interface PresetBlock {
+  host: string;
+  kind: "hard" | "soft";
+}
+
+/**
+ * Every site a Preset blocks, each classified once, sorted by hostname. The
+ * resolver and the Focus settings editor both read a Preset through this, so
+ * the page shows a site as Hard exactly when a Dungeon would treat it so.
+ *
+ * A blocklist entry the Preset classifies as neither is Hard: an unclassified
+ * distraction should fail closed, and a user who wants a way through can list
+ * it under `soft`. An entry listed as both is Hard, for the same reason.
+ */
+export function presetBlocks(preset: Pick<Preset, "blocklist" | "hard" | "soft">): PresetBlock[] {
+  const declaredHard = new Set(hostList(preset.hard));
+  const declaredSoft = new Set(hostList(preset.soft));
+  return hostList([...preset.blocklist, ...preset.hard, ...preset.soft]).map((host) => ({
+    host,
+    kind: declaredSoft.has(host) && !declaredHard.has(host) ? "soft" : "hard",
+  }));
+}
+
+/**
+ * A hostname as a Preset stores it, from whatever the user typed: trimmed,
+ * lower-cased, with any scheme, path, query or port dropped, so pasting
+ * `https://www.reddit.com/r/all` gives `www.reddit.com`. Returns `undefined`
+ * when what is left is not a hostname. A Domain is a website here, always.
+ */
+export function normaliseHost(value: string): string | undefined {
+  const host = value
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/:\d+$/, "")
+    .replace(/\.$/, "");
+  if (host.length === 0 || host.length > 253) return undefined;
+  const label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+  return new RegExp(`^${label}(?:\\.${label})*$`).test(host) ? host : undefined;
 }
 
 /** Milliseconds of focus so far: the run up to `at`, less every paused stretch. */
