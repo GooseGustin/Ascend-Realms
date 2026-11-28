@@ -29,6 +29,11 @@ const connection = createConnection({
   setTimer: (callback, ms) => setTimeout(callback, ms),
   clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   identity: { browser: detectBrowser(navigator), version: chrome.runtime.getManifest().version },
+  // A socket closing because the Service stopped is routine; any other failure
+  // is worth seeing in the service worker's console.
+  onError: (reason) => {
+    if (reason !== "closed") console.warn(`Ascend: connection attempt failed: ${reason}`);
+  },
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {

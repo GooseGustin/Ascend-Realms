@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { EXTENSION_ID, NATIVE_DISCOVER, NATIVE_DISCOVER_RESPONSE } from "@ascend/shared";
+import {
+  EXTENSION_ID,
+  NATIVE_DISCOVER,
+  NATIVE_DISCOVER_RESPONSE,
+  NATIVE_HOST_NAME,
+  NATIVE_HOST_NAME_RULE,
+} from "@ascend/shared";
 import { installNativeHost } from "../src/cli-commands";
 import {
   answerNativeMessage,
@@ -16,7 +22,7 @@ setDefaultTimeout(30_000);
 
 // Every browser looks the host up by filename, `<name>.json`, so the name is
 // part of the contract rather than an implementation detail.
-const MANIFEST_FILE = "ascend-realms-native-host.json";
+const MANIFEST_FILE = "ascend_realms.native_host.json";
 
 describe("native host install", () => {
   let root: string;
@@ -29,6 +35,13 @@ describe("native host install", () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  // The other tests run the host directly, so they would pass with a name the
+  // browser refuses to look up. This one applies the browser's own rule.
+  it("uses a host name Chromium accepts", () => {
+    expect(NATIVE_HOST_NAME).toMatch(NATIVE_HOST_NAME_RULE);
+    expect(NATIVE_HOST_NAME_RULE.test("ascend-realms-native-host")).toBe(false);
+  });
+
   it("writes a Chromium manifest that allowlists only the extension's fixed ID", async () => {
     const configDir = path.join(root, "config");
     const browserDir = path.join(root, "browser", "NativeMessagingHosts");
@@ -38,7 +51,7 @@ describe("native host install", () => {
     await installNativeHost(configDir, { directories: [browserDir], registryKeys: [] }, async () => {});
 
     const manifest = JSON.parse(await readFile(path.join(browserDir, MANIFEST_FILE), "utf8"));
-    expect(manifest.name).toBe("ascend-realms-native-host");
+    expect(manifest.name).toBe("ascend_realms.native_host");
     expect(manifest.type).toBe("stdio");
     // Chromium reads `allowed_origins`; `allowed_extensions` is Firefox's key
     // and Chrome ignores it, which would leave the host unreachable.

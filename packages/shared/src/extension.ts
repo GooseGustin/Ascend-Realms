@@ -18,8 +18,17 @@ export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`;
  * The name browsers look the native host up by. It is the manifest's `name`,
  * the manifest's file name (`<name>.json`) and the Windows registry key, and the
  * extension passes it to `chrome.runtime.sendNativeMessage`.
+ *
+ * Chromium accepts only lowercase letters, digits, `_` and `.` here, with no
+ * leading, trailing or doubled dot. A hyphen makes `sendNativeMessage` fail
+ * with "Invalid native messaging host name specified" before the browser ever
+ * reads the registry, which is what the first name, `ascend-realms-native-host`,
+ * did. `NATIVE_HOST_NAME_RULE` holds the rule so a test can check it.
  */
-export const NATIVE_HOST_NAME = "ascend-realms-native-host";
+export const NATIVE_HOST_NAME = "ascend_realms.native_host";
+
+/** Chromium's rule for a native messaging host name (see `NATIVE_HOST_NAME`). */
+export const NATIVE_HOST_NAME_RULE = /^[a-z0-9_]+(\.[a-z0-9_]+)*$/;
 
 /** One message type in each direction between the extension and the native host. */
 export const NATIVE_DISCOVER = "ascend.discover";

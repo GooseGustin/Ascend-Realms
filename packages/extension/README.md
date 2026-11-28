@@ -8,7 +8,7 @@ tickets and build on this connection.
 
 ## How the connection works
 
-1. `background.ts` calls `chrome.runtime.sendNativeMessage("ascend-realms-native-host", { type: "ascend.discover" })`.
+1. `background.ts` calls `chrome.runtime.sendNativeMessage("ascend_realms.native_host", { type: "ascend.discover" })`.
 2. The browser starts the native host that `ascend native-host` registered. The host finds the
    running Service from its lock file and spends the CLI credential to mint a **one-time** token
    (`POST /api/handshake/token`). It replies `{ port, token }`. The CLI credential never leaves
@@ -40,7 +40,7 @@ bun run ascend -- native-host             # (re-)registers the native host for C
 ```
 
 The Service also registers the native host on its first foreground run. On Windows that writes
-`HKCU\Software\Google\Chrome\NativeMessagingHosts\ascend-realms-native-host` and the matching
+`HKCU\Software\Google\Chrome\NativeMessagingHosts\ascend_realms.native_host` and the matching
 `Microsoft\Edge` key. On macOS and Linux it writes a `<name>.json` into each browser's
 `NativeMessagingHosts` directory.
 

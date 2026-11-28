@@ -23,6 +23,7 @@ function harness(replies: unknown[]) {
   let nextHandle = 0;
   const timers = new Map<number, { at: number; callback: () => void }>();
   const sockets: FakeSocket[] = [];
+  const errors: string[] = [];
   let discoveries = 0;
 
   const connection = createConnection({
@@ -51,6 +52,7 @@ function harness(replies: unknown[]) {
       timers.delete(handle as number);
     },
     identity: { browser: "Edge", version: "0.1.0" },
+    onError: (reason) => errors.push(reason),
   });
 
   /** Moves the clock, firing due timers in order, and lets promises settle. */
@@ -67,7 +69,7 @@ function harness(replies: unknown[]) {
     now = until;
   }
 
-  return { connection, sockets, advance, discoveries: () => discoveries };
+  return { connection, sockets, errors, advance, discoveries: () => discoveries };
 }
 
 async function flush(): Promise<void> {
@@ -152,11 +154,13 @@ describe("connection", () => {
   });
 
   test("a missing native host counts as a failure, not a crash", async () => {
-    const { connection, advance, sockets } = harness([new Error("Specified native messaging host not found."), discovery(4100, "t")]);
+    const { connection, advance, sockets, errors } = harness([new Error("Specified native messaging host not found."), discovery(4100, "t")]);
     connection.ensureConnected();
     await flush();
     expect(connection.state()).toBe("waiting");
     expect(connection.lastError()).toContain("native messaging host");
+    // The reason is reported, so the worker's console shows why it is retrying.
+    expect(errors).toEqual(["Specified native messaging host not found."]);
     await advance(1_000);
     expect(sockets).toHaveLength(1);
   });
