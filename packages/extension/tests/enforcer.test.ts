@@ -25,6 +25,8 @@ function fakeBrowser() {
   const requests: Array<{ type: string; payload: Record<string, unknown> }> = [];
   const expiries: Array<number | undefined> = [];
   const errors: string[] = [];
+  /** The fault the connection would be carrying in its heartbeats, if any. */
+  const faultsRaised: string[] = [];
   let updates = 0;
   /** Which runs the Service still counts attempts for. */
   const liveRuns = new Set<string>();
@@ -52,6 +54,11 @@ function fakeBrowser() {
       },
       now: () => now,
       onError: (message) => errors.push(message),
+      // The connection holds at most one dynamic-rules fault, as these do.
+      reportFault: (detail) => faultsRaised.splice(0, faultsRaised.length, detail),
+      clearFault: () => {
+        faultsRaised.length = 0;
+      },
     });
 
   return {
@@ -61,6 +68,8 @@ function fakeBrowser() {
     requests,
     expiries,
     errors,
+    faultsRaised,
+    faults: () => [...faultsRaised],
     updates: () => updates,
     setNow: (value: number) => {
       now = value;
@@ -146,13 +155,28 @@ describe("the enforcer", () => {
     expect(browser.updates()).toBe(before);
   });
 
-  test("reports rules the browser refused, rather than failing silently", async () => {
+  test("reports rules the browser refused as a fault, and clears it once they apply", async () => {
     const browser = fakeBrowser();
     browser.setOnline(true);
     browser.refuse("Rule count exceeded");
     await browser.wake().receive(rulesFor("run-1", ["facebook.com"]));
-    expect(browser.requests).toContainEqual({ type: "blocking.failed", payload: { error: "Rule count exceeded" } });
+    expect(browser.faults()).toEqual(["Rule count exceeded"]);
     expect(browser.errors.some((message) => message.includes("Rule count exceeded"))).toBe(true);
+    // The fault goes out with the heartbeat, not as a one-off command.
+    expect(browser.requests.map((request) => request.type)).not.toContain("blocking.failed");
+
+    browser.refuse(undefined);
+    await browser.wake().reconcile();
+    expect(blockedHosts(browser.dynamic())).toEqual(["facebook.com"]);
+    expect(browser.faults()).toEqual([]);
+  });
+
+  test("rules already right clear a fault left by an earlier wake", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(rulesFor("run-1", ["facebook.com"]));
+    browser.faultsRaised.push("stale");
+    await browser.wake().reconcile();
+    expect(browser.faults()).toEqual([]);
   });
 });
 

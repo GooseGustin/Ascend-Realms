@@ -56,5 +56,13 @@ export function rulesetFaultCode(rulesetId: string): string {
   return `ruleset:${rulesetId}`;
 }
 
+/**
+ * The fault code for Chrome refusing the dynamic rules a Dungeon or the
+ * Always-Blocked List needs (`updateDynamicRules` rejected, issue #12). Chrome
+ * applies such an update whole or not at all, so the browser is enforcing the
+ * old rules or none while the user believes they are protected.
+ */
+export const DYNAMIC_RULES_FAULT = "dnr:dynamic";
+
 /** The rule a fault code must match; the Service refuses a heartbeat that breaks it. */
 export const PROTECTION_FAULT_CODE_RULE = /^[a-z0-9_.:-]{1,64}$/;

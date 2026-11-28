@@ -1,4 +1,11 @@
-import { BLOCKING_MESSAGES, NATIVE_DISCOVER, NATIVE_HOST_NAME, type Notice, parseBlockingRules } from "@ascend/shared";
+import {
+  BLOCKING_MESSAGES,
+  DYNAMIC_RULES_FAULT,
+  NATIVE_DISCOVER,
+  NATIVE_HOST_NAME,
+  type Notice,
+  parseBlockingRules,
+} from "@ascend/shared";
 import { detectBrowser } from "./browser.js";
 import { createConnection } from "./connection.js";
 import { createEnforcer, emptyStore, type EnforcerStore } from "./enforcer.js";
@@ -108,6 +115,11 @@ const enforcer = createEnforcer({
   request: (type, payload) => requestService(type, payload),
   now: () => Date.now(),
   onError: (message) => console.warn(`Ascend: ${message}`),
+  // Chrome refusing the rules is a Protection Gap (issue #22): the fault rides
+  // every heartbeat until an update succeeds. Only called after the module
+  // has run to the end, by which point `connection` exists.
+  reportFault: (detail) => connection.reportFault(DYNAMIC_RULES_FAULT, detail),
+  clearFault: () => connection.clearFault(DYNAMIC_RULES_FAULT),
 });
 
 const connection = createConnection({
@@ -162,8 +174,20 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   if ((message as { type?: unknown }).type === BLOCKED_MESSAGE) void enforcer.blocked();
 });
 
+// Protection Gaps (issue #22). Incognito access off means a private window is
+// unblocked, so every heartbeat says whether it is allowed. Toggling it in the
+// browser's extension page restarts the worker, but it is read again on every
+// alarm too, because that is cheap.
+const checkIncognito = (): void => {
+  chrome.extension.isAllowedIncognitoAccess().then(
+    (allowed) => connection.reportIncognito(allowed),
+    () => undefined,
+  );
+};
+
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === RECONNECT_ALARM) {
+    checkIncognito();
     connection.ensureConnected();
     void enforcer.reconcile();
   }
@@ -177,4 +201,5 @@ void chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });
 // Every wake puts the browser's rules right from storage before anything else,
 // so a run that ended while the worker slept is cleared at once.
 void enforcer.reconcile();
+checkIncognito();
 connection.ensureConnected();

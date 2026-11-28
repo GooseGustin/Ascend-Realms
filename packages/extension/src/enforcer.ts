@@ -41,6 +41,15 @@ export interface EnforcerDeps {
   now(): number;
   /** Told about failures the user should be able to find in the worker's console. */
   onError?: (message: string) => void;
+  /**
+   * Told whether the browser is enforcing what it should: `reportFault` with
+   * Chrome's reason when it refuses the dynamic rules, `clearFault` once the
+   * rules it holds are right. `background.ts` passes these on to the
+   * connection, which carries the fault in every heartbeat, so the Service
+   * keeps a Protection Gap open until it clears (issue #22).
+   */
+  reportFault?: (detail: string) => void;
+  clearFault?: () => void;
 }
 
 /** The handle `background.ts` holds. */
@@ -84,18 +93,24 @@ export function createEnforcer(deps: EnforcerDeps): Enforcer {
     const dungeon = store.rules?.dungeon;
     deps.scheduleExpiry(dungeon && dungeon.endsAt > now ? dungeon.endsAt : undefined);
     const existing = await deps.getRules();
-    if (sameRules(existing, desired)) return;
+    if (sameRules(existing, desired)) {
+      deps.clearFault?.();
+      return;
+    }
     try {
       await deps.updateRules(
         existing.map((rule) => rule.id),
         desired,
       );
+      deps.clearFault?.();
     } catch (caught) {
       // Chrome changed nothing, so the browser is enforcing the old rules or
-      // none while the user believes the run is protected. Say so, loudly.
+      // none while the user believes the run is protected. Say so, loudly:
+      // the fault rides every heartbeat, which keeps a Protection Gap open,
+      // and survives a reconnect that a one-off message would not.
       const message = caught instanceof Error ? caught.message : String(caught);
       report(`could not apply blocking rules: ${message}`);
-      await deps.request(BLOCKING_MESSAGES.failed, { error: message }).catch(() => undefined);
+      deps.reportFault?.(message);
     }
   };
 

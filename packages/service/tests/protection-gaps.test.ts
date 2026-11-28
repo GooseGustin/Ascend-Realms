@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
-import { type ProtectionGap, type ProtocolEnvelope, rulesetFaultCode } from "@ascend/shared";
+import { DYNAMIC_RULES_FAULT, type ProtectionGap, type ProtocolEnvelope, rulesetFaultCode } from "@ascend/shared";
 import { migrateDatabase } from "../src/migrate.js";
 import { bootstrapVault } from "../src/vault.js";
 import { serviceState } from "../src/operations.js";
@@ -229,6 +229,18 @@ describe("faults reported by the extension", () => {
     clock += 20_000;
     await beat(EDGE, "Edge", { faults: [] });
     expect(await gaps()).toMatchObject([{ kind: "fault", code: "ruleset:adult", endedAt: iso(START + 20_000) }]);
+  });
+
+  test("Chrome refusing the dynamic rules is a gap until an update succeeds", async () => {
+    await beat(EDGE, "Edge", { faults: [{ code: DYNAMIC_RULES_FAULT, detail: "Rule count exceeded" }] });
+    clock += 20_000;
+    await beat(EDGE, "Edge", { faults: [{ code: DYNAMIC_RULES_FAULT, detail: "Rule count exceeded" }] });
+    expect(await gaps()).toMatchObject([
+      { kind: "fault", browser: "Edge", code: "dnr:dynamic", detail: "Rule count exceeded", endedAt: undefined },
+    ]);
+    clock += 5_000;
+    await beat(EDGE, "Edge", { faults: [] });
+    expect(await gaps()).toMatchObject([{ code: "dnr:dynamic", startedAt: iso(START), endedAt: iso(START + 25_000) }]);
   });
 
   test("a malformed fault list refuses the heartbeat", async () => {

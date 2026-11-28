@@ -22,10 +22,9 @@ export const BLOCKING_MESSAGES = {
   rules: "blocking.rules",
   /** Command, extension only: `{ runId, count }` blocked page loads to add to the run. */
   attempts: "blocking.attempts",
-  /** Command, extension only: `{ error }` — the browser refused the rules it was given. */
-  failed: "blocking.failed",
-  /** Event: an extension reported `blocking.failed`. Payload is a `BlockingFailure`. */
-  failedEvent: "blocking.failed",
+  // A browser refusing its rules has no message of its own: the extension
+  // carries it as the `DYNAMIC_RULES_FAULT` in every heartbeat, which the
+  // Service records as a Protection Gap until it clears (issue #22).
 } as const;
 
 /** A Dungeon's share of the rules: in force until `endsAt`, and not a moment after. */
@@ -49,13 +48,6 @@ export interface DungeonBlocking {
 export interface BlockingRules {
   /** The run in progress, or `undefined` when no Dungeon runs. */
   dungeon: DungeonBlocking | undefined;
-}
-
-/** What the app is told when a browser could not apply its rules. */
-export interface BlockingFailure {
-  browser: string;
-  error: string;
-  at: number;
 }
 
 /**

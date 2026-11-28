@@ -6,6 +6,7 @@ import {
   NOTICE_SHOW,
   type DiscoveryResponse,
   type Notice,
+  type ProtectionFault,
 } from "@ascend/shared";
 
 /**
@@ -97,6 +98,20 @@ export interface Connection {
    * leave a caller waiting for ever.
    */
   request(type: string, payload: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Whether the browser lets the extension run in Incognito windows. Every
+   * heartbeat carries it, and the Service records "off" as a Protection Gap.
+   */
+  reportIncognito(allowed: boolean): void;
+  /**
+   * Reports an enforcement failure, e.g. `reportFault(DYNAMIC_RULES_FAULT,
+   * "Rule count exceeded")` when Chrome refuses the dynamic rules. It rides
+   * every heartbeat until `clearFault`, so a reconnect never loses it, and the
+   * Service keeps a Protection Gap open meanwhile (issue #22).
+   */
+  reportFault(code: string, detail?: string): void;
+  /** Withdraws a fault once the failure is fixed, which closes its gap. */
+  clearFault(code: string): void;
 }
 
 /**
@@ -141,15 +156,30 @@ export function socketUrl(discovery: DiscoveryResponse): string {
 }
 
 /**
- * A heartbeat command in the protocol envelope (IMPLEMENTATION.md §2).
- * `focused` is left out when the browser cannot say.
+ * What a heartbeat reports beside who is sending it: window focus, for
+ * notice delivery (#21), and enforcement, for Protection Gaps (#22). A field
+ * the browser cannot say is left out, so the Service records nothing for it
+ * rather than a guess.
  */
+export interface HeartbeatReport {
+  focused?: boolean | undefined;
+  incognitoAllowed?: boolean | undefined;
+  /** Present, the whole list of what is failing now; `[]` means nothing is. */
+  faults?: ProtectionFault[] | undefined;
+}
+
+/** A heartbeat command in the protocol envelope (IMPLEMENTATION.md §2). The one builder. */
 export function heartbeatEnvelope(
   id: string,
   identity: { browser: string; version: string },
-  focused?: boolean,
+  report: HeartbeatReport = {},
 ): string {
-  const payload = focused === undefined ? identity : { ...identity, focused };
+  const payload = {
+    ...identity,
+    ...(report.focused === undefined ? {} : { focused: report.focused }),
+    ...(report.incognitoAllowed === undefined ? {} : { incognitoAllowed: report.incognitoAllowed }),
+    ...(report.faults === undefined ? {} : { faults: report.faults }),
+  };
   return JSON.stringify({ v: 1, id, kind: "command", type: "extension.heartbeat", payload });
 }
 
@@ -197,6 +227,23 @@ export function createConnection(deps: ConnectionDeps): Connection {
   let attempt = 0;
   // Commands awaiting their reply, by command id.
   const waiting = new Map<string, { resolve: (payload: unknown) => void; reject: (error: Error) => void }>();
+  // What the next heartbeat reports about enforcement (issue #22). Unknown
+  // Incognito access is left out, so the Service records nothing for it.
+  let incognitoAllowed: boolean | undefined;
+  const faults = new Map<string, string | undefined>();
+
+  /** Every heartbeat, on the beat or out of it, is built here. */
+  const heartbeat = (): string =>
+    heartbeatEnvelope(newId(), deps.identity, {
+      focused: deps.focused?.(),
+      incognitoAllowed,
+      faults: [...faults].map(([code, detail]) => ({ code, ...(detail ? { detail } : {}) })),
+    });
+
+  /** An out-of-cycle heartbeat, so a change reaches the Service now. */
+  const beatNow = (): void => {
+    if (state === "open" && openSocket) openSocket.send(heartbeat());
+  };
 
   const rejectWaiting = (reason: string): void => {
     for (const entry of waiting.values()) entry.reject(new Error(reason));
@@ -275,7 +322,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
 
   const beat = (socket: SocketLike, current: number): void => {
     if (current !== attempt || state !== "open") return;
-    socket.send(heartbeatEnvelope(newId(), deps.identity, deps.focused?.()));
+    socket.send(heartbeat());
     heartbeatTimer = deps.setTimer(() => beat(socket, current), HEARTBEAT_INTERVAL_MS);
   };
 
@@ -338,10 +385,19 @@ export function createConnection(deps: ConnectionDeps): Connection {
     },
     state: () => state,
     lastError: () => error,
-    reportFocus() {
-      if (state === "open" && openSocket) {
-        openSocket.send(heartbeatEnvelope(newId(), deps.identity, deps.focused?.()));
-      }
+    reportFocus: beatNow,
+    reportIncognito(allowed) {
+      if (incognitoAllowed === allowed) return;
+      incognitoAllowed = allowed;
+      beatNow();
+    },
+    reportFault(code, detail) {
+      if (faults.has(code) && faults.get(code) === detail) return;
+      faults.set(code, detail);
+      beatNow();
+    },
+    clearFault(code) {
+      if (faults.delete(code)) beatNow();
     },
     request(type, payload) {
       const socket = openSocket;

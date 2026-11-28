@@ -1,4 +1,4 @@
-import { BLOCKING_MESSAGES, type BlockingFailure, type BlockingRules, blockingRulesFor } from "@ascend/shared";
+import { BLOCKING_MESSAGES, type BlockingRules, blockingRulesFor } from "@ascend/shared";
 import { type DungeonContext, dungeonState, recordBlockedAttempts } from "./dungeon.js";
 import { OperationError } from "./operations.js";
 
@@ -18,11 +18,7 @@ import { OperationError } from "./operations.js";
  */
 
 /** The socket commands this module answers. */
-export const BLOCKING_COMMANDS = [
-  BLOCKING_MESSAGES.rules,
-  BLOCKING_MESSAGES.attempts,
-  BLOCKING_MESSAGES.failed,
-] as const;
+export const BLOCKING_COMMANDS = [BLOCKING_MESSAGES.rules, BLOCKING_MESSAGES.attempts] as const;
 
 /** Whether a command type belongs to this module. */
 export function isBlockingCommand(type: string): boolean {
@@ -49,7 +45,7 @@ function invalid(message: string): OperationError {
 
 function requireExtension(caller: BlockingCaller, what: string): void {
   // Only the extension sees page loads and applies rules. The app reporting
-  // either would let a page script inflate a Session or fake a failure.
+  // either would let a page script inflate a Session.
   if (caller.client !== "extension") {
     throw new OperationError("forbidden", `Only the extension reports ${what}`);
   }
@@ -57,8 +53,8 @@ function requireExtension(caller: BlockingCaller, what: string): void {
 
 /**
  * Runs one `blocking.*` command. `blocking.rules` is open to any client, since
- * the rules are what the launcher already shows; the two reports are the
- * extension's alone.
+ * the rules are what the launcher already shows; reporting blocked attempts
+ * is the extension's alone.
  */
 export function runBlockingCommand(
   context: DungeonContext,
@@ -76,21 +72,9 @@ export function runBlockingCommand(
       if (typeof count !== "number") throw invalid('"count" must be a number');
       return { counted: recordBlockedAttempts(context, { runId, count }) };
     }
-    case BLOCKING_MESSAGES.failed: {
-      requireExtension(caller, "blocking failures");
-      const { error } = payload;
-      if (typeof error !== "string" || error.length === 0) throw invalid('"error" must be a non-empty string');
-      // A browser that cannot enforce is unprotected while it believes it is
-      // protected. It is pushed to the app rather than only logged, so the
-      // Protection Gap work has a signal to record.
-      const failure: BlockingFailure = {
-        browser: caller.browser ?? "Chromium",
-        error: error.slice(0, 500),
-        at: (context.now ?? Date.now)(),
-      };
-      context.publish?.(BLOCKING_MESSAGES.failedEvent, failure);
-      return { ok: true };
-    }
+    // A browser refusing its rules is not a command here: the extension
+    // carries it as the `dnr:dynamic` fault in every heartbeat, and the
+    // Protection Gap monitor records it (issue #22).
     default:
       throw new OperationError("unknown_command", `Unknown command "${type}"`);
   }
