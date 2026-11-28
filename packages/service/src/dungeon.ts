@@ -22,7 +22,7 @@ import { resolveInside, writeFileAtomic } from "./vault.js";
  * background-tab timers; the app tab only draws a countdown from the times
  * this module reports.
  *
- * The live run is kept in SQLite (`004_dungeon.sql`), never in the vault: the
+ * The live run is kept in SQLite (`005_dungeon.sql`), never in the vault: the
  * Session is appended to `Core/Sessions/YYYY-MM-DD.md` only once the run ends,
  * so git never commits a half-written record (ADR-0013).
  *

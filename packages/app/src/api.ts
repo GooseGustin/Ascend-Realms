@@ -1,7 +1,7 @@
 import type {
-  ExtensionConnection,
   DungeonOverview,
   DungeonState,
+  ExtensionConnection,
   GitStatus,
   InboxDestination,
   InboxItem,

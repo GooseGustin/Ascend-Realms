@@ -5,6 +5,7 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import type { DungeonOverview, DungeonState, Preset, ProtocolEnvelope, SessionRecord } from "@ascend/shared";
 import { resolveEffectiveRules } from "@ascend/shared";
+import { createExtensionRegistry } from "../src/extensions.js";
 import { migrateDatabase } from "../src/migrate.js";
 import { rebuildIndex } from "../src/indexer.js";
 import { bootstrapVault } from "../src/vault.js";
@@ -58,6 +59,7 @@ function protocolContext(events = createEventLog(100)): ProtocolContext {
     database,
     logger: { tail: async () => "" },
     events,
+    extensions: createExtensionRegistry(),
     dedup: createDedupCache(60_000),
     describe: () => ({ vault, environment: "development", port: 0 }),
     snapshot: () =>
@@ -439,6 +441,7 @@ describe("the HTTP routes the app tab uses", () => {
         auth: createAuthState("dungeon-token"),
         startedAt: 0,
         appDistDirectory: path.join(root, "dist"),
+        extensions: createExtensionRegistry(),
         getPort: () => PORT,
         stop: async () => {},
       },
