@@ -63,7 +63,17 @@ export interface ConnectionDeps {
    * Service offers the notice to another browser.
    */
   onNotice?: (notice: Notice) => Promise<unknown>;
+  /** Told each time a socket opens, after the first heartbeat is sent. */
+  onOpen?: () => void;
+  /**
+   * Handed every other `event` envelope the Service pushes, such as
+   * `blocking.rules`. `notice.show` goes to `onNotice` instead, never here.
+   */
+  onEvent?: (type: string, payload: unknown) => void;
 }
+
+/** How long a command waits for its reply before it is given up as lost. */
+export const REQUEST_TIMEOUT_MS = 10_000;
 
 /** Where the connection is, for diagnostics and tests. */
 export type ConnectionState = "idle" | "discovering" | "connecting" | "open" | "waiting";
@@ -80,6 +90,13 @@ export interface Connection {
    * gains focus, so a notice raised a moment later goes to this browser.
    */
   reportFocus(): void;
+  /**
+   * Sends a command and resolves with its response payload. Rejects when no
+   * socket is open, when the Service answers with an error, when the socket
+   * closes first, or after `REQUEST_TIMEOUT_MS`, so a half-open socket cannot
+   * leave a caller waiting for ever.
+   */
+  request(type: string, payload: Record<string, unknown>): Promise<unknown>;
 }
 
 /**
@@ -147,16 +164,23 @@ export function noticeAckEnvelope(id: string, noticeId: string): string {
  * broadcast `notice.raised` is the app's toast, and the extension ignores it.
  */
 export function parseNoticeShow(data: string): Notice | undefined {
+  return noticeIn(parseEnvelope(data));
+}
+
+/** A raw socket message as an object, or `undefined` when it is not one. */
+function parseEnvelope(data: string): Record<string, unknown> | undefined {
   let envelope: unknown;
   try {
     envelope = JSON.parse(data);
   } catch {
     return undefined;
   }
-  if (typeof envelope !== "object" || envelope === null) return undefined;
-  const value = envelope as Record<string, unknown>;
-  if (value.kind !== "event" || value.type !== NOTICE_SHOW) return undefined;
-  return isNotice(value.payload) ? value.payload : undefined;
+  return typeof envelope === "object" && envelope !== null ? (envelope as Record<string, unknown>) : undefined;
+}
+
+function noticeIn(envelope: Record<string, unknown> | undefined): Notice | undefined {
+  if (envelope?.kind !== "event" || envelope.type !== NOTICE_SHOW) return undefined;
+  return isNotice(envelope.payload) ? envelope.payload : undefined;
 }
 
 /** Creates the connection. It does nothing until `ensureConnected` is called. */
@@ -171,6 +195,66 @@ export function createConnection(deps: ConnectionDeps): Connection {
   // Each attempt gets a number, so callbacks from a superseded socket or a
   // late discovery reply cannot act on the current one.
   let attempt = 0;
+  // Commands awaiting their reply, by command id.
+  const waiting = new Map<string, { resolve: (payload: unknown) => void; reject: (error: Error) => void }>();
+
+  const rejectWaiting = (reason: string): void => {
+    for (const entry of waiting.values()) entry.reject(new Error(reason));
+    waiting.clear();
+  };
+
+  /** Settles the command a response or error answers. */
+  const answer = (envelope: Record<string, unknown>): void => {
+    const { id, kind, payload } = envelope;
+    if (typeof id !== "string") return;
+    const entry = waiting.get(id);
+    if (!entry) return;
+    waiting.delete(id);
+    if (kind === "response") {
+      entry.resolve(payload);
+      return;
+    }
+    const code = typeof payload === "object" && payload !== null ? (payload as { code?: unknown }).code : undefined;
+    entry.reject(new Error(typeof code === "string" ? code : "error"));
+  };
+
+  /** Shows a notice and acknowledges it once it is up. */
+  const showNotice = (socket: SocketLike, current: number, notice: Notice): void => {
+    if (!deps.onNotice) return;
+    deps.onNotice(notice).then(
+      () => {
+        // The socket may have closed while the notification went up.
+        // Then nobody hears this ack; the Service offers the notice
+        // again and the shown-notice record answers the repeat.
+        if (current === attempt && state === "open") socket.send(noticeAckEnvelope(newId(), notice.id));
+      },
+      (caught: unknown) => {
+        // No ack: the Service passes this browser over and asks the next.
+        deps.onError?.(`notice_failed: ${caught instanceof Error ? caught.message : String(caught)}`);
+      },
+    );
+  };
+
+  /**
+   * The one dispatch for everything the Service sends: replies settle their
+   * command, a notice for this browser is shown, and every other event goes
+   * to `onEvent`.
+   */
+  const dispatch = (socket: SocketLike, current: number, data: string): void => {
+    const envelope = parseEnvelope(data);
+    if (!envelope) return;
+    if (envelope.kind === "response" || envelope.kind === "error") {
+      answer(envelope);
+      return;
+    }
+    if (envelope.kind !== "event" || typeof envelope.type !== "string") return;
+    if (envelope.type === NOTICE_SHOW) {
+      const notice = noticeIn(envelope);
+      if (notice) showNotice(socket, current, notice);
+      return;
+    }
+    deps.onEvent?.(envelope.type, envelope.payload);
+  };
 
   const scheduleRetry = (): void => {
     state = "waiting";
@@ -219,33 +303,21 @@ export function createConnection(deps: ConnectionDeps): Connection {
             failures = 0;
             error = undefined;
             beat(socket, current);
+            deps.onOpen?.();
           },
           onClose: () => {
             if (current !== attempt) return;
             if (heartbeatTimer !== undefined) deps.clearTimer(heartbeatTimer);
             heartbeatTimer = undefined;
             openSocket = undefined;
+            rejectWaiting("closed");
             // A socket that opened and then closed is a Service going away,
             // not a failure to reach it: the first retry comes quickly.
             if (opened) failures = 0;
             fail(opened ? "closed" : "refused");
           },
           onMessage: (data) => {
-            if (current !== attempt) return;
-            const notice = parseNoticeShow(data);
-            if (!notice || !deps.onNotice) return;
-            deps.onNotice(notice).then(
-              () => {
-                // The socket may have closed while the notification went up.
-                // Then nobody hears this ack; the Service offers the notice
-                // again and the shown-notice record answers the repeat.
-                if (current === attempt && state === "open") socket.send(noticeAckEnvelope(newId(), notice.id));
-              },
-              (caught: unknown) => {
-                // No ack: the Service passes this browser over and asks the next.
-                deps.onError?.(`notice_failed: ${caught instanceof Error ? caught.message : String(caught)}`);
-              },
-            );
+            if (current === attempt) dispatch(socket, current, data);
           },
         });
       })
@@ -270,6 +342,27 @@ export function createConnection(deps: ConnectionDeps): Connection {
       if (state === "open" && openSocket) {
         openSocket.send(heartbeatEnvelope(newId(), deps.identity, deps.focused?.()));
       }
+    },
+    request(type, payload) {
+      const socket = openSocket;
+      if (state !== "open" || socket === undefined) return Promise.reject(new Error("not_connected"));
+      const id = newId();
+      return new Promise<unknown>((resolve, reject) => {
+        const timer = deps.setTimer(() => {
+          if (waiting.delete(id)) reject(new Error("timeout"));
+        }, REQUEST_TIMEOUT_MS);
+        waiting.set(id, {
+          resolve: (value) => {
+            deps.clearTimer(timer);
+            resolve(value);
+          },
+          reject: (reason) => {
+            deps.clearTimer(timer);
+            reject(reason);
+          },
+        });
+        socket.send(JSON.stringify({ v: 1, id, kind: "command", type, payload }));
+      });
     },
   };
 }

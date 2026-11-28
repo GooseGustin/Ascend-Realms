@@ -5,17 +5,31 @@
  */
 declare namespace chrome {
   namespace runtime {
+    /** The extension's own ID. */
+    const id: string;
+    interface MessageSender {
+      id?: string;
+      url?: string;
+    }
     function sendNativeMessage(application: string, message: object): Promise<unknown>;
+    function sendMessage(message: object): Promise<unknown>;
     function getManifest(): { version: string };
     function getURL(path: string): string;
     const onStartup: { addListener(callback: () => void): void };
     const onInstalled: { addListener(callback: () => void): void };
+    const onMessage: {
+      addListener(callback: (message: unknown, sender: MessageSender) => void): void;
+    };
   }
   namespace alarms {
     interface Alarm {
       name: string;
     }
-    function create(name: string, info: { periodInMinutes: number; delayInMinutes?: number }): Promise<void>;
+    function create(
+      name: string,
+      info: { periodInMinutes?: number; delayInMinutes?: number; when?: number },
+    ): Promise<void>;
+    function clear(name: string): Promise<boolean>;
     const onAlarm: { addListener(callback: (alarm: Alarm) => void): void };
   }
   namespace notifications {
@@ -33,15 +47,23 @@ declare namespace chrome {
   }
   namespace storage {
     interface StorageArea {
-      get(keys: string): Promise<Record<string, unknown>>;
+      get(keys: string | string[]): Promise<Record<string, unknown>>;
       set(items: Record<string, unknown>): Promise<void>;
     }
+    /** Cleared when the browser closes: the shown-notice record. */
     const session: StorageArea;
+    /** Survives browser restarts: the blocking rules and unsent blocked attempts. */
+    const local: StorageArea;
   }
   namespace windows {
     const WINDOW_ID_NONE: number;
     function getLastFocused(): Promise<{ focused: boolean }>;
     const onFocusChanged: { addListener(callback: (windowId: number) => void): void };
+  }
+  namespace declarativeNetRequest {
+    type Rule = import("./rules.js").DnrRule;
+    function getDynamicRules(): Promise<Rule[]>;
+    function updateDynamicRules(options: { removeRuleIds?: number[]; addRules?: Rule[] }): Promise<void>;
   }
 }
 

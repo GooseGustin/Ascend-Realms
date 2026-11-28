@@ -1,13 +1,15 @@
-import { NATIVE_DISCOVER, NATIVE_HOST_NAME, type Notice } from "@ascend/shared";
+import { BLOCKING_MESSAGES, NATIVE_DISCOVER, NATIVE_HOST_NAME, type Notice, parseBlockingRules } from "@ascend/shared";
 import { detectBrowser } from "./browser.js";
 import { createConnection } from "./connection.js";
+import { createEnforcer, emptyStore, type EnforcerStore } from "./enforcer.js";
 import { showNotice } from "./notices.js";
+import { BLOCKED_MESSAGE, BLOCKED_PAGE } from "./rules.js";
 
 /**
- * The extension's service worker: Chrome wiring around `connection.ts` and
- * `notices.ts`, and nothing that needs a test of its own. Later Stage 2
- * tickets add blocking and the side panel here; so far it connects,
- * heartbeats, and shows the notices the Service sends this browser.
+ * The extension's service worker: Chrome wiring around `connection.ts`,
+ * `notices.ts` and `enforcer.ts`, and nothing that needs a test of its own.
+ * Every decision is made in those modules; this file only hands them the
+ * browser. Later Stage 2 tickets add the side panel here.
  *
  * An MV3 worker is suspended after about 30 seconds of quiet. An open
  * WebSocket that carries a message every 20 seconds keeps it awake (Chrome
@@ -15,12 +17,20 @@ import { showNotice } from "./notices.js";
  * Service is down there is no socket, the worker may be suspended, and a
  * pending retry timer dies with it; the alarm wakes the worker every 30
  * seconds to try again, so a Service restart is always picked up.
+ *
+ * Blocking does not need the worker awake. Chrome holds the dynamic rules
+ * itself, across suspension and browser restarts, and a second alarm wakes
+ * the worker at the run's end time to take them down.
  */
 
 const RECONNECT_ALARM = "ascend-reconnect";
+const EXPIRY_ALARM = "ascend-dungeon-end";
 
 /** Where the shown-notice record lives in `chrome.storage.session`. */
 const SHOWN_KEY = "shownNotices";
+
+/** Where the blocking rules and unsent blocked attempts live in `chrome.storage.local`. */
+const BLOCKING_KEY = "blocking";
 
 /**
  * Whether a window of this browser has the OS focus. It starts false and is
@@ -63,6 +73,43 @@ function show(notice: Notice): Promise<unknown> {
   return next;
 }
 
+async function loadBlocking(): Promise<EnforcerStore> {
+  try {
+    const value = (await chrome.storage.local.get(BLOCKING_KEY))[BLOCKING_KEY];
+    if (typeof value !== "object" || value === null) return emptyStore();
+    const record = value as { rules?: unknown; pending?: unknown };
+    const pending: Record<string, number> = {};
+    if (typeof record.pending === "object" && record.pending !== null) {
+      for (const [runId, count] of Object.entries(record.pending)) {
+        if (typeof count === "number" && count > 0) pending[runId] = Math.floor(count);
+      }
+    }
+    return { rules: parseBlockingRules(record.rules), pending };
+  } catch {
+    return emptyStore();
+  }
+}
+
+// Deferred so the enforcer and the connection can each reach the other.
+let requestService: (type: string, payload: Record<string, unknown>) => Promise<unknown> = () =>
+  Promise.reject(new Error("not_connected"));
+
+const enforcer = createEnforcer({
+  load: loadBlocking,
+  save: (store) => chrome.storage.local.set({ [BLOCKING_KEY]: store }),
+  getRules: () => chrome.declarativeNetRequest.getDynamicRules(),
+  updateRules: (removeRuleIds, addRules) =>
+    chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules }),
+  scheduleExpiry: (at) => {
+    // A second past the end, so the compiler sees the run as over when it wakes.
+    if (at === undefined) void chrome.alarms.clear(EXPIRY_ALARM);
+    else void chrome.alarms.create(EXPIRY_ALARM, { when: at + 1_000 });
+  },
+  request: (type, payload) => requestService(type, payload),
+  now: () => Date.now(),
+  onError: (message) => console.warn(`Ascend: ${message}`),
+});
+
 const connection = createConnection({
   discover: () => chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { type: NATIVE_DISCOVER }),
   openSocket: (url, handlers) => {
@@ -82,7 +129,12 @@ const connection = createConnection({
   },
   focused: () => focused,
   onNotice: show,
+  onOpen: () => void enforcer.connected(),
+  onEvent: (type, payload) => {
+    if (type === BLOCKING_MESSAGES.rules) void enforcer.receive(payload);
+  },
 });
+requestService = (type, payload) => connection.request(type, payload);
 
 // The Service sends each notice to the browser focused last, so a window
 // gaining focus is reported at once rather than at the next heartbeat.
@@ -101,12 +153,28 @@ void chrome.windows.getLastFocused().then(
 // Clicking a notification dismisses it; there is nothing further to open yet.
 chrome.notifications.onClicked.addListener((id) => void chrome.notifications.clear(id));
 
+// The blocked page reports each load. Only the extension's own page is
+// believed: a count that any sender could raise would make the Session lie.
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (sender.id !== chrome.runtime.id) return;
+  if (!sender.url?.startsWith(chrome.runtime.getURL(BLOCKED_PAGE.slice(1)))) return;
+  if (typeof message !== "object" || message === null) return;
+  if ((message as { type?: unknown }).type === BLOCKED_MESSAGE) void enforcer.blocked();
+});
+
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === RECONNECT_ALARM) connection.ensureConnected();
+  if (alarm.name === RECONNECT_ALARM) {
+    connection.ensureConnected();
+    void enforcer.reconcile();
+  }
+  if (alarm.name === EXPIRY_ALARM) void enforcer.reconcile();
 });
 chrome.runtime.onStartup.addListener(() => connection.ensureConnected());
 chrome.runtime.onInstalled.addListener(() => connection.ensureConnected());
 
 // Creating an alarm that exists replaces it, so this is safe on every wake.
 void chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });
+// Every wake puts the browser's rules right from storage before anything else,
+// so a run that ended while the worker slept is cleared at once.
+void enforcer.reconcile();
 connection.ensureConnected();

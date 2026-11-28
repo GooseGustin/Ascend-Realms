@@ -1,11 +1,40 @@
 # @ascend/extension
 
-The MV3 extension for Chrome and Edge (Stage 2, `DESIGN.md` §15). So far it does two things.
+The MV3 extension for Chrome and Edge (Stage 2, `DESIGN.md` §15). So far it does three things.
 The tracer from issue #10 finds the Service through native messaging (ADR-0019), opens the
 WebSocket and sends a heartbeat every 20 seconds; the app's top bar shows
 "Extension connected: Chrome, Edge". Issue #21 shows Reminders and "Dungeon ended" notices as
-browser notifications (see "Notices" below). Blocking and the side panel come in later tickets
-and build on this connection.
+browser notifications (see "Notices" below). Issue #12 enforces a Dungeon's Hard Blocks (see
+"Hard Blocks" below). The side panel comes in a later ticket and builds on this connection.
+
+## Hard Blocks
+
+While a Dungeon with a Preset runs, the Preset's Hard Blocks do not load in any browser that has
+the extension.
+
+1. When a run starts, moves its end time or ends, the Service pushes `blocking.rules` to every
+   socket. The payload is the whole rule set, never a change. The rules are the ones the Dungeon
+   fixed at start with the one resolver in `@ascend/shared`.
+2. On every connection the extension also sends the `blocking.rules` command. A browser that was
+   offline, suspended or restarted catches up without the event it missed.
+3. `src/rules.ts` (`compileRules`) turns the rules and the time into `declarativeNetRequest`
+   dynamic rules. `src/enforcer.ts` stores the last rules in `chrome.storage.local` and applies
+   the compiler's output. `background.ts` only hands both of them the browser.
+4. A Hard Block page load is redirected to `blocked.html`, which names the site and reports the
+   load. The worker keeps the count in storage and sends it as `blocking.attempts { runId, count }`.
+   The Service adds it to the run, and the Session records it as `Blocked attempts`.
+5. Chrome keeps dynamic rules across worker suspension and browser restarts. If the Service goes
+   away, the rules stay in force until the run's end time. An alarm at that time wakes the worker,
+   and the compiler then returns no rules.
+
+`requestDomains` also matches subdomains, so a Hard Block on `google.com` covers
+`mail.google.com`. "Allowed now" is compiled as allow rules that outrank the run's blocks, so an
+allowlisted `docs.google.com` still loads. Soft Blocks are not compiled yet (issue #13), so a Soft
+Block site loads until then. If Chrome refuses the rules, the extension sends `blocking.failed`,
+and the Service pushes it to the app as an event.
+
+One dispatch in `src/connection.ts` serves both features: a reply settles the command it
+answers, `notice.show` goes to the notice handler, and every other event goes to `onEvent`.
 
 ## Notices
 
