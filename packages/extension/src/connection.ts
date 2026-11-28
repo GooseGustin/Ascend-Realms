@@ -39,6 +39,11 @@ export interface ConnectionDeps {
   identity: { browser: string; version: string };
   /** Defaults to a fresh random id per command. */
   newId?: () => string;
+  /**
+   * Told why an attempt failed, before the retry is scheduled. Without it a
+   * failed discovery leaves no trace in the worker's console.
+   */
+  onError?: (reason: string) => void;
 }
 
 /** Where the connection is, for diagnostics and tests. */
@@ -124,6 +129,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
 
   const fail = (reason: string): void => {
     error = reason;
+    deps.onError?.(reason);
     scheduleRetry();
   };
 
