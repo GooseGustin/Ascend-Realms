@@ -173,6 +173,14 @@ export function App() {
             if (!Array.isArray(paths) || paths.includes(PRESETS_PATH)) {
               setPresetRevision((count) => count + 1);
             }
+            // A Preset rename rewrites the `.realm.md` files that name it;
+            // the launcher reads its default from the Realm configs held here.
+            if (Array.isArray(paths) && paths.some((item) => typeof item === "string" && item.endsWith("/.realm.md"))) {
+              void api
+                .realms()
+                .then((result) => setRealms(result.realms))
+                .catch(() => undefined);
+            }
             return;
           }
           if (event.type !== "reminder.fired") return;
