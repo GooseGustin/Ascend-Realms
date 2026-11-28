@@ -13,7 +13,9 @@ import type {
   Realm as SharedRealm,
   Task as SharedTask,
 } from "@ascend/shared";
+import { PRESETS_PATH } from "@ascend/shared";
 import { api, describeError, type ErrorReport } from "./api";
+import { FocusSettings } from "./focus/FocusSettings";
 import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs, type NoteView } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
@@ -91,6 +93,15 @@ export function App() {
   const [panel, setPanel] = useState<PanelId | null>(null);
   /** Bumped by Mod+J, so the Dungeon launcher moves focus to Start even when already open. */
   const [dungeonFocus, setDungeonFocus] = useState(0);
+  /**
+   * The Focus settings page, when open. Opened from the launcher it carries a
+   * way to pick a Preset back into the launcher; from the gear it does not.
+   */
+  const [focusSettings, setFocusSettings] = useState<{
+    choose: ((name: string) => void) | undefined;
+  } | null>(null);
+  /** Moves when Core/Presets.md may have changed, so every view of the Presets reads them again. */
+  const [presetRevision, setPresetRevision] = useState(0);
   const [taskText, setTaskText] = useState("");
   const [realmDraft, setRealmDraft] = useState({ name: "", purpose: "" });
   const [creatingRealm, setCreatingRealm] = useState(false);
@@ -155,6 +166,15 @@ export function App() {
     () =>
       connectServiceEvents({
         onEvent: (event) => {
+          // A write or a poll that touched Core/Presets.md, from this tab,
+          // another one, or a hand edit the 30 s rescan found.
+          if (event.type === "index.changed") {
+            const paths = (event.payload as { paths?: unknown } | undefined)?.paths;
+            if (!Array.isArray(paths) || paths.includes(PRESETS_PATH)) {
+              setPresetRevision((count) => count + 1);
+            }
+            return;
+          }
           if (event.type !== "reminder.fired") return;
           const toast = reminderToast(event.payload as ReminderFired, Date.now());
           if (toast) setToasts((current) => addToast(current, toast));
@@ -355,9 +375,12 @@ export function App() {
     const onFocus = () => {
       void flushDraft()
         .then(() => api.rescan())
-        .then((result) =>
-          result.changed > 0 || result.removed > 0 ? load(selectedRealm, selectedPath) : undefined,
-        )
+        .then((result) => {
+          if (result.changed === 0 && result.removed === 0) return undefined;
+          // The focus rescan reports counts, not paths; any change may be Core/Presets.md.
+          setPresetRevision((count) => count + 1);
+          return load(selectedRealm, selectedPath);
+        })
         .catch(() => undefined);
     };
     window.addEventListener("focus", onFocus);
@@ -826,7 +849,24 @@ export function App() {
         onSelect={selectRealm}
         onCreate={() => setCreatingRealm(true)}
         onGitIndicatorClick={() => setShowGitConsent(true)}
+        onOpenSettings={() => setFocusSettings({ choose: undefined })}
       />
+
+      {focusSettings && (
+        <FocusSettings
+          revision={presetRevision}
+          onClose={() => setFocusSettings(null)}
+          onChoose={
+            focusSettings.choose
+              ? (name) => {
+                  focusSettings.choose?.(name);
+                  setFocusSettings(null);
+                }
+              : undefined
+          }
+          onChanged={() => setPresetRevision((count) => count + 1)}
+        />
+      )}
 
       {showGitConsent && gitStatus && (
         <div className="overlay" role="dialog" aria-modal="true" aria-label="Git Consent">
@@ -930,6 +970,8 @@ export function App() {
               realms={realms.map((realm) => realm.path)}
               realmConfigs={realms}
               dungeonFocus={dungeonFocus}
+              presetRevision={presetRevision}
+              onOpenFocusSettings={(choose) => setFocusSettings({ choose })}
               files={files}
               onInboxChanged={(count) => {
                 // Filing writes a task list, so the pool refreshes with the badge.

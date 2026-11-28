@@ -112,14 +112,19 @@ function Launcher({
   realms,
   presets,
   focusRequest,
+  chosenPreset,
   busy,
+  onOpenFocusSettings,
   onStart,
 }: {
   realm: string;
   realms: Realm[];
   presets: Preset[];
   focusRequest: number;
+  /** A Preset picked on the Focus settings page; a new object each time, so picking twice still lands. */
+  chosenPreset: { name: string } | undefined;
   busy: boolean;
+  onOpenFocusSettings: (() => void) | undefined;
   onStart: (input: { realm: string; preset: string | undefined; minutes: number }) => void;
 }) {
   const [chosenRealm, setChosenRealm] = useState(realm);
@@ -129,7 +134,6 @@ function Launcher({
     [realmEntry, presets],
   );
   const [preset, setPreset] = useState<string | undefined>(defaultPreset);
-  const [showAll, setShowAll] = useState(false);
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [showRules, setShowRules] = useState(false);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -139,6 +143,10 @@ function Launcher({
 
   // A Realm brings its default Preset, and a Preset its suggested duration.
   useEffect(() => setPreset(defaultPreset), [defaultPreset]);
+  // A Preset chosen on the Focus settings page is selected here, surfaced or not.
+  useEffect(() => {
+    if (chosenPreset) setPreset(chosenPreset.name);
+  }, [chosenPreset]);
   const selected = presets.find((item) => item.name === preset);
   useEffect(() => {
     setMinutes(selected?.suggestedMinutes ?? DEFAULT_MINUTES);
@@ -151,7 +159,7 @@ function Launcher({
 
   const rules = resolveEffectiveRules(stringList(realmEntry?.config.allowlist), selected);
   const blocked = rules.hard.length + rules.soft.length + rules.alwaysBlocked.length;
-  const chips = showAll ? presets : surfaced;
+  const chips = selected && !surfaced.includes(selected) ? [...surfaced, selected] : surfaced;
   const clamp = (value: number) => Math.min(MAX_MINUTES, Math.max(1, Math.round(value)));
 
   const submit = (event: FormEvent) => {
@@ -199,13 +207,14 @@ function Launcher({
           >
             No Preset
           </button>
-          {presets.length > surfaced.length && (
+          {onOpenFocusSettings && (
             <button
               type="button"
               className="text-[11px] text-[var(--accent)] underline cursor-pointer"
-              onClick={() => setShowAll((value) => !value)}
+              onClick={onOpenFocusSettings}
+              title="Every Preset, on the Focus settings page"
             >
-              {showAll ? "Fewer" : "All…"}
+              All…
             </button>
           )}
         </div>
@@ -479,7 +488,9 @@ export function DungeonPanel({
   realm,
   realms,
   focusRequest = 0,
+  presetRevision = 0,
   onOpenNote,
+  onOpenFocusSettings,
   onClose,
   client = api.dungeon,
 }: {
@@ -488,10 +499,18 @@ export function DungeonPanel({
   realms: Realm[];
   /** Bumped by the keyboard shortcut to move focus to Start. */
   focusRequest?: number;
+  /** Moves when the Presets may have changed, so the launcher reads them again. */
+  presetRevision?: number;
   onOpenNote: (path: string) => void;
+  /**
+   * Opens the Focus settings page from "All…". It is handed a function that
+   * selects a Preset in this launcher, for the page's "Use in the launcher".
+   */
+  onOpenFocusSettings?: ((choose: (name: string) => void) => void) | undefined;
   onClose: () => void;
   client?: DungeonClient;
 }) {
+  const [chosenPreset, setChosenPreset] = useState<{ name: string } | undefined>(undefined);
   const [state, setState] = useState<DungeonState | undefined>(undefined);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [offset, setOffset] = useState(0);
@@ -517,7 +536,7 @@ export function DungeonPanel({
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, presetRevision]);
 
   // While a run is in progress, keep asking the Service: it is the one that
   // decides the run has ended, and the tab must hear about it.
@@ -585,8 +604,19 @@ export function DungeonPanel({
             realms={realms}
             presets={presets}
             focusRequest={focusRequest}
+            chosenPreset={chosenPreset}
             busy={busy}
-            onStart={(input) => void act(() => client.start(input))}
+            onOpenFocusSettings={
+              onOpenFocusSettings
+                ? () => onOpenFocusSettings((name) => setChosenPreset({ name }))
+                : undefined
+            }
+            onStart={(input) => {
+              // A pick from Focus settings is for this run; the next launcher
+              // starts from the Realm's default again.
+              setChosenPreset(undefined);
+              void act(() => client.start(input));
+            }}
           />
           {error && (
             <p role="alert" className="mt-2 text-xs text-[var(--danger)]">

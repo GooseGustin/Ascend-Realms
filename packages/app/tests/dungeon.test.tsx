@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DungeonOverview, DungeonRun, DungeonState, Preset, Realm, SessionRecord } from "@ascend/shared";
 import { resolveEffectiveRules } from "@ascend/shared";
 import { ApiError } from "../src/api";
@@ -188,12 +188,44 @@ describe("DungeonPanel — the launcher", () => {
     expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("50");
   });
 
-  test("All… shows every Preset, and choosing one brings its duration", async () => {
-    renderPanel(fakeClient());
+  test("All… opens Focus settings, and a Preset chosen there is selected with its duration", async () => {
+    const onOpenFocusSettings = mock((_choose: (name: string) => void) => undefined);
+    render(
+      <DungeonPanel
+        realm="Coding"
+        realms={REALMS}
+        onOpenNote={() => undefined}
+        onOpenFocusSettings={onOpenFocusSettings}
+        onClose={() => undefined}
+        client={fakeClient()}
+      />,
+    );
     fireEvent.click(await screen.findByRole("button", { name: "All…" }));
-    fireEvent.click(screen.getByRole("button", { name: "Write" }));
+    expect(onOpenFocusSettings).toHaveBeenCalledTimes(1);
+    const choose = onOpenFocusSettings.mock.calls[0]![0];
+    act(() => choose("Write"));
     expect(pressed("Write")).toBe("true");
     expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("90");
+  });
+
+  test("the launcher reads the Presets again when they change", async () => {
+    const client = fakeClient();
+    const view = render(
+      <DungeonPanel realm="Coding" realms={REALMS} onOpenNote={() => undefined} onClose={() => undefined} client={client} />,
+    );
+    await screen.findByRole("button", { name: "Start" });
+    expect(client.state).toHaveBeenCalledTimes(1);
+    view.rerender(
+      <DungeonPanel
+        realm="Coding"
+        realms={REALMS}
+        presetRevision={1}
+        onOpenNote={() => undefined}
+        onClose={() => undefined}
+        client={client}
+      />,
+    );
+    await waitFor(() => expect(client.state).toHaveBeenCalledTimes(2));
   });
 
   test("the steppers move the duration by five minutes", async () => {

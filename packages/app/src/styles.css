@@ -731,6 +731,47 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .overlay-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
+/* ── Focus settings ────────────────────────────────────────────────────── */
+
+/* A page rather than a card: wide enough for the Preset list beside its
+   editor, with the Always-Blocked List as a column of its own. */
+.focus-settings {
+  width: min(960px, calc(100vw - 32px));
+  height: min(680px, calc(100vh - 48px));
+  display: flex; flex-direction: column;
+  background: var(--page); border: 1px solid var(--ink-line); border-radius: 16px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / .25);
+  overflow: hidden;
+}
+.focus-settings-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  display: grid; grid-template-columns: minmax(0, 1fr) 15rem;
+}
+.focus-settings-presets {
+  display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 20px;
+  padding: 18px 20px; align-content: start;
+}
+.focus-settings-always {
+  padding: 18px 16px;
+  border-left: 1px solid var(--ink-line);
+  background: color-mix(in srgb, var(--accent) 4%, var(--page));
+}
+.focus-preset {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent;
+  background: none; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer;
+}
+.focus-preset:hover { background: var(--page-2); }
+.focus-preset.active {
+  border-color: var(--accent-dim);
+  background: color-mix(in srgb, var(--accent) 12%, var(--page));
+}
+@media (max-width: 760px) {
+  .focus-settings-body { grid-template-columns: minmax(0, 1fr); }
+  .focus-settings-presets { grid-template-columns: minmax(0, 1fr); }
+  .focus-settings-always { border-left: none; border-top: 1px solid var(--ink-line); }
+}
+
 /* ── Narrow windows ────────────────────────────────────────────────────── */
 
 @media (max-width: 1180px) {
