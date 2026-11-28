@@ -10,11 +10,12 @@ import { detectBrowser } from "./browser.js";
 import { createConnection } from "./connection.js";
 import { createEnforcer, emptyStore, type EnforcerStore } from "./enforcer.js";
 import { showNotice } from "./notices.js";
-import { BLOCKED_MESSAGE, BLOCKED_PAGE } from "./rules.js";
+import { challengeFor, onHosts, requestPass } from "./passes.js";
+import { BLOCKED_MESSAGE, BLOCKED_PAGE, CHALLENGE_MESSAGE, CHALLENGE_PAGE, PASS_MESSAGE } from "./rules.js";
 
 /**
  * The extension's service worker: Chrome wiring around `connection.ts`,
- * `notices.ts` and `enforcer.ts`, and nothing that needs a test of its own.
+ * `notices.ts`, `enforcer.ts` and `passes.ts`, and nothing that needs a test of its own.
  * Every decision is made in those modules; this file only hands them the
  * browser. Later Stage 2 tickets add the side panel here.
  *
@@ -27,7 +28,8 @@ import { BLOCKED_MESSAGE, BLOCKED_PAGE } from "./rules.js";
  *
  * Blocking does not need the worker awake. Chrome holds the dynamic rules
  * itself, across suspension and browser restarts, and a second alarm wakes
- * the worker at the run's end time to take them down.
+ * the worker at the run's end time, or when a Soft Block pass closes, to
+ * recompile them.
  */
 
 const RECONNECT_ALARM = "ascend-reconnect";
@@ -112,6 +114,18 @@ const enforcer = createEnforcer({
     if (at === undefined) void chrome.alarms.clear(EXPIRY_ALARM);
     else void chrome.alarms.create(EXPIRY_ALARM, { when: at + 1_000 });
   },
+  // A tab left open on a site whose pass closed would outlast its ten
+  // minutes; reloading it sends the page load through the challenge again.
+  passesClosed: (hosts) => {
+    void chrome.tabs.query({}).then(
+      (tabs) => {
+        for (const tab of tabs) {
+          if (tab.id !== undefined && onHosts(tab.url, hosts)) void chrome.tabs.reload(tab.id).catch(() => undefined);
+        }
+      },
+      () => undefined,
+    );
+  },
   request: (type, payload) => requestService(type, payload),
   now: () => Date.now(),
   onError: (message) => console.warn(`Ascend: ${message}`),
@@ -184,6 +198,34 @@ const checkIncognito = (): void => {
     () => undefined,
   );
 };
+
+// The challenge page of a Soft Block (issue #13): it reports its load like the
+// blocked page, asks what to show, and hands over a typed phrase. Only the
+// extension's own challenge page is listened to, for the same reason.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id) return;
+  if (!sender.url?.startsWith(chrome.runtime.getURL(CHALLENGE_PAGE.slice(1)))) return;
+  if (typeof message !== "object" || message === null) return;
+  const { type, host, phrase } = message as { type?: unknown; host?: unknown; phrase?: unknown };
+  if (type === BLOCKED_MESSAGE) {
+    void enforcer.blocked();
+    return;
+  }
+  if (typeof host !== "string") return;
+  if (type === CHALLENGE_MESSAGE) {
+    void loadBlocking().then((store) => sendResponse(challengeFor(store.rules, host, Date.now())));
+    return true;
+  }
+  if (type === PASS_MESSAGE) {
+    void requestPass(
+      { request: (kind, payload) => requestService(kind, payload), apply: (rules) => enforcer.receive(rules) },
+      host,
+      typeof phrase === "string" ? phrase : undefined,
+    ).then(sendResponse);
+    return true;
+  }
+  return;
+});
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === RECONNECT_ALARM) {

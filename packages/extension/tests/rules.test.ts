@@ -1,10 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { type BlockingRules, type EffectiveRules, type Preset, resolveEffectiveRules } from "@ascend/shared";
 import {
+  type BlockingRules,
+  type EffectiveRules,
+  type Preset,
+  resolveEffectiveRules,
+  type SoftPass,
+} from "@ascend/shared";
+import {
+  closedPasses,
   compileRules,
   type DnrRule,
   HOSTS_PER_RULE,
   MAX_REDIRECT_HOSTS,
+  nextChange,
+  passedHosts,
   RULE_PRIORITY,
   sameRules,
 } from "../src/rules";
@@ -17,12 +26,16 @@ import {
 const NOW = 1_000_000;
 const ENDS = NOW + 50 * 60_000;
 
-function blocking(rules: Partial<EffectiveRules>, endsAt = ENDS): BlockingRules {
+function blocking(rules: Partial<EffectiveRules>, endsAt = ENDS, passes: SoftPass[] = []): BlockingRules {
   return {
     dungeon: {
       runId: "run-1",
       endsAt,
       rules: { alwaysBlocked: [], allowlist: [], hard: [], soft: [], ...rules },
+      realm: "Coding",
+      preset: "Deep",
+      needsPhrase: true,
+      passes,
     },
   };
 }
@@ -95,10 +108,6 @@ describe("compileRules", () => {
     expect(outcome(rules, "docs.rs")).toBe("loads");
   });
 
-  test("leaves Soft Blocks loading until their challenge page exists", () => {
-    const rules = compileRules(blocking({ soft: ["x.com"] }), NOW);
-    expect(rules).toEqual([]);
-  });
 
   test("applies no per-run blocking for a Dungeon with no Preset", () => {
     const rules = compileRules(blocking(resolveEffectiveRules(["github.com"], undefined)), NOW);
@@ -139,6 +148,94 @@ describe("compileRules", () => {
     for (const rule of rules) expect(rule.condition.requestDomains.length).toBeLessThanOrEqual(HOSTS_PER_RULE);
     // Every host is still blocked as a page, named or not.
     for (const host of hosts) expect(outcome(rules, host)).not.toBe("loads");
+  });
+});
+
+describe("Soft Blocks and their passes", () => {
+  const PASS_ENDS = NOW + 10 * 60_000;
+
+  test("send each Soft Block page load to the challenge page, naming the site", () => {
+    const rules = compileRules(blocking({ soft: ["reddit.com", "x.com"] }), NOW);
+    expect(outcome(rules, "www.reddit.com")).toBe("/challenge.html?host=reddit.com");
+    expect(outcome(rules, "x.com")).toBe("/challenge.html?host=x.com");
+    expect(outcome(rules, "x.com", "sub_frame")).toBe("blocked");
+    expect(outcome(rules, "github.com")).toBe("loads");
+  });
+
+  test("a pass opens the site, frames and subdomains too, until its time", () => {
+    const passes = [{ host: "reddit.com", until: PASS_ENDS }];
+    const open = compileRules(blocking({ soft: ["reddit.com", "x.com"] }, ENDS, passes), NOW);
+    expect(outcome(open, "reddit.com")).toBe("loads");
+    expect(outcome(open, "old.reddit.com")).toBe("loads");
+    expect(outcome(open, "reddit.com", "sub_frame")).toBe("loads");
+    // Only the site passed: the other Soft Block is still challenged.
+    expect(outcome(open, "x.com")).toBe("/challenge.html?host=x.com");
+
+    // The pass closes at its own time, with or without a word from the Service.
+    expect(outcome(compileRules(blocking({ soft: ["reddit.com"] }, ENDS, passes), PASS_ENDS - 1), "reddit.com")).toBe(
+      "loads",
+    );
+    const closed = compileRules(blocking({ soft: ["reddit.com"] }, ENDS, passes), PASS_ENDS);
+    expect(outcome(closed, "reddit.com")).toBe("/challenge.html?host=reddit.com");
+  });
+
+  test("a pass never reopens a Hard Block beneath it, or an always-blocked site", () => {
+    const passes = [{ host: "google.com", until: PASS_ENDS }];
+    const rules = compileRules(
+      blocking({ soft: ["google.com"], hard: ["mail.google.com"], alwaysBlocked: ["ads.google.com"] }, ENDS, passes),
+      NOW,
+    );
+    expect(outcome(rules, "google.com")).toBe("loads");
+    expect(outcome(rules, "mail.google.com")).toBe("/blocked.html?host=mail.google.com");
+    expect(outcome(rules, "ads.google.com")).toBe("/blocked.html?host=ads.google.com");
+  });
+
+  test("a Hard Block outranks a Soft Block on its subdomain, so no phrase opens it", () => {
+    const rules = compileRules(blocking({ hard: ["youtube.com"], soft: ["m.youtube.com"] }), NOW);
+    expect(outcome(rules, "m.youtube.com")).toBe("/blocked.html?host=youtube.com");
+  });
+
+  test("allowed now still outranks a Soft Block, as it does a Hard one", () => {
+    const rules = compileRules(blocking({ soft: ["google.com"], allowlist: ["docs.google.com"] }), NOW);
+    expect(outcome(rules, "docs.google.com")).toBe("loads");
+    expect(outcome(rules, "google.com")).toBe("/challenge.html?host=google.com");
+  });
+
+  test("a pass for a site the run does not challenge opens nothing", () => {
+    const passes = [{ host: "facebook.com", until: PASS_ENDS }, { host: "github.com", until: PASS_ENDS }];
+    const rules = compileRules(blocking({ hard: ["facebook.com"], soft: ["x.com"] }, ENDS, passes), NOW);
+    expect(outcome(rules, "facebook.com")).toBe("/blocked.html?host=facebook.com");
+    expect(passedHosts(rules)).toEqual([]);
+  });
+
+  test("every rule lets go at the run's end, passes included", () => {
+    const passes = [{ host: "x.com", until: ENDS + 60_000 }];
+    expect(compileRules(blocking({ soft: ["x.com"] }, ENDS, passes), ENDS)).toEqual([]);
+  });
+
+  test("nextChange is the first pass to close, or the run's end", () => {
+    const passes = [
+      { host: "x.com", until: NOW + 7 * 60_000 },
+      { host: "reddit.com", until: NOW + 3 * 60_000 },
+      { host: "old.com", until: NOW - 1 },
+    ];
+    expect(nextChange(blocking({ soft: ["x.com", "reddit.com"] }, ENDS, passes), NOW)).toBe(NOW + 3 * 60_000);
+    expect(nextChange(blocking({ soft: ["x.com"] }, ENDS), NOW)).toBe(ENDS);
+    expect(nextChange(blocking({ soft: ["x.com"] }, NOW + 60_000, [{ host: "x.com", until: ENDS }]), NOW)).toBe(
+      NOW + 60_000,
+    );
+    expect(nextChange(blocking({}, NOW), NOW)).toBeUndefined();
+    expect(nextChange(undefined, NOW)).toBeUndefined();
+  });
+
+  test("closedPasses names a pass taken back while its challenge stays, not one that ended with the run", () => {
+    const passes = [{ host: "reddit.com", until: PASS_ENDS }];
+    const open = compileRules(blocking({ soft: ["reddit.com", "x.com"] }, ENDS, passes), NOW);
+    const shut = compileRules(blocking({ soft: ["reddit.com", "x.com"] }, ENDS, passes), PASS_ENDS);
+    expect(passedHosts(open)).toEqual(["reddit.com"]);
+    expect(closedPasses(open, shut)).toEqual(["reddit.com"]);
+    expect(closedPasses(open, open)).toEqual([]);
+    expect(closedPasses(open, [])).toEqual([]);
   });
 });
 

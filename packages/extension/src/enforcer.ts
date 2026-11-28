@@ -1,5 +1,5 @@
 import { BLOCKING_MESSAGES, type BlockingRules, parseBlockingRules } from "@ascend/shared";
-import { compileRules, type DnrRule, sameRules } from "./rules.js";
+import { closedPasses, compileRules, type DnrRule, nextChange, sameRules } from "./rules.js";
 
 /**
  * Keeps the browser enforcing what the Service last said (issue #12).
@@ -34,8 +34,16 @@ export interface EnforcerDeps {
   getRules(): Promise<DnrRule[]>;
   /** Replaces them in one update: Chrome applies it whole or not at all. */
   updateRules(removeIds: number[], add: DnrRule[]): Promise<void>;
-  /** Wakes the worker at `at` to let the run's rules go, or cancels that wake. */
+  /**
+   * Wakes the worker at `at` to let the run's rules go, or a Soft Block pass
+   * close, whichever is due first; `undefined` cancels that wake.
+   */
   scheduleExpiry(at: number | undefined): void;
+  /**
+   * A Soft Block pass on these hosts just closed. Tabs already on them are
+   * reloaded, so the challenge meets them (issue #13).
+   */
+  passesClosed?: (hosts: string[]) => void;
   /** Sends a command to the Service; rejects when there is no connection. */
   request(type: string, payload: Record<string, unknown>): Promise<unknown>;
   now(): number;
@@ -90,8 +98,7 @@ export function createEnforcer(deps: EnforcerDeps): Enforcer {
   const apply = async (store: EnforcerStore): Promise<void> => {
     const now = deps.now();
     const desired = compileRules(store.rules, now);
-    const dungeon = store.rules?.dungeon;
-    deps.scheduleExpiry(dungeon && dungeon.endsAt > now ? dungeon.endsAt : undefined);
+    deps.scheduleExpiry(nextChange(store.rules, now));
     const existing = await deps.getRules();
     if (sameRules(existing, desired)) {
       deps.clearFault?.();
@@ -103,6 +110,8 @@ export function createEnforcer(deps: EnforcerDeps): Enforcer {
         desired,
       );
       deps.clearFault?.();
+      const closed = closedPasses(existing, desired);
+      if (closed.length > 0) deps.passesClosed?.(closed);
     } catch (caught) {
       // Chrome changed nothing, so the browser is enforcing the old rules or
       // none while the user believes the run is protected. Say so, loudly:

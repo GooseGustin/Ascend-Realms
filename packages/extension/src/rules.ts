@@ -15,6 +15,13 @@ import { type BlockingRules, normaliseHost } from "@ascend/shared";
  * if the compiler emitted block rules alone, so "allowed now" is emitted as
  * allow rules that outrank the run's blocks. The Always-Blocked List outranks
  * both, so no allowlist reopens it (ADR-0018 step 1, ADR-0032).
+ *
+ * Soft Blocks (issue #13) sit below Hard Blocks, and a Soft Block pass sits
+ * between the two. The subdomain matching cuts both ways: a pass on
+ * `google.com` would otherwise reopen a Hard-blocked `mail.google.com`, and a
+ * Soft `m.youtube.com` under a Hard `youtube.com` would turn a site that never
+ * loads into one a phrase opens. Hard winning both is the resolver's rule too:
+ * an entry that is both is Hard.
  */
 
 /** The DNR resource types blocking applies to: pages and the frames inside them. */
@@ -44,13 +51,28 @@ export const RULE_PRIORITY = {
   alwaysBlocked: 300,
   allowedNow: 200,
   hard: 100,
+  passed: 75,
+  soft: 50,
 } as const;
 
 /** Where a blocked page load is sent instead: a page saying why, which counts the attempt. */
 export const BLOCKED_PAGE = "/blocked.html";
 
-/** The runtime message the blocked page sends the service worker when it loads. */
+/** Where a Soft Block page load is sent: the challenge that takes the Preset's phrase. */
+export const CHALLENGE_PAGE = "/challenge.html";
+
+/**
+ * The runtime message the blocked page, or the challenge page, sends the
+ * service worker when it loads. A Soft Block met is a blocked attempt as much
+ * as a Hard one: the user tried to go there mid-run.
+ */
 export const BLOCKED_MESSAGE = "ascend.blocked";
+
+/** The challenge page asks the worker what to show: `{ type, host }`, answered with a `Challenge`. */
+export const CHALLENGE_MESSAGE = "ascend.challenge";
+
+/** The challenge page hands the worker a typed phrase: `{ type, host, phrase }`, answered with a `PassOutcome`. */
+export const PASS_MESSAGE = "ascend.pass";
 
 /**
  * Hostnames packed into one rule's `requestDomains`. Chrome counts rules, not
@@ -96,9 +118,9 @@ function chunks(hosts: string[]): string[][] {
  *
  * A Dungeon's rules stop at its end time even with no word from the Service:
  * that is how the extension keeps enforcing through a Service that went away,
- * and still lets go when the run was due to end. Soft Blocks are not compiled
- * yet; their challenge page arrives with issue #13, and until then a Soft
- * Block site loads.
+ * and still lets go when the run was due to end. A Soft Block pass stops at
+ * its own `until` the same way, so a pass the Service could not take back
+ * still closes after its ten minutes.
  */
 export function compileRules(blocking: BlockingRules | undefined, now: number): DnrRule[] {
   const dungeon = blocking?.dungeon;
@@ -107,14 +129,22 @@ export function compileRules(blocking: BlockingRules | undefined, now: number): 
   const always = validHosts(dungeon.rules.alwaysBlocked);
   const alwaysSet = new Set(always);
   const hard = validHosts(dungeon.rules.hard).filter((host) => !alwaysSet.has(host));
-  if (always.length === 0 && hard.length === 0) return [];
+  const hardSet = new Set(hard);
+  const soft = validHosts(dungeon.rules.soft).filter((host) => !alwaysSet.has(host) && !hardSet.has(host));
+  if (always.length === 0 && hard.length === 0 && soft.length === 0) return [];
   const allowed = validHosts(dungeon.rules.allowlist).filter((host) => !alwaysSet.has(host));
+  // Only a pass on a site this run challenges opens anything; a pass for any
+  // other host would be an allow rule the Service never meant.
+  const softSet = new Set(soft);
+  const passed = validHosts(
+    dungeon.passes.filter((pass) => pass.until > now).map((pass) => pass.host),
+  ).filter((host) => softSet.has(host));
 
   const rules: DnrRule[] = [];
   const add = (rule: Omit<DnrRule, "id">): void => {
     rules.push({ id: rules.length + 1, ...rule });
   };
-  const block = (hosts: string[], priority: number): void => {
+  const block = (hosts: string[], priority: number, page = BLOCKED_PAGE): void => {
     // Each page load gets a redirect to the blocked page, which names the site
     // and is how the attempt is counted. Frames are blocked outright: a
     // blocked embed is not a visit the user tried to make.
@@ -124,7 +154,7 @@ export function compileRules(blocking: BlockingRules | undefined, now: number): 
         priority,
         action: {
           type: "redirect",
-          redirect: { extensionPath: `${BLOCKED_PAGE}?host=${encodeURIComponent(host)}` },
+          redirect: { extensionPath: `${page}?host=${encodeURIComponent(host)}` },
         },
         condition: { requestDomains: [host], resourceTypes: ["main_frame"] },
       });
@@ -138,7 +168,7 @@ export function compileRules(blocking: BlockingRules | undefined, now: number): 
   };
 
   block(always, RULE_PRIORITY.alwaysBlocked);
-  if (hard.length > 0) {
+  if (hard.length > 0 || soft.length > 0) {
     for (const group of chunks(allowed)) {
       add({
         priority: RULE_PRIORITY.allowedNow,
@@ -147,8 +177,60 @@ export function compileRules(blocking: BlockingRules | undefined, now: number): 
       });
     }
     block(hard, RULE_PRIORITY.hard);
+    // One allow rule per pass, never packed: `passedHosts` reads the open
+    // passes back out of what the browser holds, one host to a rule.
+    for (const host of passed) {
+      add({
+        priority: RULE_PRIORITY.passed,
+        action: { type: "allow" },
+        condition: { requestDomains: [host], resourceTypes: ["main_frame", "sub_frame"] },
+      });
+    }
+    // Past the redirect cap a Soft Block is blocked without its challenge,
+    // which makes it Hard. That is the closed side, and no Preset lists
+    // thousands of sites it means to let through.
+    block(soft, RULE_PRIORITY.soft, CHALLENGE_PAGE);
   }
   return rules;
+}
+
+/**
+ * When the rules `compileRules` returns next change on their own: the run's
+ * end, or the first open pass running out, whichever is sooner. `undefined`
+ * when nothing is due. The worker sets an alarm for it.
+ */
+export function nextChange(blocking: BlockingRules | undefined, now: number): number | undefined {
+  const dungeon = blocking?.dungeon;
+  if (!dungeon || dungeon.endsAt <= now) return undefined;
+  let next = dungeon.endsAt;
+  for (const pass of dungeon.passes) {
+    if (pass.until > now && pass.until < next) next = pass.until;
+  }
+  return next;
+}
+
+/** The hosts a rule set holds open by a Soft Block pass. */
+export function passedHosts(rules: readonly DnrRule[]): string[] {
+  return rules
+    .filter((rule) => rule.priority === RULE_PRIORITY.passed && rule.action.type === "allow")
+    .flatMap((rule) => rule.condition.requestDomains);
+}
+
+/**
+ * The hosts whose pass a change of rules takes back while the challenge
+ * stays: open in `before`, challenged in `after`. Tabs already on such a site
+ * are reloaded so the challenge meets them; otherwise a page left open, or a
+ * single-page app that never navigates, would outlast its ten minutes.
+ * A pass that ends with its run is not listed: the site is simply open now.
+ */
+export function closedPasses(before: readonly DnrRule[], after: readonly DnrRule[]): string[] {
+  const stillOpen = new Set(passedHosts(after));
+  const challenged = new Set(
+    after
+      .filter((rule) => rule.priority === RULE_PRIORITY.soft && rule.action.type === "redirect")
+      .flatMap((rule) => rule.condition.requestDomains),
+  );
+  return passedHosts(before).filter((host) => !stillOpen.has(host) && challenged.has(host));
 }
 
 /** Whether two rule sets are the same, ignoring order, so an unchanged set is not reapplied. */

@@ -5,9 +5,9 @@ The tracer from issue #10 finds the Service through native messaging (ADR-0019),
 WebSocket and sends a heartbeat every 20 seconds; the app's top bar shows
 "Extension connected: Chrome, Edge". Issue #21 shows Reminders and "Dungeon ended" notices as
 browser notifications (see "Notices" below). Issue #12 enforces a Dungeon's Hard Blocks (see
-"Hard Blocks" below). Issue #22 reports in each heartbeat what the Service records as Protection
-Gaps (see "Protection Gaps" below). The side panel comes in a later ticket and builds on this
-connection.
+"Hard Blocks" below), and issue #13 its Soft Blocks (see "Soft Blocks"). Issue #22 reports in
+each heartbeat what the Service records as Protection Gaps (see "Protection Gaps" below). The
+side panel comes in a later ticket and builds on this connection.
 
 ## Hard Blocks
 
@@ -31,10 +31,40 @@ the extension.
 
 `requestDomains` also matches subdomains, so a Hard Block on `google.com` covers
 `mail.google.com`. "Allowed now" is compiled as allow rules that outrank the run's blocks, so an
-allowlisted `docs.google.com` still loads. Soft Blocks are not compiled yet (issue #13), so a Soft
-Block site loads until then. If Chrome refuses the rules, the extension reports the
+allowlisted `docs.google.com` still loads. If Chrome refuses the rules, the extension reports the
 `dnr:dynamic` fault in every heartbeat until an update succeeds, and the Service records it as a
 Protection Gap (see "Protection Gaps" below).
+
+## Soft Blocks
+
+While a Dungeon runs, a Soft Block page load goes to `challenge.html` instead. The page names the
+site and the Dungeon (its Realm and Preset) and asks for the Preset's phrase. A Preset with no
+phrase gets a button and no field. The load counts as a blocked attempt, as on `blocked.html`.
+
+1. The page hands the phrase to the worker, which sends `blocking.pass { host, phrase }`. The
+   extension never holds the phrase, so the Service checks it. A wrong phrase is answered with
+   `wrong_phrase` and opens nothing. With no connection there is no pass, and the page says so.
+2. A right phrase adds `{ host, until }` (10 minutes on the Service clock) to the run and counts
+   one Override. The Session's `Overrides` line includes it. Asking again while the site is open
+   grants nothing new and counts nothing.
+3. The pass is part of `blocking.rules` (`dungeon.passes`), so the Service pushes it to every
+   socket: a pass typed in Chrome opens the site in Edge too. The reply carries the same rules,
+   and the asking worker applies them before the page opens `https://<host>/`.
+4. When the pass runs out, the Service's one-second tick drops it and pushes the rules again.
+   The compiler also stops emitting a pass at its `until`, and the enforcer's alarm is set for
+   the next pass to close (or the run's end, if that is sooner). The pass therefore closes even
+   if the Service went away.
+5. When a pass closes while its challenge stays, the worker reloads every tab on that site, so
+   the challenge meets it again. Without that, a page left open would outlast its ten minutes.
+
+Rule priorities, highest first: Always-Blocked List 300, allowed now 200, Hard 100, an open pass
+75, Soft 50. Because `requestDomains` matches subdomains, the order has to hold both ways. A pass
+on `google.com` must not reopen a Hard `mail.google.com`, and a Soft `m.youtube.com` must not
+soften a Hard `youtube.com`.
+
+The worker-side logic is in `src/passes.ts`. The page is `src/challenge.ts`. Both run under
+`bun test`. After a pass the tab opens the site's front page, because a DNR `extensionPath`
+redirect does not keep the URL that was asked for.
 
 One dispatch in `src/connection.ts` serves both features: a reply settles the command it
 answers, `notice.show` goes to the notice handler, and every other event goes to `onEvent`.
