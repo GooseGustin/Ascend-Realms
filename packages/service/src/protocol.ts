@@ -41,6 +41,7 @@ import {
 } from "./dungeon.js";
 import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
+import { BLOCKING_COMMANDS, isBlockingCommand, runBlockingCommand } from "./blocking.js";
 
 /**
  * The WebSocket protocol (IMPLEMENTATION.md §2, HANDOFF.md T9).
@@ -87,6 +88,7 @@ export const COMMANDS = [
   APP_PRESENCE,
   ...DUNGEON_COMMANDS,
   ...PRESET_COMMANDS,
+  ...BLOCKING_COMMANDS,
 ] as const;
 
 /** Events the Service pushes. */
@@ -344,6 +346,12 @@ async function runCommand(
     default:
       if (isDungeonCommand(type)) return runDungeonCommand(dungeonContext(context), type, payload);
       if (isPresetCommand(type)) return runPresetCommand(context, type, payload);
+      if (isBlockingCommand(type)) {
+        return runBlockingCommand(dungeonContext(context), type, payload, {
+          client: connection?.client,
+          browser: connection ? context.extensions.connections.get(connection.id)?.browser : undefined,
+        });
+      }
       throw new OperationError(ErrorCodes.unknownCommand, `Unknown command "${type}"`);
   }
 }

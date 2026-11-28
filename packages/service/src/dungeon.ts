@@ -8,7 +8,13 @@ import type {
   SessionEndReason,
   SessionRecord,
 } from "@ascend/shared";
-import { focusMillis, localDateString, resolveEffectiveRules } from "@ascend/shared";
+import {
+  BLOCKING_MESSAGES,
+  blockingRulesFor,
+  focusMillis,
+  localDateString,
+  resolveEffectiveRules,
+} from "@ascend/shared";
 import { queryRealms, reindexNote } from "./indexer.js";
 import { type OperationContext, OperationError } from "./operations.js";
 import { loadPresets } from "./presets.js";
@@ -27,9 +33,10 @@ import { resolveInside, writeFileAtomic } from "./vault.js";
  * Session is appended to `Core/Sessions/YYYY-MM-DD.md` only once the run ends,
  * so git never commits a half-written record (ADR-0013).
  *
- * There is no blocking yet. The effective rules are resolved and fixed at
- * start so that the launcher's summary is honest and the extension, when it
- * arrives, has one place to read them from.
+ * The effective rules are resolved and fixed at start, so the launcher's
+ * summary is honest and every browser enforces the same thing. Each change
+ * of state also pushes the rules to the extensions (`blocking.rules`), and
+ * the blocked page loads they report are added to the run here.
  */
 
 /** What the Dungeon needs: the vault and index, a clock, and an event sink. */
@@ -169,8 +176,15 @@ export function dungeonOverview(context: DungeonContext): DungeonOverview {
   return { ...dungeonState(context), presets: loadPresets(context) };
 }
 
+/**
+ * Tells every client what changed. The blocking rules go out with every
+ * state change, not only at start and end: +5m and a shortening move the end
+ * time, which is when each browser stops enforcing on its own. The rules go
+ * first, so a browser is blocking before the panel says the run has begun.
+ */
 function announce(context: DungeonContext): DungeonState {
   const state = dungeonState(context);
+  context.publish?.(BLOCKING_MESSAGES.rules, blockingRulesFor(state.run));
   context.publish?.(DUNGEON_EVENTS.state, state);
   return state;
 }
@@ -335,6 +349,37 @@ export async function endDungeonEarly(
   const now = clock(context);
   await finish(context, { ...run, overrides: run.overrides + 1 }, "ended-early", now);
   return dungeonState(context);
+}
+
+/** The most blocked page loads one report may add; more than this is not a person. */
+export const MAX_ATTEMPTS_PER_REPORT = 1_000;
+
+/**
+ * Adds blocked page loads an extension reported to the run they happened
+ * in. A report for any other run is dropped, not added to the current one:
+ * a browser that was offline when its run ended would otherwise credit a
+ * later run with attempts it never saw. Returns whether the count landed.
+ */
+export function recordBlockedAttempts(
+  context: DungeonContext,
+  input: { runId: string; count: number },
+): boolean {
+  if (!Number.isInteger(input.count) || input.count < 1 || input.count > MAX_ATTEMPTS_PER_REPORT) {
+    throw new OperationError(
+      "invalid_payload",
+      `"count" must be a whole number from 1 to ${MAX_ATTEMPTS_PER_REPORT}`,
+    );
+  }
+  const run = activeRun(context);
+  if (!run || run.id !== input.runId) return false;
+  writeSlot(context, "run", {
+    ...run,
+    blockedAttempts: run.blockedAttempts + input.count,
+    seenAt: clock(context),
+  } satisfies StoredRun);
+  // The count changes no rule, so only the state goes out.
+  context.publish?.(DUNGEON_EVENTS.state, dungeonState(context));
+  return true;
 }
 
 /** Clears the ended summary, returning the panel to its launcher. */
