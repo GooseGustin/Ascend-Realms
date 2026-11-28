@@ -420,3 +420,33 @@ describe("DungeonPanel — ended", () => {
     expect(screen.getByText("46")).toBeTruthy();
   });
 });
+
+describe("DungeonPanel — blocked attempts", () => {
+  test("a running Dungeon shows how many page loads its Hard Blocks stopped", async () => {
+    const now = Date.now();
+    const client = fakeClient();
+    client.state = mock(async () => ({
+      now,
+      run: {
+        id: "run-1",
+        realm: "Coding",
+        preset: "Deep",
+        status: "running" as const,
+        startedAt: now - 5 * MINUTE,
+        endsAt: now + 45 * MINUTE,
+        pausedAt: undefined,
+        pausedMs: 0,
+        interruptions: 0,
+        overrides: 0,
+        blockedAttempts: 3,
+        needsPhrase: true,
+        rules: resolveEffectiveRules([], DEEP),
+      },
+      last: undefined,
+      presets: [DEEP],
+    }));
+    renderPanel(client);
+    await screen.findByRole("timer");
+    expect(screen.getByText(/3 blocked/)).toBeTruthy();
+  });
+});
