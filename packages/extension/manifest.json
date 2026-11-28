@@ -10,5 +10,12 @@
     "type": "module"
   },
   "icons": { "128": "icon-128.png" },
-  "permissions": ["nativeMessaging", "alarms", "notifications", "storage"]
+  "permissions": ["nativeMessaging", "alarms", "notifications", "storage", "declarativeNetRequest"],
+  "host_permissions": ["<all_urls>"],
+  "web_accessible_resources": [
+    {
+      "resources": ["blocked.html"],
+      "matches": ["<all_urls>"]
+    }
+  ]
 }
