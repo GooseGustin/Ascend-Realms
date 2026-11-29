@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
+import {
+  Compartment,
+  EditorState,
+  StateEffect,
+  StateField,
+  Transaction,
+  type ChangeSpec,
+  type Extension,
+} from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -156,6 +164,24 @@ function baseExtensions(
   ];
 }
 
+/**
+ * The single replacement that turns `from` into `to`: the span between their
+ * common prefix and common suffix. Positions outside it map through unchanged.
+ */
+function minimalChange(from: string, to: string): ChangeSpec {
+  const limit = Math.min(from.length, to.length);
+  let start = 0;
+  while (start < limit && from.charCodeAt(start) === to.charCodeAt(start)) start += 1;
+  let end = 0;
+  while (
+    end < limit - start &&
+    from.charCodeAt(from.length - 1 - end) === to.charCodeAt(to.length - 1 - end)
+  ) {
+    end += 1;
+  }
+  return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
+}
+
 interface Props {
   content: string;
   onChange: (value: string) => void;
@@ -243,9 +269,18 @@ export function NoteEditor({
     if (!view) return;
     const current = view.state.doc.toString();
     if (current === content) return;
+    // A reload of the open note: the Service rewrote it (a tick's cascade, a
+    // rescan) or the app edited it outside the editor. It stays out of undo
+    // history, or Ctrl+Z would revert the Service's write as a user edit and
+    // autosave would put the old text back, bypassing the completion route
+    // (HANDOFF §8 trap 7). Only the changed span is replaced, so the cursor
+    // maps through it instead of being thrown to the start. Opening another
+    // note does not come through here: the caller keys this component by path,
+    // so each note gets a fresh editor and a history of its own (#39).
     view.dispatch({
-      changes: { from: 0, to: current.length, insert: content },
+      changes: minimalChange(current, content),
       effects: programmaticEdit.of(null),
+      annotations: Transaction.addToHistory.of(false),
     });
   }, [content]);
 
