@@ -15,13 +15,12 @@ import type { SaveState } from "../App";
 /**
  * The Notes widget's header and status row, which the screenshots make one
  * thing: tabs across the top, then a thin row carrying the note's path on the
- * left and its measurements and view toggle on the right.
+ * left and its measurements and pin on the right. There is no view toggle:
+ * every note opens in the editor, whose live preview is the only rendering.
  *
  * This is the widget's header rather than something inside it — see `Widget`'s
  * `head` prop in layout.tsx.
  */
-
-export type NoteView = "preview" | "raw";
 
 const ICON = "w-3.5 h-3.5 shrink-0";
 
@@ -184,16 +183,12 @@ export function NoteStatus({
   path,
   content,
   saveState,
-  view,
-  onView,
   onPin,
   pinned,
 }: {
   path: string;
   content: string;
   saveState: SaveState;
-  view: NoteView;
-  onView: (next: NoteView) => void;
   onPin: () => void;
   pinned: boolean;
 }) {
@@ -219,24 +214,6 @@ export function NoteStatus({
         >
           <Pin className="w-3 h-3" />
         </button>
-        <div className="view-toggle" role="group" aria-label="View">
-          <button
-            className={view === "preview" ? "active" : ""}
-            aria-pressed={view === "preview"}
-            onClick={() => onView("preview")}
-            type="button"
-          >
-            Preview
-          </button>
-          <button
-            className={view === "raw" ? "active" : ""}
-            aria-pressed={view === "raw"}
-            onClick={() => onView("raw")}
-            type="button"
-          >
-            Raw
-          </button>
-        </div>
       </div>
     </div>
   );

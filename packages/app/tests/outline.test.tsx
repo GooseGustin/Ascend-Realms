@@ -227,7 +227,7 @@ describe("OutlinePanel", () => {
 
     act(() => view.destroy());
     expect(rows()).toHaveLength(0);
-    expect(screen.getByText(/Switch this note to Raw/)).toBeDefined();
+    expect(screen.getByText(/The outline follows the editor/)).toBeDefined();
   });
 
   test("backlinks stay below the outline", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   Note as SharedNote,
   Project as SharedProject,
@@ -8,8 +8,7 @@ import { dailyNotePath, localDateString } from "@ascend/shared";
 import { Check, Clock, CornerDownRight, Link as LinkIcon, Trash2 } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
 import { Properties, parseProperties } from "./notes/Properties";
-import { NoteStatus, type NoteView } from "./notes/NoteTabs";
-import { renderMarkdown } from "./panels/markdown";
+import { NoteStatus } from "./notes/NoteTabs";
 import type { LinkTarget, TaskToggle } from "./decorations";
 import type { Extension } from "@codemirror/state";
 import type { SaveState } from "./App";
@@ -114,14 +113,12 @@ export function NotesWidget({
   note,
   draft,
   saveState,
-  view,
   pinned,
   onChange,
   onAction,
   onFollow,
   highlightLine,
   editorExtensions,
-  onView,
   onPin,
   emptyAction,
 }: {
@@ -129,15 +126,13 @@ export function NotesWidget({
   note: SharedNote;
   draft: string;
   saveState: SaveState;
-  view: NoteView;
   pinned: boolean;
   onChange: (value: string) => void;
   onAction: (change: TaskToggle) => void;
   onFollow: (link: LinkTarget) => void;
   highlightLine: number | undefined;
-  /** Extensions for the Raw editor, such as the Outline panel's tracker. Read once per editor. */
+  /** Extensions for the editor, such as the Outline panel's tracker. Read once per editor. */
   editorExtensions?: Extension[] | undefined;
-  onView: (next: NoteView) => void;
   onPin: () => void;
   emptyAction: () => void;
 }) {
@@ -145,11 +140,6 @@ export function NotesWidget({
   // time highlighted. Read on every render, so it moves at midnight with the
   // next one rather than needing a timer of its own.
   const reminders = selectedPath === dailyNotePath(localDateString());
-  // Preview is a read, so it is rebuilt only when the text or the mode changes.
-  const preview = useMemo(
-    () => (view === "preview" ? renderMarkdown(draft, { reminders }) : ""),
-    [draft, view, reminders],
-  );
 
   // Calculate available height for the note editor
   const { editorRef, maxHeight } = useNoteEditorHeight();
@@ -174,40 +164,29 @@ export function NotesWidget({
         path={selectedPath}
         content={draft}
         saveState={saveState}
-        view={view}
-        onView={onView}
         onPin={onPin}
         pinned={pinned}
       />
       <div className="note-paper">
-        {view === "raw" ? (
-          <>
-            {/* In raw view, the editor shows frontmatter directly; Properties shown with edit capability */}
-            <Properties content={draft} view="raw" onTagsChange={(tags) => updateFrontmatterTags(draft, tags, onChange)} />
-            {/* Keyed by path: each note gets its own editor state, so undo
-                can never reach back into the note open before it (#39). */}
-            <NoteEditor
-              key={selectedPath}
-              content={draft}
-              onChange={onChange}
-              onAction={onAction}
-              onFollow={onFollow}
-              highlightLine={highlightLine}
-              {...(editorExtensions ? { decorations: editorExtensions } : {})}
-              readOnly={false}
-              maxHeight={maxHeight}
-              containerRef={editorRef}
-              reminders={reminders}
-            />
-          </>
-        ) : (
-          // The preview is read-only, and `renderMarkdown` escapes everything
-          // before adding any markup — the vault holds captured web content too.
-          <>
-            <Properties content={draft} view="preview" />
-            <div className="note-preview" dangerouslySetInnerHTML={{ __html: preview }} />
-          </>
-        )}
+        {/* Every note, Daily included, opens in the editor (#53). Its live
+            preview is the only rendering, so there is no second Markdown
+            renderer to keep in step with it. */}
+        <Properties content={draft} onTagsChange={(tags) => updateFrontmatterTags(draft, tags, onChange)} />
+        {/* Keyed by path: each note gets its own editor state, so undo can
+            never reach back into the note open before it (#39). */}
+        <NoteEditor
+          key={selectedPath}
+          content={draft}
+          onChange={onChange}
+          onAction={onAction}
+          onFollow={onFollow}
+          highlightLine={highlightLine}
+          {...(editorExtensions ? { decorations: editorExtensions } : {})}
+          readOnly={false}
+          maxHeight={maxHeight}
+          containerRef={editorRef}
+          reminders={reminders}
+        />
       </div>
       {/* Created date at bottom of note widget, outside the note area border */}
       {createdDate && (
