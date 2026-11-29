@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Hash, Tag, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Hash, Plus, X } from "lucide-react";
 
 /**
  * A note's frontmatter, shown as properties rather than as a `---` block in the
@@ -100,80 +100,69 @@ const DIM = new Set(["created"]); // id is now skipped entirely
 
 interface PropertiesProps {
   content: string;
-  view: "preview" | "raw";
   onTagsChange?: (tags: string[]) => void;
 }
 
-/** A single tag pill - editable in raw mode, read-only in preview */
-function TagPill({ 
-  tag, 
-  view, 
-  onRemove, 
-  onEdit 
-}: { 
-  tag: string; 
-  view: "preview" | "raw"; 
+/** A single tag pill, editable in place: the note is always open in the editor. */
+function TagPill({
+  tag,
+  onRemove,
+  onEdit,
+}: {
+  tag: string;
   onRemove: () => void;
-  onEdit?: (tag: string) => void;
+  onEdit: (tag: string) => void;
 }) {
-  if (view === "raw" && onEdit) {
-    const [isEditing, setIsEditing] = useState(false);
-    const [editValue, setEditValue] = useState(tag);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editValue, setEditValue] = useState(tag);
 
-    const handleBlur = () => {
-      if (isEditing) {
-        onEdit(editValue.trim());
-        setIsEditing(false);
-      }
-    };
-
-    const handleKeyDown = (e: React.KeyboardEvent) => {
-      if (e.key === "Enter") {
-        handleBlur();
-      } else if (e.key === "Escape") {
-        setEditValue(tag);
-        setIsEditing(false);
-      }
-    };
-
+  const handleBlur = () => {
     if (isEditing) {
-      return (
-        <input
-          type="text"
-          value={editValue}
-          onChange={(e) => setEditValue(e.target.value)}
-          onBlur={handleBlur}
-          onKeyDown={handleKeyDown}
-          autoFocus
-          className="px-2 py-0.5 text-[11px] font-mono bg-[var(--bg)] border border-[var(--accent)] rounded focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
-        />
-      );
+      onEdit(editValue.trim());
+      setIsEditing(false);
     }
+  };
 
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") {
+      handleBlur();
+    } else if (e.key === "Escape") {
+      setEditValue(tag);
+      setIsEditing(false);
+    }
+  };
+
+  if (isEditing) {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono bg-[var(--surface-2)] border border-[var(--line)] rounded">
-        <span onClick={() => setIsEditing(true)} className="cursor-pointer">{tag}</span>
-        <button
-          type="button"
-          onClick={onRemove}
-          className="p-0.5 text-[var(--text-dim)] hover:text-red-500"
-          aria-label={`Remove tag ${tag}`}
-        >
-          <X className="w-3 h-3" />
-        </button>
-      </span>
+      <input
+        type="text"
+        value={editValue}
+        onChange={(e) => setEditValue(e.target.value)}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+        autoFocus
+        className="px-2 py-0.5 text-[11px] font-mono bg-[var(--bg)] border border-[var(--accent)] rounded focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+      />
     );
   }
 
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono bg-[var(--surface-2)] border border-[var(--line)] rounded">
-      <Tag className="w-3 h-3 text-[var(--accent)]" />
-      <span>{tag}</span>
+      <span onClick={() => setIsEditing(true)} className="cursor-pointer">{tag}</span>
+      <button
+        type="button"
+        onClick={onRemove}
+        className="p-0.5 text-[var(--text-dim)] hover:text-red-500"
+        aria-label={`Remove tag ${tag}`}
+      >
+        <X className="w-3 h-3" />
+      </button>
     </span>
   );
 }
 
-export function Properties({ content, view, onTagsChange }: PropertiesProps) {
+/** The properties strip above the editor, with its tags editable in place. */
+export function Properties({ content, onTagsChange }: PropertiesProps) {
   const [open, setOpen] = useState(false);
   const parsed = useMemo(() => parseProperties(content), [content]);
   const { other, created, tags } = parsed;
@@ -234,26 +223,21 @@ export function Properties({ content, view, onTagsChange }: PropertiesProps) {
                   <TagPill
                     key={tag}
                     tag={tag}
-                    view={view}
                     onRemove={() => handleTagRemove(tag)}
-                    {...(view === "raw" ? {
-                      onEdit: (newVal: string) => {
-                        const newTags = tags.map(t => t === tag ? newVal : t);
-                        onTagsChange?.(newTags);
-                      }
-                    } : {})}
+                    onEdit={(newVal: string) => {
+                      const newTags = tags.map(t => t === tag ? newVal : t);
+                      onTagsChange?.(newTags);
+                    }}
                   />
                 ))}
-                {view === "raw" && (
-                  <button
-                    type="button"
-                    onClick={handleAddTag}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono text-[var(--accent)] hover:bg-[var(--surface-2)] rounded cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Add tag</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleAddTag}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono text-[var(--accent)] hover:bg-[var(--surface-2)] rounded cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add tag</span>
+                </button>
               </dd>
             </div>
           )}

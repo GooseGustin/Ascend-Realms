@@ -1,42 +1,13 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ProtocolEnvelope, ReminderFired } from "@ascend/shared";
-import { renderMarkdown } from "../src/panels/markdown";
 import { addToast, reminderToast, Toasts, TOAST_FRESH_MS } from "../src/Toasts";
 import { connectServiceEvents, type SocketLike } from "../src/events";
 
 afterEach(cleanup);
 
-describe("the reading view", () => {
-  const DAILY = [
-    "- [ ] 14:30 call the bank",
-    "- [ ] @1600 pick up the parcel",
-    "- [ ] 2024 review",
-    "- [x] 11:00 already done",
-  ].join("\n");
-
-  function highlighted(html: string): string[] {
-    const host = document.createElement("div");
-    host.innerHTML = html;
-    return [...host.querySelectorAll(".asc-reminder")].map((node) => node.textContent ?? "");
-  }
-
-  test("highlights the leading time of an open task in today's Daily Note", () => {
-    const html = renderMarkdown(DAILY, { reminders: true });
-    expect(highlighted(html)).toEqual(["14:30", "@1600"]);
-    expect(html).toContain("call the bank");
-  });
-
-  test("highlights nothing in any other note", () => {
-    expect(highlighted(renderMarkdown(DAILY))).toEqual([]);
-  });
-
-  test("still escapes what follows the time", () => {
-    const html = renderMarkdown("- [ ] 09:00 <script>alert(1)</script>", { reminders: true });
-    expect(html).not.toContain("<script>");
-    expect(highlighted(html)).toEqual(["09:00"]);
-  });
-});
+// The reading view's Reminder highlight went with the Preview (#53); the
+// editor's own highlight is covered in decorations.test.ts.
 
 const fired = (overrides: Partial<ReminderFired> = {}): ReminderFired => ({
   path: "Core/Daily/2026-11-28.md",

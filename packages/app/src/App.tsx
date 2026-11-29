@@ -17,7 +17,7 @@ import { PRESETS_PATH } from "@ascend/shared";
 import { api, ApiError, describeError, type ErrorReport } from "./api";
 import { FocusSettings } from "./focus/FocusSettings";
 import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } from "./layout";
-import { NoteTabs, type NoteView } from "./notes/NoteTabs";
+import { NoteTabs } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
 import { NewItemDialog, type NewItemKind } from "./explorer/NewItemDialog";
 import { RenameDialog } from "./explorer/RenameDialog";
@@ -112,12 +112,6 @@ export function App() {
   const [showGitConsent, setShowGitConsent] = useState(false);
   const [inboxCount, setInboxCount] = useState(0);
   const [saveState, setSaveState] = useState<SaveState>("saved");
-  /**
-   * Preview or Raw, remembered per note. A reference note wants to stay
-   * rendered and a note being written wants to stay in the editor, and the
-   * choice belongs to the note rather than to the widget.
-   */
-  const [noteViews, setNoteViews] = useState<Record<string, NoteView>>({});
   /** DESIGN.md §5: the Pool shows top-level lines by default. */
   const [flatPool, setFlatPool] = useState(false);
   const [relocating, setRelocating] = useState<RelocateRequest | null>(null);
@@ -711,11 +705,7 @@ export function App() {
     const onToggle = () => setWidgetOpen((current) => ({ ...current, [key]: !open }));
     switch (id) {
       case "notes": {
-        // A Daily Note opens rendered: it is read far more often than edited.
-        // Anything else opens in the editor, which is where work happens.
-        const view: NoteView =
-          (selectedPath ? noteViews[selectedPath] : undefined) ??
-          (selectedPath?.startsWith("Core/Daily/") ? "preview" : "raw");
+        // Every note, Daily included, opens in the editor (#53).
         return (
           <Widget
             key={id}
@@ -742,16 +732,12 @@ export function App() {
               note={note}
               draft={draft}
               saveState={saveState}
-              view={view}
               pinned={selectedPath ? pins.includes(selectedPath) : false}
               onChange={setDraft}
               onAction={(change) => selectedPath && persistToggle(selectedPath, change)}
               onFollow={followLink}
               highlightLine={highlightLine}
               editorExtensions={[outline.extension]}
-              onView={(next) =>
-                selectedPath && setNoteViews((current) => ({ ...current, [selectedPath]: next }))
-              }
               onPin={togglePin}
               emptyAction={() => startNote()}
             />

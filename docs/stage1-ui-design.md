@@ -49,8 +49,9 @@ page. Prose gets the contrast, the furniture recedes, and the Realm colour frame
 | `--paper` / `--ink` | The note's reading surface and its text. |
 | `--text` / `--text-dim` | Primary and muted text on chrome. |
 
-Type is **Plus Jakarta Sans** for the interface, a serif for note prose, and mono for paths, block
-IDs, counts and anything the machine wrote.
+Type is the system UI stack ChatGPT's web interface uses (`ui-sans-serif, -apple-system,
+system-ui, "Segoe UI", …`, so Segoe UI on Windows) for the interface and note prose, and
+Consolas-led mono for code, paths, block IDs, counts and anything the machine wrote (#53).
 
 ---
 
@@ -136,10 +137,9 @@ The status row shows the note's **full vault path**, not its filename —
 `Writing/Projects/local-first-architecture/file-1.md` — which is what makes a note called `index`
 or `file-1` legible at a glance.
 
-*For us:* **the Preview/Raw toggle is adopted**, reversing the "one editing surface, no modes" rule
-this file used to carry — see §4. `Raw` is the CodeMirror editor we already have, live-preview
-decorations included, so a checkbox is still clickable while editing. `Preview` is the rendered
-read.
+*For us:* the Preview/Raw toggle was adopted for a while and then removed (#53): the user preferred
+the editor to the rendered read, so "one editing surface, no modes" holds again. Every note, Daily
+included, opens in the CodeMirror editor, whose live-preview decorations keep checkboxes clickable.
 
 ### Task Pool — `TaskPoolWidget.tsx`
 

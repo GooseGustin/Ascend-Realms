@@ -8,9 +8,9 @@ import { PanelFrame } from "./PanelFrame";
 /**
  * The open note's outline, plus what links to it.
  *
- * This replaced a rendered Preview of the note: the Notes widget has its own
- * Preview view, so a second rendering beside it said nothing new, while an
- * outline is the thing a long note is missing. Headings come from the editor
+ * This replaced a rendered Preview of the note: the editor's live preview
+ * already shows the note, so a second rendering beside it said nothing new,
+ * while an outline is the thing a long note is missing. Headings come from the editor
  * through `OutlineLink`, so the panel never parses the note itself.
  *
  * Backlinks come from the Service rather than from filtering every note in
@@ -56,9 +56,10 @@ function Outline({ outline, hasNote }: { outline: OutlineLink; hasNote: boolean 
 
   let empty: string | null = null;
   if (!hasNote) empty = "Open a note to see its outline.";
-  // Without an editor there is nothing to jump in; Preview renders the note
-  // instead, and its outline is one click away rather than shown stale.
-  else if (!attached) empty = "The outline follows the editor. Switch this note to Raw to see it.";
+  // Every note opens in the editor, so this is only the moment between one
+  // editor closing and the next mounting, or the Notes widget being collapsed.
+  // Showing the last outline then would be stale.
+  else if (!attached) empty = "The outline follows the editor. Open the Notes widget to see it.";
   else if (headings.length === 0) empty = "No headings in this note. Start a line with # to add one.";
 
   return (
