@@ -8,9 +8,9 @@ import {
   createDailyNote,
   listMarkdownFiles,
   readNote,
-  resolveInside,
   saveNote,
 } from "./vault.js";
+import { resolveVaultNote } from "./vault-path.js";
 import { carryTask, deferTask } from "./tasks.js";
 import { copyEntry, moveEntry } from "./relocate.js";
 import {
@@ -224,9 +224,14 @@ function sendError(
   );
 }
 
+/**
+ * Decodes one URL path segment. A backslash is left as it is rather than
+ * turned into a separator: paths are POSIX, and the vault path guard refuses
+ * one outright instead of letting it be normalised into a traversal.
+ */
 function decodePath(value: string): string {
   try {
-    return decodeURIComponent(value).replace(/\\/g, "/");
+    return decodeURIComponent(value);
   } catch {
     throw new Error("Invalid URL path encoding");
   }
@@ -526,12 +531,14 @@ export async function handleRequest(request: Request, context: RequestContext): 
         return sendJson(await saveNoteAndIndex(context, notePath, content), {}, request, port);
       }
       if (request.method === "DELETE") {
-        await trash.moveToTrash(
+        const trashed = await trash.moveToTrash(
           { vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database },
           notePath,
           "note",
         );
-        forgetNote(context.database, notePath);
+        // The index is keyed by the canonical path the guard resolved, not by
+        // however the request happened to spell it.
+        forgetNote(context.database, trashed.originalPath);
         return sendJson({ ok: true }, {}, request, port);
       }
     }
@@ -562,7 +569,7 @@ export async function handleRequest(request: Request, context: RequestContext): 
         }.md`;
       // Creating is not saving. The app refuses a taken name, but the Service
       // is the one writer, so it refuses too rather than overwrite a note.
-      if (await Bun.file(resolveInside(context.vault, notePath)).exists()) {
+      if (await Bun.file((await resolveVaultNote(context.vault, notePath)).absolute).exists()) {
         return sendError(
           `A note already exists at ${notePath}. Choose another name.`,
           409,
@@ -755,7 +762,11 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(await trash.listTrash({ vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database }), {}, request, port);
     }
     if (url.pathname === "/api/trash/restore" && request.method === "POST") {
-      const { id } = await readBody<{ id: string }>(request);
+      const parsed = trashRestoreSchema.safeParse(await readBody(request));
+      if (!parsed.success) {
+        return sendError("A trash entry id is required", 400, parsed.error.flatten().fieldErrors, request, port);
+      }
+      const { id } = parsed.data;
       return sendJson(await trash.restoreFromTrash({ vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database }, id), {}, request, port);
     }
     if (url.pathname === "/api/trash/purge" && request.method === "POST") {

@@ -4,6 +4,7 @@ export * from "./database.js";
 export * from "./lock.js";
 export * from "./server.js";
 export * from "./vault.js";
+export * from "./vault-path.js";
 
 if (import.meta.main) {
   const { startService } = await import("./server.js");

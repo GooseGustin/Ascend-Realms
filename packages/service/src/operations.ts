@@ -17,9 +17,9 @@ import {
   type CreateTaskOptions,
   readNote,
   removeTask,
-  resolveInside,
   saveNote,
 } from "./vault.js";
+import { resolveVaultNote } from "./vault-path.js";
 import { completeTask, hasOpenChildren } from "./tasks.js";
 import {
   countIndexedNotes,
@@ -170,10 +170,10 @@ export async function createTaskInRealm(
   // only if that Realm exists: a Realm is a folder holding `.realm.md`. The
   // old check asked whether the vault's own path contained the name, which
   // let a typo create a stray folder and refused nothing real.
-  if (
-    destParts.length < 2 ||
-    !(await Bun.file(resolveInside(context.vault, `${destRealm}/.realm.md`)).exists())
-  ) {
+  const realmConfig = await resolveVaultNote(context.vault, `${destRealm}/.realm.md`).catch(
+    () => undefined,
+  );
+  if (destParts.length < 2 || !realmConfig || !(await Bun.file(realmConfig.absolute).exists())) {
     throw new OperationError("invalid_destination", "Invalid destination: must be within a Realm");
   }
 

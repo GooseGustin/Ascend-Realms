@@ -6,6 +6,7 @@ import { PALETTES, paletteForName, validateView, sanitizePurpose, type Palette }
 import { localDateString } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
 import { parseFrontmatter } from "./frontmatter.js";
+import { assertPlainName, resolveVaultNote, resolveVaultEntry } from "./vault-path.js";
 
 export { parseFrontmatter } from "./frontmatter.js";
 
@@ -47,28 +48,6 @@ function toPosix(value: string): string {
 }
 function relativePath(root: string, filePath: string): string {
   return toPosix(path.relative(root, filePath));
-}
-export function resolveInside(root: string, relativePathValue: string): string {
-  // SEC-002: Reject drive root paths (e.g., "C:\", "/")
-  const normalizedRoot = path.resolve(root);
-  const rootPath = path.parse(normalizedRoot);
-  if (rootPath.root === normalizedRoot) {
-    throw new Error(`Vault cannot be at drive root: ${root}`);
-  }
-
-  const candidate = path.resolve(root, relativePathValue.replace(/\\/g, "/").replace(/^\/+/, ""));
-  
-  // Defense-in-depth: use path.relative to detect traversal
-  const relative = path.relative(root, candidate);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new Error(`Path is outside the vault: ${relativePathValue}`);
-  }
-
-  const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
-  if (candidate !== root && !candidate.startsWith(prefix)) {
-    throw new Error(`Path is outside the vault: ${relativePathValue}`);
-  }
-  return candidate;
 }
 function sanitizeName(name: string): string {
   return (
@@ -242,7 +221,9 @@ export interface CreateRealmOptions {
 }
 
 export async function createRealm(vault: string, name: string, purpose = "", options: CreateRealmOptions = {}): Promise<Realm> {
-  const realm = sanitizeName(name);
+  // A Realm is a top-level folder, so its name must be one plain segment:
+  // `..` would place it outside the vault and `.git` inside the repository.
+  const realm = assertPlainName(sanitizeName(name), "Realm");
   const directory = await uniquePath(vault, realm, "");
   
   // Use provided view or derive from name
@@ -272,11 +253,18 @@ export async function createRealm(vault: string, name: string, purpose = "", opt
   realmName: string,
   name: string,
 ): Promise<Project> {
-  const realm = sanitizeName(realmName);
-  const projects = path.join(vault, realm, "Projects");
-  const projectDirectory = await uniquePath(projects, sanitizeName(name), "");
+  // The Realm must already exist: a Realm is a folder holding `.realm.md`.
+  // Without this, a typo or a crafted name would conjure a folder wherever it
+  // pointed. Both names are single segments, checked before they meet a path.
+  const realm = assertPlainName(realmName, "Realm");
+  const config = await resolveVaultNote(vault, `${realm}/.realm.md`);
+  if (!(await stat(config.absolute).then((entry) => entry.isFile(), () => false))) {
+    throw new Error(`No Realm named ${realm}`);
+  }
+  const displayName = assertPlainName(sanitizeName(name), "project");
+  const projects = await resolveVaultEntry(vault, `${config.relative.split("/")[0]}/Projects`, "folder");
+  const projectDirectory = await uniquePath(projects.absolute, displayName, "");
   const index = await uniquePath(projectDirectory, "index", ".md");
-  const displayName = sanitizeName(name);
   await writeFile(
     index,
     ensureNoteIdentity(
@@ -295,11 +283,10 @@ async function getNoteStats(filePath: string): Promise<{ mtime: Date }> {
   return { mtime: (await stat(filePath)).mtime };
 }
 export async function readNote(vault: string, relativePathValue: string): Promise<Note> {
-  const filePath = resolveInside(vault, relativePathValue);
+  const { absolute: filePath, relative } = await resolveVaultNote(vault, relativePathValue);
   const content = await readFile(filePath, "utf8");
   const parsed = parseFrontmatter(content);
   const heading = content.split(/\r?\n/).find((line) => line.startsWith("# ")) ?? "";
-  const relative = relativePath(vault, filePath);
   return {
     path: relative,
     id: typeof parsed.frontmatter.id === "string" ? parsed.frontmatter.id : undefined,
@@ -318,13 +305,16 @@ export async function saveNote(
   relativePathValue: string,
   content: string,
 ): Promise<Note> {
-  const filePath = resolveInside(vault, relativePathValue);
+  const { absolute: filePath, relative } = await resolveVaultNote(vault, relativePathValue);
   await mkdir(path.dirname(filePath), { recursive: true });
-  const finalContent = isDailyNotePath(relativePathValue) ? content : ensureNoteIdentity(content);
+  // The Daily Note exception is decided on the resolved path. The raw string
+  // only has to start like a Daily path to look like one, and a body written
+  // verbatim, without the identity block, is exactly what that would buy.
+  const finalContent = isDailyNotePath(relative) ? content : ensureNoteIdentity(content);
   const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(temporary, finalContent, "utf8");
   await rename(temporary, filePath);
-  return readNote(vault, relativePathValue);
+  return readNote(vault, relative);
 }
 /**
  * Writes a whole file through a temporary sibling and a rename, so a crash
@@ -370,7 +360,9 @@ export async function listTasks(
   directory = ".",
   exclude: string[] = [],
 ): Promise<Task[]> {
-  const root = resolveInside(vault, directory);
+  // Not a request path: callers pass the folder of a note they have already
+  // resolved through the vault path guard, or nothing for the whole vault.
+  const root = path.resolve(vault, directory);
   const excluded = new Set(exclude.map((item) => path.resolve(vault, item)));
   const tasks: Task[] = [];
   async function walk(current: string): Promise<void> {
@@ -520,7 +512,7 @@ export async function createTask(
   text: string,
   options: CreateTaskOptions = {},
 ): Promise<Task> {
-  const filePath = resolveInside(vault, relativePathValue);
+  const filePath = (await resolveVaultNote(vault, relativePathValue)).absolute;
   await mkdir(path.dirname(filePath), { recursive: true });
   const existing = (await readFile(filePath, "utf8").catch(() => "")) || ensureNoteIdentity("");
   
@@ -578,7 +570,7 @@ export function renderTaskLine(parsed: ParsedTaskLine, done?: boolean): string {
 }
 
 export async function updateTask(vault: string, update: TaskUpdate): Promise<Task | undefined> {
-  const filePath = resolveInside(vault, update.path);
+  const filePath = (await resolveVaultNote(vault, update.path)).absolute;
   const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
   const targetIndex = findTaskIndex(lines, update);
   if (targetIndex < 0) return undefined;
@@ -592,7 +584,7 @@ export async function updateTask(vault: string, update: TaskUpdate): Promise<Tas
   return updated ? { ...updated, done: update.done ?? updated.done } : undefined;
 }
 export async function removeTask(vault: string, update: TaskUpdate): Promise<boolean> {
-  const filePath = resolveInside(vault, update.path);
+  const filePath = (await resolveVaultNote(vault, update.path)).absolute;
   const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
   const index = findTaskIndex(lines, update);
   if (index < 0 || !parseTaskLine(lines[index] ?? "", index + 1)) return false;
@@ -635,7 +627,7 @@ export async function commitTask(
   date = localDateString(),
   options: CommitTaskOptions = {},
 ): Promise<string> {
-  const sourceFile = resolveInside(vault, update.path);
+  const sourceFile = (await resolveVaultNote(vault, update.path)).absolute;
   const sourceLines = (await readFile(sourceFile, "utf8")).split(/\r?\n/);
   let at = findTaskIndex(sourceLines, update);
   // A stale line number must not commit whichever task now sits there: when
@@ -656,7 +648,7 @@ export async function commitTask(
   }
 
   const dailyPath = await createDailyNote(vault, date);
-  const dailyFile = resolveInside(vault, dailyPath);
+  const dailyFile = (await resolveVaultNote(vault, dailyPath)).absolute;
   const lines = (await readFile(dailyFile, "utf8")).split(/\r?\n/);
   const alreadyPlanned = lines.some(
     (line, index) => parseTaskLine(line, index + 1)?.blockId === parsed.blockId,
@@ -690,7 +682,13 @@ export async function ensureVaultIdentity(vault: string): Promise<string[]> {
     if (file.split("/").some((segment) => segment.startsWith("."))) continue;
     if (isDailyNotePath(file)) continue;
 
-    const filePath = resolveInside(vault, file);
+    // A listed file can still be a link out of the vault; the guard skips it
+    // rather than let the migration rewrite something the vault does not own.
+    const filePath = await resolveVaultNote(vault, file).then(
+      (resolved) => resolved.absolute,
+      () => undefined,
+    );
+    if (filePath === undefined) continue;
     const content = await readFile(filePath, "utf8").catch(() => undefined);
     if (content === undefined) continue;
 

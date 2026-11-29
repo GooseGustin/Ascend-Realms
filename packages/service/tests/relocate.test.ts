@@ -89,7 +89,7 @@ describe("moving", () => {
   it("refuses to move a Realm or its configuration", async () => {
     await expect(moveEntry(vault, "Coding", "Writing")).rejects.toThrow(/Realm/);
     await write("Coding/.realm.md", "---\nrealm: Coding\n---\n");
-    await expect(moveEntry(vault, "Coding/.realm.md", "Writing")).rejects.toThrow(/configuration/);
+    await expect(moveEntry(vault, "Coding/.realm.md", "Writing")).rejects.toThrow(/not allowed/);
   });
 
   it("reports a source that is gone rather than creating one", async () => {

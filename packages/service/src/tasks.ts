@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import path from "node:path";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import type { Database } from "bun:sqlite";
 import { localDateString, stripReminderTime } from "@ascend/shared";
@@ -7,7 +6,6 @@ import {
   createDailyNote,
   parseTaskLine,
   renderTaskLine,
-  resolveInside,
   type ParsedTaskLine,
 } from "./vault.js";
 
@@ -15,6 +13,7 @@ import { isRepeating } from "./vault.js";
 
 export { isRepeating };
 import { queryTasksByBlockId } from "./indexer.js";
+import { resolveVaultNote } from "./vault-path.js";
 
 /**
  * Completing a task.
@@ -191,7 +190,7 @@ export async function completeTask(
   vault: string,
   target: CompletionTarget,
 ): Promise<CompletionResult> {
-  const primaryPath = resolveInside(vault, target.path);
+  const primaryPath = (await resolveVaultNote(vault, target.path)).absolute;
   const primaryBefore = await readFile(primaryPath, "utf8");
   const primaryLines = primaryBefore.split(/\r?\n/);
   const at = locate(primaryLines, target);
@@ -229,7 +228,7 @@ export async function completeTask(
 
   try {
     for (const twin of twins) {
-      const twinPath = resolveInside(vault, twin);
+      const twinPath = (await resolveVaultNote(vault, twin)).absolute;
       const twinLines = (await readFile(twinPath, "utf8")).split(/\r?\n/);
       const updated = applyToBlockId(twinLines, parsed.blockId ?? "", target.done);
       if (updated.changed === 0) continue;
@@ -243,10 +242,6 @@ export async function completeTask(
   }
 
   return { written, changed: primary.changed };
-}
-
-export function taskFileOf(vault: string, notePath: string): string {
-  return path.join(vault, notePath);
 }
 
 export interface CarryResult {
@@ -264,7 +259,7 @@ export async function deferTask(
   vault: string,
   target: { path: string; line?: number; blockId?: string },
 ): Promise<boolean> {
-  const filePath = resolveInside(vault, target.path);
+  const filePath = (await resolveVaultNote(vault, target.path)).absolute;
   const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
   const at = locate(lines, { ...target, done: false });
   if (at < 0) return false;
@@ -289,7 +284,7 @@ export async function carryTask(
   target: { path: string; line?: number; blockId?: string },
   date = localDateString(),
 ): Promise<CarryResult> {
-  const filePath = resolveInside(vault, target.path);
+  const filePath = (await resolveVaultNote(vault, target.path)).absolute;
   const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
   const at = locate(lines, { ...target, done: false });
   if (at < 0) return { written: [], carried: 0 };
@@ -297,7 +292,7 @@ export async function carryTask(
   if (!parsed) return { written: [], carried: 0 };
 
   const dailyPath = await createDailyNote(vault, date);
-  const dailyFile = resolveInside(vault, dailyPath);
+  const dailyFile = (await resolveVaultNote(vault, dailyPath)).absolute;
   const dailyLines = (await readFile(dailyFile, "utf8")).split(/\r?\n/);
 
   const carried = (parsed.carried ?? 0) + 1;
