@@ -89,15 +89,32 @@ export interface ServiceStatus {
   indexCount: number;
 }
 
+/**
+ * Where the Service's git layer is (ADR-0014). Only one git operation runs at
+ * a time. `halted` is entered when a pull-rebase conflicts and is left only by
+ * an explicit resume, so nothing commits or syncs unattended after a conflict.
+ */
+export type GitPhase = "idle" | "committing" | "syncing" | "halted";
+
+/** A multi-step git operation the vault's repository is in the middle of. */
+export type GitOperation = "merge" | "rebase" | "cherry-pick" | "revert";
+
+/** The vault repository's state, as `GET /api/git` reports it. */
 export interface GitStatus {
   repo: boolean;
   nestedIn: string | undefined;
   dirty: number;
   ahead: number;
   behind: number;
+  /** Paths with unmerged index entries right now, whatever their XY code. */
   conflicted: string[];
   remote: string | undefined;
   halted: boolean;
+  /** The paths that conflicted when auto-commit was halted; empty when it is not halted. */
+  haltedPaths: string[];
+  phase: GitPhase;
+  /** Set while a merge, rebase, cherry-pick or revert is in progress; commit and sync refuse then. */
+  operation: GitOperation | undefined;
   lastCommitAt: string | undefined;
   consent: "unasked" | "granted" | "declined";
 }
