@@ -4,14 +4,18 @@
  * with a manifest.json. After retention period, entries are sent to OS trash.
  */
 
-import { mkdir, readdir, rename, rm, readFile, writeFile, stat } from "node:fs/promises";
+// The default export rather than named imports, so a test can make one call
+// fail and check what a half-finished trash leaves behind.
+import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { TrashEntry } from "@ascend/shared";
 import { resolveVaultEntry, type VaultPathKind } from "./vault-path.js";
+import { reindexNote, scanVault } from "./indexer.js";
 import { withFileLock } from "./write-lock.js";
 
+/** What every trash operation needs: the vault, the cache that holds the trash, and the index. */
 export interface TrashContext {
   vault: string;
   cacheDirectory: string;
@@ -52,7 +56,7 @@ function guardKind(kind: TrashEntry["kind"]): VaultPathKind {
 async function readManifest(trashDir: string, entryId: string): Promise<TrashEntry | undefined> {
   try {
     const manifest = JSON.parse(
-      await readFile(path.join(trashDir, entryId, "manifest.json"), "utf8"),
+      await fs.readFile(path.join(trashDir, entryId, "manifest.json"), "utf8"),
     ) as Partial<TrashEntry>;
     if (manifest.id !== entryId || manifest.contentPath !== CONTENT) return undefined;
     if (typeof manifest.originalPath !== "string" || typeof manifest.deletedAt !== "string") {
@@ -64,6 +68,11 @@ async function readManifest(trashDir: string, entryId: string): Promise<TrashEnt
   }
 }
 
+/**
+ * Moves a note or folder out of the vault into a new trash entry, and returns
+ * the entry's manifest. Throws, leaving the vault untouched, when the path is
+ * refused or the entry cannot be written.
+ */
 export async function moveToTrash(
   ctx: TrashContext,
   relPath: string,
@@ -76,19 +85,15 @@ export async function moveToTrash(
   // check again.
   const source = await resolveVaultEntry(ctx.vault, relPath, guardKind(kind));
   const trashDir = getTrashDir(ctx.cacheDirectory);
-  await mkdir(trashDir, { recursive: true });
+  await fs.mkdir(trashDir, { recursive: true });
 
   const timestamp = now.toISOString().replace(/[:.]/g, "-");
   const slug = slugify(source.relative);
   const entryId = `${timestamp}-${slug}-${randomUUID().slice(0, 8)}`;
   const entryDir = path.join(trashDir, entryId);
-  await mkdir(entryDir, { recursive: true });
+  await fs.mkdir(entryDir, { recursive: true });
 
   const contentPath = path.join(entryDir, CONTENT);
-
-  // Under the note's lock, so a save or a tick cannot land on the old path
-  // just after the note left it and bring it back.
-  await withFileLock(source.absolute, () => rename(source.absolute, contentPath));
 
   const manifest: TrashEntry = {
     id: entryId,
@@ -99,7 +104,20 @@ export async function moveToTrash(
     contentPath: "content",
   };
 
-  await writeFile(path.join(entryDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+  // The manifest goes first. An entry without one is invisible and cannot be
+  // restored, so moving the note before the manifest was safely on disk could
+  // lose it; a manifest without content is only an empty entry, and a restore
+  // of it reports failure. Either step failing takes the entry folder away
+  // again and leaves the note where it was.
+  try {
+    await fs.writeFile(path.join(entryDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+    // Under the note's lock, so a save or a tick cannot land on the old path
+    // just after the note left it and bring it back.
+    await withFileLock(source.absolute, () => fs.rename(source.absolute, contentPath));
+  } catch (error) {
+    await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
 
   return manifest;
 }
@@ -124,8 +142,8 @@ export async function trashText(
   const timestamp = now.toISOString().replace(/[:.]/g, "-");
   const entryId = `${timestamp}-${slugify(originalPath)}-${randomUUID().slice(0, 8)}`;
   const entryDir = path.join(trashDir, entryId);
-  await mkdir(entryDir, { recursive: true });
-  await writeFile(path.join(entryDir, "content"), content.endsWith("\n") ? content : `${content}\n`, "utf8");
+  await fs.mkdir(entryDir, { recursive: true });
+  await fs.writeFile(path.join(entryDir, "content"), content.endsWith("\n") ? content : `${content}\n`, "utf8");
 
   const manifest: TrashEntry = {
     id: entryId,
@@ -135,14 +153,15 @@ export async function trashText(
     noteId: undefined,
     contentPath: "content",
   };
-  await writeFile(path.join(entryDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+  await fs.writeFile(path.join(entryDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
   return manifest;
 }
 
+/** Every readable trash entry, newest first. */
 export async function listTrash(ctx: TrashContext): Promise<TrashEntry[]> {
   const trashDir = getTrashDir(ctx.cacheDirectory);
   try {
-    const entries = await readdir(trashDir);
+    const entries = await fs.readdir(trashDir);
     const results: TrashEntry[] = [];
     for (const entry of entries) {
       if (!isEntryId(entry)) continue;
@@ -156,6 +175,46 @@ export async function listTrash(ctx: TrashContext): Promise<TrashEntry[]> {
   }
 }
 
+/** True when something already sits at `absolute`; throws when that cannot be checked. */
+async function exists(absolute: string): Promise<boolean> {
+  try {
+    await fs.stat(absolute);
+    return true;
+  } catch (error) {
+    // Only a name that does not exist is free. Treating a name that could not
+    // be checked as free would let the rename below replace what is there.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/**
+ * The first free sibling of `absolute`: `Inbox.md`, then `Inbox (1).md`, and
+ * so on. `path.parse` keeps a name with no extension whole, which slicing by
+ * the extension's length did not: `slice(0, -0)` is the empty string.
+ */
+async function freeSibling(absolute: string): Promise<string> {
+  const { dir, name, ext } = path.parse(absolute);
+  let candidate = absolute;
+  for (let counter = 1; await exists(candidate); counter++) {
+    candidate = path.join(dir, `${name} (${counter})${ext}`);
+  }
+  return candidate;
+}
+
+/**
+ * Moves a trash entry's content back into the vault and reindexes it.
+ *
+ * A note or a folder goes back to exactly its original path, and is refused
+ * when something now lives there: overwriting would destroy whatever the user
+ * made since. The entry stays in the trash, so nothing is lost and the restore
+ * can be tried again once the path is free. An inbox block is the exception —
+ * its original path is `Core/Inbox.md`, which always exists — so it becomes a
+ * note of its own beside the inbox.
+ *
+ * `ok` is true only once the content is back on disk, and the entry is
+ * removed only after that.
+ */
 export async function restoreFromTrash(
   ctx: TrashContext,
   entryId: string,
@@ -176,90 +235,102 @@ export async function restoreFromTrash(
     () => undefined,
   );
   if (!target) return { ok: false, message: "That entry's original path is not in the vault" };
-  const targetPath = target.absolute;
 
   try {
-    await mkdir(path.dirname(targetPath), { recursive: true });
-    
-    let finalTarget = targetPath;
-    let counter = 1;
-    while (true) {
-      // Only a name that does not exist is free. A rename onto a name that
-      // could not be checked would replace whatever is there.
-      try {
-        await stat(finalTarget);
-        const ext = path.extname(targetPath);
-        const base = targetPath.slice(0, -ext.length);
-        finalTarget = `${base} (${counter})${ext}`;
-        counter++;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        break;
-      }
+    if (!(await exists(sourcePath))) {
+      return { ok: false, message: "Restore failed: the entry's content is missing from the trash" };
+    }
+    let finalTarget = target.absolute;
+    if (manifest.kind === "inbox-block") {
+      finalTarget = await freeSibling(target.absolute);
+    } else if (await exists(finalTarget)) {
+      return {
+        ok: false,
+        message: `${target.relative} already exists. Move or rename it, then restore again.`,
+      };
     }
 
-    await rename(sourcePath, finalTarget);
-    await rm(entryDir, { recursive: true, force: true });
+    await fs.mkdir(path.dirname(finalTarget), { recursive: true });
+    // rename keeps the bytes exactly as they were trashed. On Windows it would
+    // replace an existing file, which is why the target was checked above.
+    await fs.rename(sourcePath, finalTarget);
+    const restored = path.relative(ctx.vault, finalTarget).split(path.sep).join("/");
 
-    return { ok: true, message: `Restored to ${path.relative(ctx.vault, finalTarget)}` };
+    // The content is back, so a reindex or cleanup failure must not turn this
+    // into a reported failure: the next rescan picks the note up regardless.
+    if (manifest.kind === "folder") {
+      await scanVault(ctx.database, ctx.vault).catch(() => undefined);
+    } else {
+      await reindexNote(ctx.database, ctx.vault, restored).catch(() => undefined);
+    }
+    await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+
+    return { ok: true, message: `Restored to ${restored}` };
   } catch (error) {
     return { ok: false, message: `Restore failed: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
 
-async function sendToOsTrash(absPath: string): Promise<{ ok: boolean; message: string }> {
-  const { spawn } = await import("bun");
-  
-  if (process.platform === "win32") {
-    const proc = spawn([
+/**
+ * The command that sends one file or folder to the OS trash. Every platform
+ * receives the path as data — PowerShell through the `ASCEND_TRASH_PATH`
+ * environment variable, osascript and gio as an argument — and none splices it
+ * into script text, where a quote in a file name would become code.
+ */
+export function osTrashCommand(platform: NodeJS.Platform, absPath: string): string[] {
+  if (platform === "win32") {
+    return [
       "powershell",
       "-NoProfile",
       "-NonInteractive",
       "-Command",
       `try { $shell = New-Object -ComObject Shell.Application; $folder = $shell.NameSpace((Get-Item -LiteralPath $env:ASCEND_TRASH_PATH).Parent.FullName); $item = $folder.ParseName((Get-Item -LiteralPath $env:ASCEND_TRASH_PATH).Name); $folder.MoveHere($item, 0x4 | 0x10) } catch { exit 1 }`,
-    ], {
-      env: { ...process.env, ASCEND_TRASH_PATH: absPath },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const exitCode = await proc.exited;
-    if (exitCode !== 0) {
-      const stderr = await new Response(proc.stderr).text();
-      return { ok: false, message: `PowerShell trash failed: ${stderr}` };
-    }
-    return { ok: true, message: "Sent to Recycle Bin" };
-  } else if (process.platform === "darwin") {
-    const proc = spawn(
-      ["osascript", "-e", 'tell app "Finder" to delete POSIX file "$ENV:ASCEND_TRASH_PATH"'],
-      {
-        env: { ...process.env, ASCEND_TRASH_PATH: absPath },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const exitCode = await proc.exited;
-    if (exitCode !== 0) {
-      const stderr = await new Response(proc.stderr).text();
-      return { ok: false, message: `osascript trash failed: ${stderr}` };
-    }
-    return { ok: true, message: "Sent to Trash" };
-  } else {
-    const proc = spawn(["gio", "trash", absPath]);
-    const exitCode = await proc.exited;
-    if (exitCode !== 0) {
-      return { ok: false, message: "gio trash failed" };
-    }
-    return { ok: true, message: "Sent to Trash" };
+    ];
   }
+  if (platform === "darwin") {
+    // AppleScript has no `$ENV:` syntax. The old script handed Finder that
+    // literal text, so every purge on macOS failed. `on run argv` takes the
+    // path as a script argument instead.
+    return [
+      "osascript",
+      "-e",
+      "on run argv",
+      "-e",
+      'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)',
+      "-e",
+      "end run",
+      absPath,
+    ];
+  }
+  return ["gio", "trash", absPath];
 }
 
+async function sendToOsTrash(absPath: string): Promise<{ ok: boolean; message: string }> {
+  const { spawn } = await import("bun");
+  const proc = spawn(osTrashCommand(process.platform, absPath), {
+    env: { ...process.env, ASCEND_TRASH_PATH: absPath },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const exitCode = await proc.exited;
+  if (exitCode !== 0) {
+    const stderr = await new Response(proc.stderr).text();
+    return { ok: false, message: `OS trash failed: ${stderr}` };
+  }
+  return { ok: true, message: process.platform === "win32" ? "Sent to Recycle Bin" : "Sent to Trash" };
+}
+
+/**
+ * Sends every entry older than the retention period to the OS trash and
+ * removes it from the Ascend trash.
+ */
 export async function purgeExpired(
   ctx: TrashContext,
   options: { now?: Date; retentionDays?: number } = {},
 ): Promise<{ purged: number; failed: number }> {
   const { now = new Date(), retentionDays = 15 } = options;
   const cutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000);
-  
+
   const entries = await listTrash(ctx);
   let purged = 0;
   let failed = 0;
@@ -269,10 +340,10 @@ export async function purgeExpired(
     if (deletedAt < cutoff) {
       const entryDir = path.join(getTrashDir(ctx.cacheDirectory), entry.id);
       const contentPath = path.join(entryDir, entry.contentPath);
-      
+
       const result = await sendToOsTrash(contentPath);
       if (result.ok) {
-        await rm(entryDir, { recursive: true, force: true });
+        await fs.rm(entryDir, { recursive: true, force: true });
         purged++;
       } else {
         failed++;
@@ -284,6 +355,7 @@ export async function purgeExpired(
   return { purged, failed };
 }
 
+/** Creates the trash folder under the cache if it is not there yet. */
 export async function ensureTrashDir(cacheDirectory: string): Promise<void> {
-  await mkdir(getTrashDir(cacheDirectory), { recursive: true });
+  await fs.mkdir(getTrashDir(cacheDirectory), { recursive: true });
 }

@@ -1,5 +1,5 @@
-import { test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtemp, rm, writeFile, mkdir, stat, readFile } from "node:fs/promises";
+import { test, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import fs, { mkdtemp, rm, writeFile, mkdir, stat, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
@@ -9,7 +9,11 @@ import {
   restoreFromTrash,
   purgeExpired,
   ensureTrashDir,
+  trashText,
+  osTrashCommand,
 } from "../src/trash.js";
+import { migrateDatabase } from "../src/migrate.js";
+import { reindexNote } from "../src/indexer.js";
 
 let testDir: string;
 let vault: string;
@@ -23,6 +27,8 @@ beforeEach(async () => {
   await mkdir(vault, { recursive: true });
   await mkdir(cacheDir, { recursive: true });
   db = new Database(":memory:");
+  // Restore reindexes what it puts back, so the cache needs its real schema.
+  await migrateDatabase(db, path.resolve(import.meta.dirname, "..", "src", "db", "schema"));
 });
 
 afterEach(async () => {
@@ -93,17 +99,110 @@ test("restoreFromTrash restores note to original path", async () => {
   expect(list.length).toBe(0);
 });
 
-test("restoreFromTrash handles collision with unique name", async () => {
+test("restoreFromTrash refuses to overwrite a note that now holds the original path", async () => {
   await writeFile(path.join(vault, "note.md"), "original", "utf8");
   const entry = await moveToTrash(getCtx(), "note.md", "note");
   await writeFile(path.join(vault, "note.md"), "new content", "utf8");
-  
+
+  const result = await restoreFromTrash(getCtx(), entry.id);
+  expect(result.ok).toBe(false);
+  expect(result.message).toContain("note.md");
+
+  // Neither side is lost: the live note is untouched and the entry is still restorable.
+  expect(await readFile(path.join(vault, "note.md"), "utf8")).toBe("new content");
+  expect((await listTrash(getCtx())).map((e) => e.id)).toEqual([entry.id]);
+  expect(await readFile(path.join(cacheDir, "trash", entry.id, "content"), "utf8")).toBe("original");
+});
+
+test("restoreFromTrash round-trips a note's exact bytes and reindexes it", async () => {
+  const bytes = "---\ntitle: Caf\u00E9\n---\r\n- [ ] keep me\r\nno trailing newline";
+  await mkdir(path.join(vault, "Work", "Deep"), { recursive: true });
+  await writeFile(path.join(vault, "Work", "Deep", "plan.md"), bytes, "utf8");
+  await reindexNote(db, vault, "Work/Deep/plan.md");
+
+  const entry = await moveToTrash(getCtx(), "Work/Deep/plan.md", "note");
+  db.run("DELETE FROM notes WHERE path = ?", ["Work/Deep/plan.md"]);
+  // The parent folder going too must not stop the restore.
+  await rm(path.join(vault, "Work"), { recursive: true, force: true });
+
+  const result = await restoreFromTrash(getCtx(), entry.id);
+  expect(result).toEqual({ ok: true, message: "Restored to Work/Deep/plan.md" });
+  expect(await readFile(path.join(vault, "Work", "Deep", "plan.md"))).toEqual(Buffer.from(bytes, "utf8"));
+  expect(db.query("SELECT path FROM notes WHERE path = ?").get("Work/Deep/plan.md")).toEqual({
+    path: "Work/Deep/plan.md",
+  });
+  await expect(stat(path.join(cacheDir, "trash", entry.id))).rejects.toThrow();
+});
+
+test("restoreFromTrash round-trips a folder and reindexes the notes inside it", async () => {
+  await mkdir(path.join(vault, "Archive", "sub"), { recursive: true });
+  await writeFile(path.join(vault, "Archive", "a.md"), "alpha", "utf8");
+  await writeFile(path.join(vault, "Archive", "sub", "b.md"), "beta", "utf8");
+
+  const entry = await moveToTrash(getCtx(), "Archive", "folder");
+  await expect(stat(path.join(vault, "Archive"))).rejects.toThrow();
+
   const result = await restoreFromTrash(getCtx(), entry.id);
   expect(result.ok).toBe(true);
-  expect(result.message).toContain("note (1).md");
-  
-  const restored = await readFile(path.join(vault, "note (1).md"), "utf8");
-  expect(restored).toBe("original");
+  expect(await readFile(path.join(vault, "Archive", "a.md"), "utf8")).toBe("alpha");
+  expect(await readFile(path.join(vault, "Archive", "sub", "b.md"), "utf8")).toBe("beta");
+  const indexed = (db.query("SELECT path FROM notes ORDER BY path").all() as { path: string }[]).map(
+    (row) => row.path,
+  );
+  expect(indexed).toEqual(["Archive/a.md", "Archive/sub/b.md"]);
+  expect(await listTrash(getCtx())).toEqual([]);
+});
+
+test("restoreFromTrash refuses a folder whose original path is taken", async () => {
+  await mkdir(path.join(vault, "Archive"), { recursive: true });
+  await writeFile(path.join(vault, "Archive", "a.md"), "alpha", "utf8");
+  const entry = await moveToTrash(getCtx(), "Archive", "folder");
+  await mkdir(path.join(vault, "Archive"), { recursive: true });
+
+  const result = await restoreFromTrash(getCtx(), entry.id);
+  expect(result.ok).toBe(false);
+  expect(await readdir(path.join(vault, "Archive"))).toEqual([]);
+  expect((await listTrash(getCtx())).length).toBe(1);
+});
+
+test("restoreFromTrash reports failure when the content has gone missing", async () => {
+  await writeFile(path.join(vault, "note.md"), "x", "utf8");
+  const entry = await moveToTrash(getCtx(), "note.md", "note");
+  await rm(path.join(cacheDir, "trash", entry.id, "content"));
+
+  const result = await restoreFromTrash(getCtx(), entry.id);
+  expect(result.ok).toBe(false);
+  await expect(stat(path.join(vault, "note.md"))).rejects.toThrow();
+});
+
+test("restoreFromTrash puts an inbox block beside the inbox, never over it", async () => {
+  await mkdir(path.join(vault, "Core"), { recursive: true });
+  await writeFile(path.join(vault, "Core", "Inbox.md"), "live inbox\n", "utf8");
+  const entry = await trashText(getCtx(), "Core/Inbox.md", "dropped item", "inbox-block");
+
+  const result = await restoreFromTrash(getCtx(), entry.id);
+  expect(result).toEqual({ ok: true, message: "Restored to Core/Inbox (1).md" });
+  expect(await readFile(path.join(vault, "Core", "Inbox.md"), "utf8")).toBe("live inbox\n");
+  expect(await readFile(path.join(vault, "Core", "Inbox (1).md"), "utf8")).toBe("dropped item\n");
+});
+
+test("a failed manifest write leaves the note where it was and no entry behind", async () => {
+  await writeFile(path.join(vault, "note.md"), "keep", "utf8");
+  const spy = spyOn(fs, "writeFile").mockRejectedValue(new Error("disk full"));
+  try {
+    await expect(moveToTrash(getCtx(), "note.md", "note")).rejects.toThrow("disk full");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await readFile(path.join(vault, "note.md"), "utf8")).toBe("keep");
+  expect(await readdir(path.join(cacheDir, "trash"))).toEqual([]);
+});
+
+test("the macOS purge hands osascript the path itself, not a PowerShell variable", () => {
+  const command = osTrashCommand("darwin", "/Users/me/vault/.ascend/trash/x/content");
+  expect(command[0]).toBe("osascript");
+  expect(command.join(" ")).not.toContain("$ENV");
+  expect(command[command.length - 1]).toBe("/Users/me/vault/.ascend/trash/x/content");
 });
 
 test("restoreFromTrash fails for non-existent entry", async () => {
