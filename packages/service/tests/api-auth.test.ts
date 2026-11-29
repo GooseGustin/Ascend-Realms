@@ -5,7 +5,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { handleRequest, isAllowedOrigin } from "../src/api.js";
-import { type AuthState, createAuthState, issueHandshakeToken } from "../src/auth.js";
+import { EXTENSION_ORIGIN } from "@ascend/shared";
+import {
+  type AuthState,
+  consumeHandshakeToken,
+  createAuthState,
+  HANDSHAKE_TOKEN_TTL_MS,
+  issueHandshakeToken,
+  MAX_HANDSHAKE_TOKENS,
+} from "../src/auth.js";
 import { migrateDatabase } from "../src/migrate.js";
 
 const PORT = 45999;
@@ -104,7 +112,7 @@ describe("handshake", () => {
   });
 
   test("gives the app's own origin a session cookie and no credential in the body", async () => {
-    const response = await handshake({ origin: APP_ORIGIN });
+    const response = await handshake({ origin: APP_ORIGIN, "x-ascend-token": issueHandshakeToken(auth) });
 
     expect(response.status).toBe(200);
     const body = await response.text();
@@ -216,5 +224,123 @@ describe("api routes", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, port: PORT, vault });
+  });
+});
+
+// Issue #55: an allowed Origin narrows who may call, it never stands in for a
+// credential. A non-browser client can send any Origin it likes.
+describe("an allowed origin without a credential", () => {
+  const session = () => `ascend_session=${auth.sessionSecret}`;
+
+  test("is refused on an API route, from the app's origin and from the extension's", async () => {
+    for (const origin of [APP_ORIGIN, `http://localhost:${PORT}`, EXTENSION_ORIGIN]) {
+      const response = await status({ origin });
+      expect(response.status).toBe(401);
+    }
+  });
+
+  test("is refused a session by the handshake", async () => {
+    for (const origin of [APP_ORIGIN, EXTENSION_ORIGIN]) {
+      const response = await handshake({ origin });
+      expect(response.status).toBe(401);
+      expect(response.headers.get("set-cookie")).toBeNull();
+    }
+  });
+
+  test("is refused on a mutation", async () => {
+    const response = await handleRequest(
+      new Request(`${APP_ORIGIN}/api/inbox/capture`, {
+        method: "POST",
+        headers: { origin: APP_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ text: "x" }),
+      }),
+      context(),
+    );
+    expect(response.status).toBe(401);
+  });
+
+  test("still lets the app tab in with its session cookie, with or without an Origin", async () => {
+    expect((await status({ origin: APP_ORIGIN, cookie: session() })).status).toBe(200);
+    expect((await status({ cookie: session() })).status).toBe(200);
+  });
+
+  test("still lets a session renew itself through the handshake", async () => {
+    const response = await handshake({ origin: APP_ORIGIN, cookie: session() });
+    expect(response.status).toBe(200);
+  });
+
+  test("refuses the session cookie from a hostile origin", async () => {
+    expect((await status({ origin: HOSTILE_ORIGIN, cookie: session() })).status).toBe(401);
+  });
+
+  test("lets the CLI token in with no Origin, in the header or the query", async () => {
+    expect((await status({ "x-ascend-token": TOKEN })).status).toBe(200);
+    const queried = await handleRequest(
+      new Request(`${APP_ORIGIN}/api/status?token=${TOKEN}`),
+      context(),
+    );
+    expect(queried.status).toBe(200);
+  });
+});
+
+describe("the Host header", () => {
+  function withHost(host: string, headers: Record<string, string> = {}): Promise<Response> {
+    return handleRequest(
+      new Request(`${APP_ORIGIN}/api/status`, { headers: { host, ...headers } }),
+      context(),
+    );
+  }
+
+  test("accepts the loopback address and localhost on the Service's port", async () => {
+    expect((await withHost(`127.0.0.1:${PORT}`, { "x-ascend-token": TOKEN })).status).toBe(200);
+    expect((await withHost(`localhost:${PORT}`, { "x-ascend-token": TOKEN })).status).toBe(200);
+  });
+
+  test("refuses any other host, even with a valid credential", async () => {
+    for (const host of ["attacker.example", `attacker.example:${PORT}`, "127.0.0.1:1", `127.0.0.1.nip.io:${PORT}`]) {
+      const response = await withHost(host, { "x-ascend-token": TOKEN });
+      expect(response.status).toBe(403);
+    }
+  });
+
+  test("refuses another host before the handshake", async () => {
+    const response = await handleRequest(
+      new Request(`${APP_ORIGIN}/api/handshake`, {
+        method: "POST",
+        headers: { host: `attacker.example:${PORT}`, "x-ascend-token": TOKEN },
+      }),
+      context(),
+    );
+    expect(response.status).toBe(403);
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+});
+
+describe("one-time handshake tokens", () => {
+  test("expire unspent", () => {
+    const issuedAt = 1_000_000;
+    const token = issueHandshakeToken(auth, issuedAt);
+    expect(consumeHandshakeToken(auth, token, issuedAt + HANDSHAKE_TOKEN_TTL_MS + 1)).toBe(false);
+  });
+
+  test("can be spent inside their lifetime", () => {
+    const issuedAt = 1_000_000;
+    const token = issueHandshakeToken(auth, issuedAt);
+    expect(consumeHandshakeToken(auth, token, issuedAt + HANDSHAKE_TOKEN_TTL_MS - 1)).toBe(true);
+  });
+
+  test("are held in a bounded set, oldest dropped first", () => {
+    const issuedAt = 1_000_000;
+    const first = issueHandshakeToken(auth, issuedAt);
+    for (let index = 0; index < MAX_HANDSHAKE_TOKENS + 10; index += 1) issueHandshakeToken(auth, issuedAt);
+
+    expect(auth.handshakeTokens.size).toBeLessThanOrEqual(MAX_HANDSHAKE_TOKENS);
+    expect(consumeHandshakeToken(auth, first, issuedAt)).toBe(false);
+  });
+
+  test("drop expired entries when a new one is minted", () => {
+    issueHandshakeToken(auth, 0);
+    issueHandshakeToken(auth, HANDSHAKE_TOKEN_TTL_MS + 1);
+    expect(auth.handshakeTokens.size).toBe(1);
   });
 });

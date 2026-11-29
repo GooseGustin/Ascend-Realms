@@ -11,6 +11,10 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import { handleRequest } from "../src/api.js";
 import { createAuthState } from "../src/auth.js";
+
+// The app tab calls with its own origin and the session cookie it was handed.
+const APP_AUTH = createAuthState("app-test-token");
+const APP_SESSION = `ascend_session=${APP_AUTH.sessionSecret}`;
 import { createExtensionRegistry } from "../src/extensions.js";
 import { scanVault } from "../src/indexer.js";
 import { migrateDatabase } from "../src/migrate.js";
@@ -61,7 +65,7 @@ function call(method: string, route: string, body?: unknown): Promise<Response> 
   return handleRequest(
     new Request(`${APP_ORIGIN}${route}`, {
       method,
-      headers: { origin: APP_ORIGIN, "content-type": "application/json" },
+      headers: { origin: APP_ORIGIN, cookie: APP_SESSION, "content-type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     {
@@ -71,7 +75,7 @@ function call(method: string, route: string, body?: unknown): Promise<Response> 
       cacheDirectory,
       configDir: path.join(root, "config"),
       logger: { tail: async () => "" },
-      auth: createAuthState("path-guard-token"),
+      auth: APP_AUTH,
       startedAt: Date.now(),
       appDistDirectory: path.join(root, "dist"),
       extensions: createExtensionRegistry(),

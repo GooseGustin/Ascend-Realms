@@ -14,6 +14,10 @@ import { createDedupCache, createEventLog, handleMessage, type ProtocolContext }
 import { parseFrontmatter, renderFrontmatterEntry, replaceFrontmatterEntry } from "../src/frontmatter.js";
 import { handleRequest } from "../src/api.js";
 import { createAuthState } from "../src/auth.js";
+
+// The app tab calls with its own origin and the session cookie it was handed.
+const APP_AUTH = createAuthState("app-test-token");
+const APP_SESSION = `ascend_session=${APP_AUTH.sessionSecret}`;
 import { PRESETS_PATH } from "@ascend/shared";
 import { updatePreset } from "../src/presets.js";
 
@@ -336,7 +340,7 @@ describe("the HTTP routes the Focus settings page uses", () => {
     return handleRequest(
       new Request(`${ORIGIN}${route}`, {
         method,
-        headers: { origin: ORIGIN, "content-type": "application/json" },
+        headers: { origin: ORIGIN, cookie: APP_SESSION, "content-type": "application/json" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
       {
@@ -346,7 +350,7 @@ describe("the HTTP routes the Focus settings page uses", () => {
         cacheDirectory: path.join(vault, ".ascend-dev"),
         configDir: path.join(root, "config"),
         logger: { tail: async () => "" },
-        auth: createAuthState("presets-token"),
+        auth: APP_AUTH,
         startedAt: 0,
         appDistDirectory: path.join(root, "dist"),
         extensions: createExtensionRegistry(),

@@ -127,8 +127,12 @@ Service *configuration* lives outside the vault, in the OS app-data directory
 loopback-bound session cookie. Browsers are identified by `Origin` (unforgeable); the allowlist is
 the app origin plus known `chrome-extension://` IDs. Non-browser clients send no `Origin` at all
 and authenticate with the token from the lock file. `/api/handshake` rejects a hostile origin with
-a 401, no CORS headers and no token in the body. In development, Vite serves the document, so its
-proxy presents the dev origin.
+a 401, no CORS headers and no token in the body. An allowed `Origin` narrows access but is never a
+credential by itself: every route and the upgrade also need the session cookie or the CLI token
+(the extension's upgrade spends a one-time token instead), and a `Host` other than
+`127.0.0.1:<port>` or `localhost:<port>` is refused (issue #55, IMPLEMENTATION.md §3). In
+development, Vite serves the document, so its proxy presents the dev origin, and adds the CLI token
+to `/api/handshake` only, which `scripts/dev.ts` passes in as `ASCEND_DEV_TOKEN`.
 
 **Service discovery** for the extension is OS-mediated native messaging, returning
 `{ port, token }` — no fixed port, no port scan, no readable discovery file (ADR-0019).
@@ -672,7 +676,7 @@ Stage 2's extension assumes it.
 - Every command carries a client-generated `id`, deduplicated for 60 seconds so a retry does not
   act twice.
 - Push events the tab needs: index changes from the poll, git state changes, Daily Note rollover.
-- Auth is the same middleware as HTTP — `Origin` for browsers, token for everything else.
+- Auth is the same middleware as HTTP — an allowed or absent `Origin`, and a credential.
 
 Keep the HTTP routes. The app may migrate to the socket incrementally; the extension needs the
 socket from the start.

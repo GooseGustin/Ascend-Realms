@@ -309,10 +309,20 @@ describe("socket transport", () => {
 
   // Bun's WebSocket client accepts headers, which a browser's does not; that is
   // how a test stands in for a page on another origin.
-  function openSocket(running: RunningService, origin: string): WebSocket {
+  function openSocket(running: RunningService, origin: string, cookie?: string): WebSocket {
     // The DOM lib's constructor signature shadows Bun's, which takes options.
     const BunWebSocket = WebSocket as unknown as new (url: string, options: Bun.WebSocketOptions) => WebSocket;
-    return new BunWebSocket(`ws://127.0.0.1:${running.server.port}${SOCKET_PATH}`, { headers: { origin } });
+    const headers = cookie === undefined ? { origin } : { origin, cookie };
+    return new BunWebSocket(`ws://127.0.0.1:${running.server.port}${SOCKET_PATH}`, { headers });
+  }
+
+  /** The app tab's session cookie, handed out by a handshake that presents the CLI credential. */
+  async function sessionCookie(running: RunningService): Promise<string> {
+    const response = await fetch(`http://127.0.0.1:${running.server.port}/api/handshake`, {
+      method: "POST",
+      headers: { "x-ascend-token": running.token },
+    });
+    return (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
   }
 
   test("refuses the upgrade to a hostile origin", async () => {
@@ -347,7 +357,7 @@ describe("socket transport", () => {
   test("answers hello over a real socket from the app's origin", async () => {
     const running = await start();
     const port = running.server.port;
-    const socket = openSocket(running, `http://127.0.0.1:${port}`);
+    const socket = openSocket(running, `http://127.0.0.1:${port}`, await sessionCookie(running));
 
     await new Promise<void>((resolve, reject) => {
       socket.addEventListener("open", () => resolve());

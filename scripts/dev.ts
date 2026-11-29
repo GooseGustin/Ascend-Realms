@@ -10,6 +10,9 @@
  * proxying to a Service that has already exited. The next run then fails with
  * "port in use" and the stale tab shows 502s. We kill the whole process tree.
  */
+import { getConfigDir } from "../packages/service/src/config.ts";
+import { readToken } from "../packages/service/src/lock.ts";
+
 const vault =
   process.env.ASCEND_VAULT ??
   new URL("../dev-vault", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -84,9 +87,19 @@ for await (const chunk of service.stdout) {
   if (!port) continue;
 
   started = true;
+  // The Service wrote its CLI credential beside the lock file before it
+  // printed the port. Vite's proxy presents it on the handshake alone, because
+  // in development Vite serves the document and the app tab has no other way
+  // to earn a session: an allowlisted Origin by itself is not a credential.
+  const token = await readToken(getConfigDir("development"));
+  if (!token) {
+    console.error("The Service reported a port but no token was found beside its lock file.");
+    killTree(service.pid);
+    process.exit(1);
+  }
   console.log(`\nService on ${port} — starting Vite on http://127.0.0.1:5173\n`);
   vite = Bun.spawn(["bun", "run", "--cwd", "packages/app", "dev"], {
-    env: { ...process.env, ASCEND_DEV_PORT: port },
+    env: { ...process.env, ASCEND_DEV_PORT: port, ASCEND_DEV_TOKEN: token },
     stdout: "inherit",
     stderr: "inherit",
   });

@@ -21,6 +21,10 @@ import { appendSession, recoverDungeon, renderSession, tickDungeon } from "../sr
 import { handleRequest } from "../src/api.js";
 import { createAuthState } from "../src/auth.js";
 
+// The app tab calls with its own origin and the session cookie it was handed.
+const APP_AUTH = createAuthState("app-test-token");
+const APP_SESSION = `ascend_session=${APP_AUTH.sessionSecret}`;
+
 // The Dungeon through its public seam: socket commands with an injected
 // clock, a real bootstrapped vault on disk and an in-memory cache. What is
 // asserted is what the user could see — the state the panel draws, the
@@ -428,7 +432,7 @@ describe("the HTTP routes the app tab uses", () => {
     return handleRequest(
       new Request(`${ORIGIN}${route}`, {
         method,
-        headers: { origin: ORIGIN, "content-type": "application/json" },
+        headers: { origin: ORIGIN, cookie: APP_SESSION, "content-type": "application/json" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
       {
@@ -438,7 +442,7 @@ describe("the HTTP routes the app tab uses", () => {
         cacheDirectory: path.join(vault, ".ascend-dev"),
         configDir: path.join(root, "config"),
         logger: { tail: async () => "" },
-        auth: createAuthState("dungeon-token"),
+        auth: APP_AUTH,
         startedAt: 0,
         appDistDirectory: path.join(root, "dist"),
         extensions: createExtensionRegistry(),
