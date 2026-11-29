@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Environment, ServiceConfig, ServiceInfo } from "@ascend/shared";
-import { localDateString } from "@ascend/shared";
+import { localDateString, syncHaltedNotice } from "@ascend/shared";
 import { handleRequest, type RequestContext } from "./api.js";
 import {
   ensureDirectory,
@@ -20,7 +20,7 @@ import { sweepReviewed } from "./inbox.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
 import * as git from "./git.js";
 import { createReminderSchedule, recomputeReminders, stopReminders } from "./reminders.js";
-import { connectionClosed, createNoticeDispatcher, stopNotices } from "./notices.js";
+import { connectionClosed, createNoticeDispatcher, raiseNotice, stopNotices } from "./notices.js";
 import * as trash from "./trash.js";
 import { createAuthState } from "./auth.js";
 import { type DungeonContext, recordHeartbeat, recoverDungeon, tickDungeon } from "./dungeon.js";
@@ -189,6 +189,16 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     },
   });
   watchForNotices(events, notices);
+  // ADR-0014: a conflict halts the git layer, and a halt is announced like a
+  // Reminder, because the tab may go unopened for days. The hooks directory
+  // is in the app-data dir, not the vault, so the vault cannot plant hooks in it.
+  const gitContext = await git.createGitContext(vault, database.database, {
+    hooksPath: path.join(configDir, "git-hooks"),
+    onHalted: (halt) => {
+      raiseNotice(notices, syncHaltedNotice(halt.paths, Date.now()));
+      void logger.log("warn", `Git halted: ${halt.paths.length} conflicted path(s)`);
+    },
+  });
   // The Service's own clock drives Reminders; the app only displays them. The
   // schedule is recomputed from the index after anything that can change it,
   // which is how a completed or deleted Task cancels its Reminder.
@@ -273,12 +283,15 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     );
   }, 1_000);
 
+  // Reads the git status the last refresh left on the context; the refresh
+  // itself is async so a slow git never holds up the event loop.
   const observe = (): Observation => ({
-    gitState: describeGitState(git.gitStatus(vault, database.database)),
+    gitState: describeGitState(gitContext.status),
     date: localDateString(),
   });
   let lastObservation: Observation | undefined;
   try {
+    await git.gitStatus(gitContext);
     lastObservation = observe();
   } catch (error) {
     await logger.log("warn", `Git status failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -292,6 +305,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     // scan means the rewritten Inbox.md is indexed in the same tick.
     await sweepReviewed(inboxContext);
     const scan = await scanVault(database.database, vault);
+    await git.gitStatus(gitContext);
     const current = observe();
     publishObservation(events, lastObservation, current, scan);
     lastObservation = current;
@@ -319,20 +333,13 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   }, 30_000);
 
   const AUTO_COMMIT_INTERVAL_MS = options.autoCommitInterval ?? 15 * 60 * 1000;
-  let commitInProgress = false;
-  const autoCommit = async () => {
-    if (commitInProgress) return;
-    commitInProgress = true;
+  // The git layer's phase is the guard against overlapping saves: a save that
+  // finds it committing, syncing or halted does nothing.
+  const autoCommit = async (quit = false) => {
     try {
-      const status = git.gitStatus(vault, database.database);
-      if (status.dirty > 0) {
-        await git.gitCommitAll(vault, database.database, git.buildCommitMessage(status.dirty));
-        await git.gitSync(vault, database.database);
-      }
+      await git.gitAutoSave(gitContext, { quit });
     } catch (error) {
-      logger.log("warn", `Auto-commit failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      commitInProgress = false;
+      void logger.log("warn", `Auto-commit failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
   const commitTimer = setInterval(() => {
@@ -384,8 +391,9 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
       // The database may already be unusable; the last tick's heartbeat stands.
     }
 
-    // Commit on quit
-    await autoCommit();
+    // Commit on quit. Commit only: every git call has a timeout, and a pull
+    // and push on top would hold shutdown hostage to the network.
+    await autoCommit(true);
     // A commit can move the git state; nobody is left to tell, so no event.
 
     // Open sockets keep a graceful stop waiting for ever, so they are closed
@@ -433,8 +441,9 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     extensions,
     getPort: () => server?.port ?? 0,
     stop,
+    git: gitContext,
   };
-  const statusInputs = () => ({ port: server?.port ?? 0, environment, startedAt });
+  const statusInputs = () => ({ port: server?.port ?? 0, environment, startedAt, git: gitContext.status });
   const protocolContext: ProtocolContext = {
     vault,
     database: database.database,

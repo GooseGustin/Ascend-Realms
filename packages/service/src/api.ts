@@ -43,6 +43,7 @@ import {
 } from "./inbox.js";
 import * as trash from "./trash.js";
 import * as git from "./git.js";
+import type { GitContext } from "./git.js";
 import { renameSchema, moveSchema, copySchema, trashRestoreSchema } from "./validation.js";
 import { type AuthState, consumeHandshakeToken, issueHandshakeToken, secretMatches } from "./auth.js";
 import {
@@ -82,6 +83,11 @@ export interface RequestContext {
   extensions: ExtensionRegistry;
   getPort: () => number;
   stop: () => Promise<void>;
+  /**
+   * The vault's git layer. The running Service always sets it; a test that
+   * builds a context without it gets 503 from the git routes.
+   */
+  git?: GitContext | undefined;
 }
 
 function corsHeaders(request: Request, port: number): Record<string, string> {
@@ -413,6 +419,7 @@ export async function handleRequest(request: Request, context: RequestContext): 
           port,
           environment: context.config.environment,
           startedAt: context.startedAt,
+          git: context.git?.status,
         }),
         {},
         request,
@@ -774,31 +781,37 @@ export async function handleRequest(request: Request, context: RequestContext): 
         port,
       );
     // Git routes
-    if (url.pathname === "/api/git" && request.method === "GET") {
-      return sendJson(git.gitStatus(context.vault, context.database), {}, request, port);
-    }
-    if (url.pathname === "/api/git/init" && request.method === "POST") {
-      const result = await git.gitInit(context.vault, context.database);
-      return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
-    }
-    if (url.pathname === "/api/git/enable" && request.method === "POST") {
-      const result = await git.gitEnable(context.vault, context.database);
-      return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
-    }
-    if (url.pathname === "/api/git/decline" && request.method === "POST") {
-      return sendJson(git.gitDecline(context.database), {}, request, port);
-    }
-    if (url.pathname === "/api/git/commit" && request.method === "POST") {
-      const { message } = await readBody<{ message?: string }>(request);
-      const result = await git.gitCommitAll(context.vault, context.database, message || git.buildCommitMessage(0));
-      return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
-    }
-    if (url.pathname === "/api/git/sync" && request.method === "POST") {
-      const result = await git.gitSync(context.vault, context.database);
-      return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
-    }
-    if (url.pathname === "/api/git/resume" && request.method === "POST") {
-      return sendJson(git.gitResume(context.database), {}, request, port);
+    if (url.pathname === "/api/git" || url.pathname.startsWith("/api/git/")) {
+      const gitContext = context.git;
+      if (!gitContext) {
+        return sendJson({ ok: false, message: "Git is not available" }, { status: 503 }, request, port);
+      }
+      if (url.pathname === "/api/git" && request.method === "GET") {
+        return sendJson(await git.gitStatus(gitContext), {}, request, port);
+      }
+      if (url.pathname === "/api/git/init" && request.method === "POST") {
+        const result = await git.gitInit(gitContext);
+        return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
+      }
+      if (url.pathname === "/api/git/enable" && request.method === "POST") {
+        const result = await git.gitEnable(gitContext);
+        return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
+      }
+      if (url.pathname === "/api/git/decline" && request.method === "POST") {
+        return sendJson(git.gitDecline(gitContext), {}, request, port);
+      }
+      if (url.pathname === "/api/git/commit" && request.method === "POST") {
+        const { message } = await readBody<{ message?: string }>(request);
+        const result = await git.gitCommitAll(gitContext, message || git.buildCommitMessage(0));
+        return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
+      }
+      if (url.pathname === "/api/git/sync" && request.method === "POST") {
+        const result = await git.gitSync(gitContext);
+        return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
+      }
+      if (url.pathname === "/api/git/resume" && request.method === "POST") {
+        return sendJson(git.gitResume(gitContext), {}, request, port);
+      }
     }
 
     // Trash routes

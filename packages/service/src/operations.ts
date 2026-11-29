@@ -32,7 +32,6 @@ import {
   reindexNote,
   scanVault,
 } from "./indexer.js";
-import * as git from "./git.js";
 
 /**
  * The operations both transports share. HTTP routes in `api.ts` and socket
@@ -79,10 +78,13 @@ function reportChange(context: OperationContext, paths: string[]): void {
 
 /**
  * Collapses a git status into the one word the status bar shows: `conflict`,
- * the dirty-file count, `clean`, or `unavailable` when the vault is no repo.
+ * the dirty-file count, `clean`, or `unavailable` when the vault is no repo or
+ * no status has been read yet. A halt and a merge or rebase in progress read as
+ * `conflict` too: in each, auto-commit has stopped and the user has to act.
  */
-export function describeGitState(status: GitStatus): string {
-  if (status.conflicted.length > 0) return "conflict";
+export function describeGitState(status: GitStatus | undefined): string {
+  if (!status) return "unavailable";
+  if (status.halted || status.operation || status.conflicted.length > 0) return "conflict";
   if (status.dirty > 0) return String(status.dirty);
   return status.repo ? "clean" : "unavailable";
 }
@@ -92,6 +94,11 @@ export interface StatusInputs {
   port: number;
   environment: Environment;
   startedAt: number;
+  /**
+   * The git layer's last status read. Passed in rather than read here because
+   * reading it spawns git, and a status request must not wait on that.
+   */
+  git?: GitStatus | undefined;
 }
 
 /** The Service's health as `/api/status` and a socket snapshot report it. */
@@ -102,7 +109,7 @@ export function serviceStatus(context: OperationContext, inputs: StatusInputs): 
     vault: context.vault,
     environment: inputs.environment,
     uptimeSeconds: Math.max(0, Math.floor((Date.now() - inputs.startedAt) / 1000)),
-    gitState: describeGitState(git.gitStatus(context.vault, context.database)),
+    gitState: describeGitState(inputs.git),
     indexCount: countIndexedNotes(context.database),
   };
 }

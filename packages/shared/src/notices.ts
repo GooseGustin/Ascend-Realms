@@ -4,15 +4,16 @@ import type { ReminderFired } from "./reminders.js";
 /**
  * Notices: what the Service has to tell the user that the user did not ask
  * for (issue #21). Today that is a Reminder coming due and a Dungeon ending on
- * its own. One notice has two surfaces: a toast in every open app tab, and one
- * browser notification through the extension, in one browser only.
+ * its own, and vault sync halting on a conflict (ADR-0014). One notice has two
+ * surfaces: a toast in every open app tab, and one browser notification
+ * through the extension, in one browser only.
  *
  * The wording lives here, in the shared package, so the toast and the
  * extension's notification say the same thing.
  */
 
 /** What raised the notice. */
-export type NoticeKind = "reminder" | "dungeon-ended";
+export type NoticeKind = "reminder" | "dungeon-ended" | "sync-halted";
 
 /** One notice, as the Service records and delivers it. */
 export interface Notice {
@@ -88,6 +89,23 @@ export function dungeonEndedNotice(record: SessionRecord, now: number): Notice |
   };
 }
 
+/**
+ * The notice for vault sync halting on a conflict. ADR-0014: the Service never
+ * fails quietly on anything that stops the vault being saved, and the app tab
+ * may go unopened for days, so a halt is announced the way a Reminder is.
+ */
+export function syncHaltedNotice(paths: string[], now: number): Notice {
+  const files = paths.length > 0 ? paths.join(", ") : "the vault";
+  return {
+    id: `sync-halted:${now}`,
+    kind: "sync-halted",
+    title: "Vault sync halted",
+    body: `Pulling changes conflicted in ${files}. Auto-commit is paused and both versions are kept; resolve it in git, then resume.`,
+    missed: false,
+    createdAt: now,
+  };
+}
+
 /** Whether `value` has the shape of a {@link Notice}; both ends check what they receive. */
 export function isNotice(value: unknown): value is Notice {
   if (typeof value !== "object" || value === null) return false;
@@ -95,7 +113,7 @@ export function isNotice(value: unknown): value is Notice {
   return (
     typeof notice.id === "string" &&
     notice.id.length > 0 &&
-    (notice.kind === "reminder" || notice.kind === "dungeon-ended") &&
+    (notice.kind === "reminder" || notice.kind === "dungeon-ended" || notice.kind === "sync-halted") &&
     typeof notice.title === "string" &&
     typeof notice.body === "string" &&
     typeof notice.missed === "boolean" &&
