@@ -90,11 +90,9 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const config = await readConfig(configDir);
   const vault = (options.vault ?? config.vault) ? path.resolve(options.vault ?? config.vault) : "";
   if (!vault) throw new Error("No vault selected. Run `ascend --vault <path>` to establish one.");
-  if (options.bootstrap !== false) await bootstrapVault(vault);
 
   const cacheDirectory = getCacheDirectory(vault, environment);
   const databasePath = getDatabasePath(vault, environment);
-  await ensureDirectory(cacheDirectory);
   const token = randomUUID();
   const startedAt = Date.now();
   const initialInfo: ServiceInfo = {
@@ -105,7 +103,17 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     pid: process.pid,
     startedAt: new Date(startedAt).toISOString(),
   };
+  // The lock comes before anything touches the vault. Bootstrap moves and
+  // writes files, so a second start that bootstrapped first changed the vault
+  // under the running Service and only then found it could not start.
   await acquireLock(configDir, initialInfo);
+  try {
+    if (options.bootstrap !== false) await bootstrapVault(vault, environment);
+    await ensureDirectory(cacheDirectory);
+  } catch (error) {
+    await clearLock(configDir, process.pid);
+    throw error;
+  }
 
   const logger = new ServiceLogger(configDir);
   const database = new ServiceDatabase(databasePath);

@@ -1,7 +1,8 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { listMarkdownFiles, writeFileAtomic } from "./vault.js";
+import { locateFrontmatter } from "./frontmatter.js";
+import { isNotFound, listMarkdownFiles, statIfExists, writeFileAtomic } from "./vault.js";
 import { assertPlainName, resolveVaultEntry } from "./vault-path.js";
 import { type PathMove, rewriteMovedLinks } from "./links.js";
 
@@ -31,7 +32,11 @@ export interface Relocation {
  * every dot-folder, never get this far: the vault path guard refuses them.
  */
 function assertMovable(relative: string): void {
-  if (relative.split("/").length === 1) throw new Error("A Realm is not moved from the explorer.");
+  // A note at the vault root is content, not a Realm: bootstrap no longer
+  // moves root notes into Core, so `README.md` and its like stay movable.
+  if (relative.split("/").length === 1 && !relative.toLowerCase().endsWith(".md")) {
+    throw new Error("A Realm is not moved from the explorer.");
+  }
 }
 
 /** A folder cannot be moved inside itself, which would otherwise delete it. */
@@ -46,7 +51,14 @@ async function freeDestination(directory: string, name: string): Promise<string>
   const extension = name.endsWith(".md") ? ".md" : "";
   const stem = extension ? name.slice(0, -extension.length) : name;
   await mkdir(directory, { recursive: true });
-  const existing = new Set(await readdir(directory).catch(() => [] as string[]));
+  // An unreadable folder must not look empty: the first name would then look
+  // free, and a rename onto a taken name replaces what holds it.
+  const existing = new Set(
+    await readdir(directory).catch((error: unknown) => {
+      if (isNotFound(error)) return [] as string[];
+      throw error;
+    }),
+  );
   if (!existing.has(name)) return path.join(directory, name);
   for (let index = 2; index < 1000; index += 1) {
     const candidate = `${stem} ${index}${extension}`;
@@ -76,10 +88,10 @@ async function plan(
   const sourcePath = resolvedSource.absolute;
   const destinationPath = resolvedFolder.absolute;
 
-  const entry = await stat(sourcePath).catch(() => null);
-  if (entry === null) throw new Error(`${source} no longer exists.`);
-  const destination = await stat(destinationPath).catch(() => null);
-  if (destination === null || !destination.isDirectory()) {
+  const entry = await statIfExists(sourcePath);
+  if (entry === undefined) throw new Error(`${source} no longer exists.`);
+  const destination = await statIfExists(destinationPath);
+  if (destination === undefined || !destination.isDirectory()) {
     throw new Error(`${destinationFolder} is not a folder.`);
   }
 
@@ -120,24 +132,40 @@ export async function renameEntry(
 ): Promise<Relocation & { rewritten: Array<{ path: string; count: number }> }> {
   const resolvedSource = await resolveVaultEntry(vault, source.replace(/\/+$/, ""), "entry");
   const from = resolvedSource.relative;
+  // A rename reaches the same files a move does, so the same rule applies:
+  // renaming a Realm root or `Core` would make the Realm vanish.
+  assertMovable(from);
   const extension = from.endsWith(".md") ? ".md" : "";
   const name = assertPlainName(newName, "file or folder");
   const stem = extension ? name.replace(/\.md$/, "") : name;
   const newNameWithExt = `${stem}${extension}`;
+  const currentName = path.basename(resolvedSource.absolute);
+
+  if (newNameWithExt === currentName) {
+    throw new Error("That is already the name.");
+  }
 
   // The new name goes back through the guard as a whole path, so it lands
   // beside the source and nowhere else, whatever it was spelled as.
   const parent = from.includes("/") ? from.slice(0, from.lastIndexOf("/") + 1) : "";
-  const target = await resolveVaultEntry(vault, `${parent}${newNameWithExt}`, "entry");
+  const guarded = await resolveVaultEntry(vault, `${parent}${newNameWithExt}`, "entry");
 
-  const entry = await stat(target.absolute).catch(() => null);
-  if (entry) {
+  // On a case-insensitive filesystem, `b.md` beside `B.md` names the same
+  // file, so the guard reports it under its current spelling and a stat finds
+  // it. That is a change of case, not a clash. It is told apart from a real
+  // second file by identity, which also keeps a case-sensitive filesystem
+  // from renaming onto a different `b.md`.
+  const caseOnly = newNameWithExt.toLowerCase() === currentName.toLowerCase();
+  const existing = await statIfExists(guarded.absolute);
+  if (existing && !(caseOnly && (await isSameEntry(resolvedSource.absolute, guarded.absolute)))) {
     throw new Error("A file or folder with that name already exists.");
   }
-
-  if (newNameWithExt === path.basename(resolvedSource.absolute)) {
-    throw new Error("That is already the name.");
-  }
+  const target = caseOnly
+    ? {
+        absolute: path.join(path.dirname(resolvedSource.absolute), newNameWithExt),
+        relative: `${parent}${newNameWithExt}`,
+      }
+    : guarded;
 
   await rename(resolvedSource.absolute, target.absolute);
 
@@ -145,6 +173,12 @@ export async function renameEntry(
   const rewritten = await rewriteInboundLinks(vault, from, target.relative);
 
   return { from, to: target.relative, rewritten };
+}
+
+/** Whether two paths name one file or folder on disk, by device and inode. */
+async function isSameEntry(a: string, b: string): Promise<boolean> {
+  const [first, second] = await Promise.all([stat(a, { bigint: true }), stat(b, { bigint: true })]);
+  return first.dev === second.dev && first.ino === second.ino;
 }
 
 /**
@@ -212,15 +246,18 @@ async function reidentify(target: string): Promise<void> {
     return;
   }
   if (!target.endsWith(".md")) return;
-  const content = await readFile(target, "utf8");
-  if (!content.startsWith("---\n")) return;
-  const closing = content.indexOf("\n---", 4);
-  if (closing === -1) return;
-  const block = content
-    .slice(4, closing)
-    .replace(/^id:\s*\S.*$/m, `id: ${randomUUID()}`)
-    .replace(/^created:\s*\S.*$/m, `created: ${new Date().toISOString()}`);
-  await writeFile(target, `---\n${block}${content.slice(closing)}`, "utf8");
+  // The block is found the parser's way, so a copy of a note saved with CRLF
+  // or a byte-order mark gets a new id too, instead of sharing the original's.
+  const bounds = locateFrontmatter(await readFile(target, "utf8"));
+  if (!bounds) return;
+  const lines = bounds.lines.map((line, index) => {
+    if (index === 0 || index >= bounds.closing) return line;
+    const ending = line.match(/\r?\n$/)?.[0] ?? "";
+    if (/^id:\s*\S/.test(line)) return `id: ${randomUUID()}${ending}`;
+    if (/^created:\s*\S/.test(line)) return `created: ${new Date().toISOString()}${ending}`;
+    return line;
+  });
+  await writeFile(target, `${bounds.bom}${lines.join("")}`, "utf8");
 }
 
 function toRelative(vault: string, filePath: string): string {

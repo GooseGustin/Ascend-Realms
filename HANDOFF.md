@@ -331,7 +331,9 @@ and `logs` — the routes work; nothing in the UI calls them yet.
                             └── Tasks.md, Welcome.md, Projects/
 ```
 
-Existing root notes move into `Core/` wholesale on bootstrap. `Projects/` contains direct child
+Existing root notes move into `Core/` wholesale on the vault's first bootstrap only — the one that
+creates `Core/.realm.md` — and `README.md`, `CLAUDE.md` and `AGENTS.md` always stay at the root.
+A note the user later puts at the root stays there. `Projects/` contains direct child
 folders only; nested folders are not projects.
 
 **`.realm.md`** — YAML frontmatter, read by `frontmatter.ts`, cached in SQLite:
@@ -793,6 +795,11 @@ codebase invites.
 13. **Ticking a checkbox saves immediately.** It is a discrete act, not typing, so it does not wait
     for the explicit Save that text editing uses. A checkbox that silently discards its own change
     is the predecessor's complaint in a new form.
+14. **Only `ENOENT` means "empty".** `createTask` once read with `.catch(() => "")`, so an `EBUSY`
+    or `EPERM` from antivirus or OneDrive made the note look empty and the atomic write replaced
+    it with the one new task. Read through `readTextIfExists`; every other error aborts the write.
+15. **Find frontmatter with `locateFrontmatter`, never `startsWith("---\n")`.** A BOM or CRLF hid
+    the user's block, `ensureNoteIdentity` prepended a second one, and the real one became body.
 
 ---
 

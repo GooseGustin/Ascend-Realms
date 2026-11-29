@@ -4,7 +4,7 @@ import type { Database } from "bun:sqlite";
 import type { InboxDestination, InboxItem } from "@ascend/shared";
 import { queryTasksByBlockId } from "./indexer.js";
 import { trashText } from "./trash.js";
-import { createTask, writeFileAtomic } from "./vault.js";
+import { createTask, readTextIfExists, writeFileAtomic } from "./vault.js";
 import { assertPlainName, resolveVaultNote } from "./vault-path.js";
 
 /**
@@ -131,8 +131,17 @@ export function parseInbox(content: string): InboxItem[] {
   }));
 }
 
+/**
+ * The inbox's text, or `""` when it does not exist yet. Every other failure
+ * throws: a capture rewrites the whole file, so an inbox that could not be
+ * read must not be taken for an empty one.
+ */
+async function readInbox(vault: string): Promise<string> {
+  return (await readTextIfExists((await resolveVaultNote(vault, INBOX_PATH)).absolute)) ?? "";
+}
+
 async function loadInbox(vault: string): Promise<InboxFile> {
-  const content = await readFile((await resolveVaultNote(vault, INBOX_PATH)).absolute, "utf8").catch(() => "");
+  const content = await readInbox(vault);
   const lines = content.split(/\r?\n/);
   return { lines, eol: content.includes("\r\n") ? "\r\n" : "\n", blocks: parseBlocks(lines) };
 }
@@ -237,9 +246,7 @@ async function destinationPath(vault: string, destination: InboxDestination): Pr
 /** Every item in the inbox, oldest first, after expiring reviewed items past their 24 hours. */
 export async function listInbox(ctx: InboxContext, now = new Date()): Promise<InboxItem[]> {
   await sweepReviewed(ctx, now);
-  return parseInbox(
-    await readFile((await resolveVaultNote(ctx.vault, INBOX_PATH)).absolute, "utf8").catch(() => ""),
-  );
+  return parseInbox(await readInbox(ctx.vault));
 }
 
 /**
@@ -248,7 +255,7 @@ export async function listInbox(ctx: InboxContext, now = new Date()): Promise<In
  * work waiting to be done.
  */
 export async function countInboxItems(vault: string): Promise<number> {
-  const content = await readFile((await resolveVaultNote(vault, INBOX_PATH)).absolute, "utf8").catch(() => "");
+  const content = await readInbox(vault);
   return parseInbox(content).filter((item) => item.reviewedAt === undefined).length;
 }
 
