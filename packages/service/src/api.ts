@@ -168,20 +168,44 @@ export function getClientIp(request: Request): string {
 }
 
 /**
- * The one authorisation check, shared by every HTTP route and the WebSocket
- * upgrade (IMPLEMENTATION.md §3). A browser always sends `Origin` on a
- * cross-origin request and cannot forge it, so when one is present it alone
- * decides: a hostile page is refused even if it somehow holds a credential.
- * Without an `Origin` the caller is either the app's own same-origin GET,
- * carrying the session cookie, or a non-browser client carrying the CLI token.
+ * Whether the request names this Service in its `Host` header: the loopback
+ * address or `localhost`, on this port. Anything else is refused, so a page
+ * served from some other hostname that resolves to 127.0.0.1 never reaches a
+ * route, whatever its `Origin` says.
  */
-export function isAuthorized(request: Request, url: URL, auth: AuthState, port: number): boolean {
-  if (request.headers.get("origin") !== null) return isAllowedOrigin(request, port);
+export function isAllowedHost(request: Request, url: URL, port: number): boolean {
+  const host = (request.headers.get("host") ?? url.host).toLowerCase();
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+}
+
+/**
+ * Whether the request carries a standing credential: the session cookie the
+ * app tab holds, or the CLI token a non-browser client presents. A one-time
+ * handshake token is not one; it is only ever spent, by the handshake and by
+ * the extension's socket upgrade.
+ */
+function hasCredential(request: Request, url: URL, auth: AuthState): boolean {
   return (
     secretMatches(parseCookie(request, "ascend_session"), auth.sessionSecret) ||
     secretMatches(request.headers.get("x-ascend-token"), auth.cliToken) ||
     secretMatches(url.searchParams.get("token"), auth.cliToken)
   );
+}
+
+/**
+ * The one authorisation check, shared by every HTTP route and the WebSocket
+ * upgrade (IMPLEMENTATION.md §3). Both conditions are required:
+ *
+ * - The `Origin`, when there is one, must be allowlisted. A browser cannot
+ *   forge it, so this refuses a hostile page even if it somehow holds a
+ *   credential.
+ * - The caller must hold a credential. `Origin` only narrows who may call and
+ *   never grants access: a client that is not a browser can send any `Origin`
+ *   it likes, so an allowlisted one proves nothing by itself (issue #55).
+ */
+export function isAuthorized(request: Request, url: URL, auth: AuthState, port: number): boolean {
+  if (request.headers.get("origin") !== null && !isAllowedOrigin(request, port)) return false;
+  return hasCredential(request, url, auth);
 }
 
 function sessionCookie(auth: AuthState): string {
@@ -304,7 +328,8 @@ async function serveStatic(request: Request, context: RequestContext): Promise<R
  * judged on its own: a one-time token is spent here, the CLI credential is
  * accepted, and anything else — a token already spent included — is refused
  * even from the app's origin, so replaying a used token never works. With no
- * token, an allowlisted browser origin or an existing session suffices.
+ * token, only an existing session may renew itself. An allowlisted `Origin`
+ * is never enough by itself, since any non-browser client can send one.
  */
 function handshakeAccepted(request: Request, url: URL, auth: AuthState, port: number): boolean {
   const origin = request.headers.get("origin");
@@ -313,7 +338,6 @@ function handshakeAccepted(request: Request, url: URL, auth: AuthState, port: nu
   if (presented !== null) {
     return consumeHandshakeToken(auth, presented) || secretMatches(presented, auth.cliToken);
   }
-  if (origin !== null) return true;
   return secretMatches(parseCookie(request, "ascend_session"), auth.sessionSecret);
 }
 
@@ -321,6 +345,9 @@ function handshakeAccepted(request: Request, url: URL, auth: AuthState, port: nu
 export async function handleRequest(request: Request, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
   const port = context.getPort();
+  // The Host check runs before everything, the preflight and the handshake
+  // included, so a request addressed to another hostname gets no answer at all.
+  if (!isAllowedHost(request, url, port)) return new Response("Forbidden", { status: 403 });
   if (request.method === "OPTIONS")
     return new Response(null, { status: 204, headers: corsHeaders(request, port) });
 

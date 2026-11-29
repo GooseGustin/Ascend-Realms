@@ -57,6 +57,12 @@ All HTTP and WebSocket routes pass through the same authentication middleware. T
 
 Browsers are identified by their `Origin`; the Service allowlists the app origin and known `chrome-extension://` IDs. Non-browser clients send no `Origin` and authenticate with the token. A hostile origin is rejected.
 
+`Origin` narrows access and never grants it. Every HTTP route and the WebSocket upgrade require both an allowed or absent `Origin` and a credential: the session cookie, the CLI token, or, for the extension's upgrade only, a one-time handshake token, spent there. `/api/handshake` sets the session cookie only for a one-time token, the CLI token or an existing session. In development Vite serves the document, so the Vite proxy adds the CLI token to `/api/handshake` and to no other route; the token never reaches the browser.
+
+The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`; anything else is refused on HTTP and on the upgrade. One-time handshake tokens lapse 30 seconds after they are minted, and at most 32 unspent ones are held, oldest dropped first.
+
+Cookie scope: cookies are scoped by host, not port, so `ascend_session` is sent to every `127.0.0.1` port, and `SameSite=Strict` does not separate ports. For now this is accepted: the secret is random for each Service lifetime and `HttpOnly`. Serving the app on its own hostname, such as `ascend.localhost:<port>`, would give the cookie a host of its own; that is a separate change, which would add the name to the `Origin` and `Host` allowlists.
+
 Plugins execute in a separate process with the vault as their working directory, no network access by default, and read-only output handling. Markdown rendering sanitises HTML; relative links resolve against the note path; absolute file links and `file://` URLs are stripped. Git subprocess arguments are always arrays, never interpolated strings.
 
 ## 4. Runtime, config and CLI

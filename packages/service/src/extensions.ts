@@ -1,6 +1,6 @@
 import { EXTENSION_ORIGIN, type ExtensionConnection } from "@ascend/shared";
 import { consumeHandshakeToken, type AuthState } from "./auth.js";
-import { isAuthorized } from "./api.js";
+import { isAllowedHost, isAuthorized } from "./api.js";
 
 /**
  * Which browsers have a connected extension (issue #10, ADR-0019).
@@ -134,7 +134,8 @@ export function connectedExtensions(registry: ExtensionRegistry, now: number): E
  * is what proves the client reached the Service through OS-mediated native
  * messaging rather than by guessing the port, and it is spent here, so each
  * connection needs a fresh discovery. Every other client goes through the same
- * check as the HTTP routes.
+ * check as the HTTP routes: an allowed or absent `Origin` and a credential. A
+ * `Host` that does not name this Service is refused before either.
  */
 export function authorizeUpgrade(
   request: Request,
@@ -142,6 +143,7 @@ export function authorizeUpgrade(
   auth: AuthState,
   port: number,
 ): SocketClient | undefined {
+  if (!isAllowedHost(request, url, port)) return undefined;
   if (request.headers.get("origin") === EXTENSION_ORIGIN) {
     const token = url.searchParams.get("token");
     return token !== null && consumeHandshakeToken(auth, token) ? "extension" : undefined;

@@ -274,7 +274,8 @@ describe("the extension over a real socket", () => {
 
   test("an app socket may not pose as the extension", async () => {
     const running = await start();
-    const socket = openSocket(running, `http://127.0.0.1:${running.server.port}`, undefined);
+    // The app side needs a credential too; the CLI token stands in for its session cookie.
+    const socket = openSocket(running, `http://127.0.0.1:${running.server.port}`, running.token);
     expect(await outcome(socket)).toBe("open");
 
     const reply = nextMessage(socket, "beat-1");

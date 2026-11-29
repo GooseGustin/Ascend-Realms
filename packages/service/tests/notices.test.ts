@@ -465,7 +465,8 @@ describe("over a real socket", () => {
       notice.createdAt,
     ]);
 
-    const app = await openSocket(running, `http://127.0.0.1:${running.server.port}`);
+    // The app side needs a credential too; the CLI token stands in for its session cookie.
+    const app = await openSocket(running, `http://127.0.0.1:${running.server.port}`, running.token);
     const edge = await openSocket(running, EXTENSION_ORIGIN, await mintToken(running));
     beatOver(edge.socket, "b1", "Edge", true);
     await until(() => edge.received.some((envelope) => envelope.type === NOTICE_SHOW));
