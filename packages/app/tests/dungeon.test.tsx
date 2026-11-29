@@ -356,6 +356,15 @@ describe("DungeonPanel — running", () => {
     expect(alert).not.toHaveBeenCalled();
   });
 
+  test("the phrase must be typed: paste and drop are refused", async () => {
+    await started();
+    fireEvent.click(screen.getByRole("button", { name: "End early" }));
+    const field = screen.getByLabelText(/Type the Preset/);
+    // fireEvent returns false when a handler cancelled the event.
+    expect(fireEvent.paste(field)).toBe(false);
+    expect(fireEvent.drop(field)).toBe(false);
+  });
+
   test("−5m asks for the phrase too, because shortening is ending early", async () => {
     const { client } = await started();
     fireEvent.click(screen.getByRole("button", { name: "−5m" }));

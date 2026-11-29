@@ -89,6 +89,10 @@ async function run(): Promise<void> {
   phraseRow.hidden = !reply.needsPhrase;
   // A hidden required field would stop the form submitting at all.
   phrase.required = reply.needsPhrase;
+  // Typing the phrase out is the friction a Soft Block exists for, so a pasted
+  // or dropped copy is refused, as on the app's end-early field.
+  phrase.addEventListener("paste", (event) => event.preventDefault());
+  phrase.addEventListener("drop", (event) => event.preventDefault());
   form.hidden = false;
   if (reply.needsPhrase) phrase.focus();
   else submit.focus();

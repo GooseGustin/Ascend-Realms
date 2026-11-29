@@ -422,6 +422,11 @@ function Running({
                 autoFocus
                 value={phrase}
                 onChange={(event) => setPhrase(event.target.value)}
+                // The phrase is friction: typing it out is the point, so a
+                // pasted or dropped copy would undo it. Only the Preset editor
+                // in Focus settings, where the phrase is written, accepts paste.
+                onPaste={(event) => event.preventDefault()}
+                onDrop={(event) => event.preventDefault()}
                 onKeyDown={(event) => {
                   // Escape backs out of leaving, not out of the panel.
                   if (event.key === "Escape") {
