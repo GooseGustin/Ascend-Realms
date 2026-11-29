@@ -184,7 +184,10 @@ export function NotesWidget({
           <>
             {/* In raw view, the editor shows frontmatter directly; Properties shown with edit capability */}
             <Properties content={draft} view="raw" onTagsChange={(tags) => updateFrontmatterTags(draft, tags, onChange)} />
+            {/* Keyed by path: each note gets its own editor state, so undo
+                can never reach back into the note open before it (#39). */}
             <NoteEditor
+              key={selectedPath}
               content={draft}
               onChange={onChange}
               onAction={onAction}
