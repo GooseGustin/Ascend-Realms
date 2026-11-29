@@ -149,7 +149,7 @@ On first run, `ascend --vault <path>` creates or validates the vault and seeds:
 
 Each Realm has exactly the seeded `.realm.md`, `Tasks.md`, `Inbox.md` and empty `Projects/` directory. `Tasks.md` contains one sample line `- [ ] Add tasks here, or use the Task Widget.` `Inbox.md` contains one line `Captured links and text land here.` No sample capture is written. `attachments/` is created on the first image Capture in Stage 3, not at Realm bootstrap.
 
-Existing root notes move into `/Core/` wholesale; no forced classification happens before the user has used the product. Core's `.realm.md` has `kind: core`.
+Existing root notes move into `/Core/` wholesale, once, on the bootstrap that creates `Core/.realm.md`; `README.md`, `CLAUDE.md` and `AGENTS.md` stay at the root. No forced classification happens before the user has used the product. Core's `.realm.md` has `kind: core`.
 
 ### Realm configuration
 

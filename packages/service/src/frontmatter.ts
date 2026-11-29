@@ -134,21 +134,48 @@ function parseMapping(
   return [map, index];
 }
 
-export function parseFrontmatter(content: string): ParsedNote {
-  const normalised = content.replace(/\r\n?/g, "\n");
-  const all = normalised.split("\n");
-  if (all[0]?.trim() !== DELIMITER) return { frontmatter: {}, body: content };
+/** Where a note's frontmatter block sits, as `locateFrontmatter` finds it. */
+export interface FrontmatterBounds {
+  /** `"﻿"` when the file opens with a byte-order mark, else `""`. */
+  bom: string;
+  /**
+   * The text after the mark, split into lines that keep their own
+   * terminators, so joining them gives it back byte for byte, CRLF and all.
+   */
+  lines: string[];
+  /** Index in `lines` of the closing `---`; the opening one is always line 0. */
+  closing: number;
+}
 
-  const closing = all.findIndex((line, index) => index > 0 && line.trim() === DELIMITER);
-  if (closing === -1) return { frontmatter: {}, body: content };
+/**
+ * Finds the frontmatter block the one way every reader and writer must agree
+ * on. A block opens on the first line and closes at the next line that is
+ * `---`, whatever the line ending, and a leading byte-order mark is not part
+ * of the first line. Notes saved by Windows editors carry both; a writer that
+ * missed them once took a real block for body text and prepended a second
+ * one. Returns `undefined` when the note has no complete block.
+ */
+export function locateFrontmatter(content: string): FrontmatterBounds | undefined {
+  const bom = content.startsWith("﻿") ? "﻿" : "";
+  const lines = content.slice(bom.length).split(/(?<=\n)/);
+  if (lines[0]?.trim() !== DELIMITER) return undefined;
+  const closing = lines.findIndex((line, index) => index > 0 && line.trim() === DELIMITER);
+  return closing === -1 ? undefined : { bom, lines, closing };
+}
+
+export function parseFrontmatter(content: string): ParsedNote {
+  const bounds = locateFrontmatter(content.replace(/\r\n?/g, "\n"));
+  if (!bounds) return { frontmatter: {}, body: content };
+  const { lines: all, closing } = bounds;
 
   const lines: Line[] = all
     .slice(1, closing)
+    .map((raw) => raw.replace(/\n$/, ""))
     .map((raw) => ({ indent: raw.length - raw.trimStart().length, text: raw.trim() }))
     .filter((line) => line.text !== "" && !line.text.startsWith("#"));
 
   const [frontmatter] = lines.length ? parseMapping(lines, 0, lines[0]?.indent ?? 0) : [{}];
-  return { frontmatter, body: all.slice(closing + 1).join("\n") };
+  return { frontmatter, body: all.slice(closing + 1).join("") };
 }
 
 // ------------------------------------------------------------------ writing

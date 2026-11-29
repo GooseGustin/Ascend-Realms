@@ -1,14 +1,49 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { mkdir, readdir, rename, rm, readFile, stat, writeFile } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { appendFile, mkdir, readdir, rename, rm, readFile, stat, writeFile } from "node:fs/promises";
 import type { Note, Project, Realm, Task, VaultLayout } from "@ascend/shared";
 import { PALETTES, paletteForName, validateView, sanitizePurpose, type Palette } from "@ascend/shared";
 import { localDateString } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
-import { parseFrontmatter } from "./frontmatter.js";
+import { locateFrontmatter, parseFrontmatter } from "./frontmatter.js";
 import { assertPlainName, resolveVaultNote, resolveVaultEntry } from "./vault-path.js";
 
 export { parseFrontmatter } from "./frontmatter.js";
+
+/**
+ * Whether a filesystem error means the path is simply not there. Only that
+ * may be read as "empty" or "free": an `EBUSY` or `EPERM` from antivirus or a
+ * sync client is a file that exists and could not be read, and treating it as
+ * empty once let the next write replace a whole note with one task line.
+ */
+export function isNotFound(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+/**
+ * Reads a text file, returning `undefined` when it does not exist and
+ * rethrowing every other failure, so a caller that goes on to write never
+ * mistakes an unreadable file for an empty one.
+ */
+export async function readTextIfExists(filePath: string): Promise<string | undefined> {
+  try {
+    return await readFile(filePath, "utf8");
+  } catch (error) {
+    if (isNotFound(error)) return undefined;
+    throw error;
+  }
+}
+
+/** `stat`, but `undefined` only when the path does not exist; other failures throw. */
+export async function statIfExists(filePath: string): Promise<Stats | undefined> {
+  try {
+    return await stat(filePath);
+  } catch (error) {
+    if (isNotFound(error)) return undefined;
+    throw error;
+  }
+}
 
 const RESERVED_ROOT_FILES = new Set([
   ".realm.md",
@@ -95,13 +130,27 @@ async function seedNote(filePath: string, contents: string): Promise<void> {
   await writeIfMissing(filePath, ensureNoteIdentity(contents));
 }
 
+/**
+ * Root files that describe the vault itself to people and to coding agents.
+ * They are read where they are, so adopting a vault never moves them.
+ */
+const VAULT_DESCRIPTION_FILES = new Set(["readme.md", "claude.md", "agents.md"]);
+
+/**
+ * Adopts an existing folder by moving its root notes into `Core/` (DESIGN.md:
+ * "existing root notes move into /Core/ wholesale"). It is called only on the
+ * first bootstrap of a vault. Run on every start, it moved each note the user
+ * put back at the root, `README.md` and `CLAUDE.md` included, which made the
+ * vault illegible to the tools that read those files.
+ */
 async function moveExistingRootNotes(root: string, core: string): Promise<void> {
   const entries = await readdir(root, { withFileTypes: true });
   for (const entry of entries) {
     if (
       !entry.isFile() ||
       path.extname(entry.name).toLowerCase() !== ".md" ||
-      RESERVED_ROOT_FILES.has(entry.name)
+      RESERVED_ROOT_FILES.has(entry.name) ||
+      VAULT_DESCRIPTION_FILES.has(entry.name.toLowerCase())
     )
       continue;
     const source = path.join(root, entry.name);
@@ -118,14 +167,61 @@ async function moveExistingRootNotes(root: string, core: string): Promise<void> 
     }
   }
 }
-async function removeTemporaryFiles(directory: string): Promise<void> {
+/**
+ * The name `writeFileAtomic` and `saveNote` give their temporary sibling:
+ * `<file>.<pid>.<uuid>.tmp`. The vault sweep removes only names of this shape,
+ * so a `.tmp` file the user made is never touched.
+ */
+const ATOMIC_TEMPORARY = /\.\d+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
+
+/**
+ * Sweeps the cache's orphaned `.tmp` files. The trash is skipped: it holds
+ * deleted notes and folders as they were, and a `.tmp` inside a trashed folder
+ * belongs to that folder until it is restored or purged.
+ */
+async function removeTemporaryFiles(directory: string, trash: string): Promise<void> {
   await ensureDirectory(directory);
   const entries = await readdir(directory, { withFileTypes: true });
   for (const entry of entries) {
     const entryPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) await removeTemporaryFiles(entryPath);
-    else if (entry.isFile() && entry.name.endsWith(".tmp")) await rm(entryPath, { force: true });
+    if (entry.isDirectory()) {
+      if (entryPath !== trash) await removeTemporaryFiles(entryPath, trash);
+    } else if (entry.isFile() && entry.name.endsWith(".tmp")) await rm(entryPath, { force: true });
   }
+}
+
+/**
+ * Sweeps the temporaries an interrupted atomic write left among the notes
+ * (IMPLEMENTATION.md, "Atomic writes and rescan"). Dot-folders are skipped:
+ * Ascend writes no notes there, and `.git` and the cache are not the vault's
+ * content. Links are not followed, since the target is not the vault's own.
+ */
+async function removeVaultTemporaryFiles(directory: string): Promise<void> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (!entry.name.startsWith(".")) await removeVaultTemporaryFiles(entryPath);
+    } else if (entry.isFile() && ATOMIC_TEMPORARY.test(entry.name)) {
+      await rm(entryPath, { force: true });
+    }
+  }
+}
+
+/**
+ * Keeps temporaries out of the vault's history. A write interrupted between
+ * the sweep and an auto-commit would otherwise reach `git add -A`. Only a
+ * vault that is already a repository is touched, and the user's own
+ * `.gitignore` is appended to, never rewritten.
+ */
+async function ensureTemporariesIgnored(root: string): Promise<void> {
+  if (!(await statIfExists(path.join(root, ".git")))) return;
+  const file = path.join(root, ".gitignore");
+  const existing = (await readTextIfExists(file)) ?? "";
+  if (existing.split(/\r?\n/).some((line) => line.trim() === "*.tmp")) return;
+  const eol = existing.includes("\r\n") ? "\r\n" : "\n";
+  const separator = existing.length > 0 && !existing.endsWith("\n") ? eol : "";
+  await appendFile(file, `${separator}*.tmp${eol}`, "utf8");
 }
 
 export async function bootstrapVault(
@@ -138,8 +234,12 @@ export async function bootstrapVault(
   await ensureDirectory(root);
   await ensureDirectory(core);
   await ensureDirectory(cacheDirectory);
-  await moveExistingRootNotes(root, core);
-  await writeIfMissing(path.join(core, ".realm.md"), realmConfiguration);
+  // Core's `.realm.md` is the vault's own record that it has been adopted. It
+  // lives in the vault, so deleting the cache cannot make adoption run again,
+  // and it is written just below, so adoption runs exactly once.
+  const coreConfig = path.join(core, ".realm.md");
+  if (!(await statIfExists(coreConfig))) await moveExistingRootNotes(root, core);
+  await writeIfMissing(coreConfig, realmConfiguration);
   await seedNote(path.join(core, "Tasks.md"), "- [ ] Add tasks here, or use the Task Widget.\n");
   await seedNote(path.join(core, "Inbox.md"), "Captured links and text land here.\n");
   await seedNote(path.join(core, "Welcome.md"), WELCOME_NOTE);
@@ -151,19 +251,34 @@ export async function bootstrapVault(
   await mkdir(path.join(core, "Daily"), { recursive: true });
   await mkdir(path.join(core, "Sessions"), { recursive: true });
   await writeIfMissing(path.join(cacheDirectory, ".gitignore"), "*\n");
-  await removeTemporaryFiles(cacheDirectory);
+  // `trash.ts` keeps deleted entries in `<cache>/trash`.
+  await removeTemporaryFiles(cacheDirectory, path.join(cacheDirectory, "trash"));
+  await removeVaultTemporaryFiles(root);
+  await ensureTemporariesIgnored(root);
   return { root, core, cacheDirectory, databasePath: getDatabasePath(root, environment) };
 }
 
+/**
+ * Gives a note the frontmatter `id:` and `created:` every Note carries
+ * (IMPLEMENTATION.md section 5), and returns it unchanged when it has one.
+ *
+ * The block is found by `locateFrontmatter`, the parser's own rule, so a byte
+ * order mark or CRLF endings cannot hide a real block and earn the note a
+ * second one. The mark and the note's line ending are kept: the added lines
+ * use the ending the note already uses, and nothing else is rewritten.
+ */
 export function ensureNoteIdentity(content: string): string {
-  const identity = `id: ${randomUUID()}\ncreated: ${new Date().toISOString()}`;
-  const opening = "---\n";
-  if (!content.startsWith(opening)) return `---\n${identity}\n---\n\n${content}`;
-  const closing = content.indexOf("\n---", opening.length);
-  if (closing === -1) return `---\n${identity}\n---\n\n${content}`;
-  const block = content.slice(opening.length, closing);
-  if (/^id:\s*\S/m.test(block)) return content;
-  return `---\n${identity}\n${block}${content.slice(closing)}`;
+  const bounds = locateFrontmatter(content);
+  const bom = content.startsWith("﻿") ? "﻿" : "";
+  const text = content.slice(bom.length);
+  const eol = /\r\n/.test(text) ? "\r\n" : "\n";
+  const identity = `id: ${randomUUID()}${eol}created: ${new Date().toISOString()}${eol}`;
+  if (!bounds) return `${bom}---${eol}${identity}---${eol}${eol}${text}`;
+  const [opening = "", ...rest] = bounds.lines;
+  if (rest.slice(0, bounds.closing - 1).some((line) => /^id:\s*\S/.test(line))) return content;
+  // An opening line with no terminator cannot occur here, since a closing
+  // line follows it, so the identity always starts on a line of its own.
+  return `${bom}${opening}${identity}${rest.join("")}`;
 }
 export async function listMarkdownFiles(
   directory: string,
@@ -204,7 +319,7 @@ export async function listRealms(vault: string): Promise<Realm[]> {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  const coreConfig = await readFile(path.join(vault, "Core", ".realm.md"), "utf8").catch(() => "");
+  const coreConfig = (await readTextIfExists(path.join(vault, "Core", ".realm.md"))) ?? "";
   realms.unshift({
     path: "Core",
     name: "Core",
@@ -514,7 +629,10 @@ export async function createTask(
 ): Promise<Task> {
   const filePath = (await resolveVaultNote(vault, relativePathValue)).absolute;
   await mkdir(path.dirname(filePath), { recursive: true });
-  const existing = (await readFile(filePath, "utf8").catch(() => "")) || ensureNoteIdentity("");
+  // Only a note that does not exist starts empty. Any other read failure stops
+  // here: the write below replaces the whole file, so an unread note would be
+  // replaced by the one new task.
+  const existing = (await readTextIfExists(filePath)) || ensureNoteIdentity("");
   
   // Generate unique block ID
   const blockId = await generateUniqueBlockId(options.isTaken);
@@ -689,6 +807,8 @@ export async function ensureVaultIdentity(vault: string): Promise<string[]> {
       () => undefined,
     );
     if (filePath === undefined) continue;
+    // A note that cannot be read is skipped, never written: it keeps what it
+    // has, and `saveNote` gives it an id the next time it is saved.
     const content = await readFile(filePath, "utf8").catch(() => undefined);
     if (content === undefined) continue;
 

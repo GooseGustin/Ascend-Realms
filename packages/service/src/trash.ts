@@ -181,13 +181,16 @@ export async function restoreFromTrash(
     let finalTarget = targetPath;
     let counter = 1;
     while (true) {
+      // Only a name that does not exist is free. A rename onto a name that
+      // could not be checked would replace whatever is there.
       try {
         await stat(finalTarget);
         const ext = path.extname(targetPath);
         const base = targetPath.slice(0, -ext.length);
         finalTarget = `${base} (${counter})${ext}`;
         counter++;
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         break;
       }
     }
