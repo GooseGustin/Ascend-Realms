@@ -4,7 +4,8 @@ import { normaliseHost, PRESETS_PATH, presetBlocks } from "@ascend/shared";
 import { parseFrontmatter, renderScalarString, replaceFrontmatterEntry } from "./frontmatter.js";
 import { type OperationContext, OperationError, saveNoteAndIndex } from "./operations.js";
 import { reindexNote } from "./indexer.js";
-import { listRealms, resolveInside, writeFileAtomic } from "./vault.js";
+import { listRealms, writeFileAtomic } from "./vault.js";
+import { resolveVaultNote } from "./vault-path.js";
 
 /**
  * Presets: the user-level focus rules in `Core/Presets.md` (ADR-0013,
@@ -172,7 +173,7 @@ export function normalisePreset(input: unknown): Preset {
 // ------------------------------------------------------------------ writing
 
 async function readPresetsFile(vault: string): Promise<string> {
-  return readFile(resolveInside(vault, PRESETS_PATH), "utf8").catch((error: unknown) => {
+  return readFile((await resolveVaultNote(vault, PRESETS_PATH)).absolute, "utf8").catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
     throw error;
   });
@@ -253,7 +254,7 @@ async function realmRenames(vault: string, from: string, to: string): Promise<Re
   const edits: RealmEdit[] = [];
   for (const realm of await listRealms(vault)) {
     const relative = `${realm.path}/.realm.md`;
-    const before = await readFile(resolveInside(vault, relative), "utf8").catch((error: unknown) => {
+    const before = await readFile((await resolveVaultNote(vault, relative)).absolute, "utf8").catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     });
@@ -316,14 +317,14 @@ export async function updatePreset(
   const written: RealmEdit[] = [];
   try {
     for (const edit of realmEdits) {
-      await write(resolveInside(context.vault, edit.path), edit.after);
+      await write((await resolveVaultNote(context.vault, edit.path)).absolute, edit.after);
       written.push(edit);
     }
   } catch (error) {
     for (const edit of written.reverse()) {
-      await writeFileAtomic(resolveInside(context.vault, edit.path), edit.before);
+      await writeFileAtomic((await resolveVaultNote(context.vault, edit.path)).absolute, edit.before);
     }
-    await writeFileAtomic(resolveInside(context.vault, PRESETS_PATH), content);
+    await writeFileAtomic((await resolveVaultNote(context.vault, PRESETS_PATH)).absolute, content);
     await reindexNote(context.database, context.vault, PRESETS_PATH);
     if (written[0]) await reindexNote(context.database, context.vault, written[0].path);
     context.onChange?.([PRESETS_PATH, ...written.map((edit) => edit.path)]);

@@ -1,7 +1,8 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { listMarkdownFiles, resolveInside, writeFileAtomic } from "./vault.js";
+import { listMarkdownFiles, writeFileAtomic } from "./vault.js";
+import { assertPlainName, resolveVaultEntry } from "./vault-path.js";
 import { type PathMove, rewriteMovedLinks } from "./links.js";
 
 /**
@@ -23,18 +24,14 @@ export interface Relocation {
   rewritten?: Array<{ path: string; count: number }>;
 }
 
-const RESERVED = new Set([".realm.md", ".git", ".ascend", ".ascend-dev"]);
-
+/**
+ * Realm roots are structure, not content. Renaming a Realm is a different
+ * operation with its own rules (the `number` and `.realm.md` have to travel
+ * with it), so it is not reachable from a file move. `.realm.md` itself, and
+ * every dot-folder, never get this far: the vault path guard refuses them.
+ */
 function assertMovable(relative: string): void {
-  const segments = relative.split("/").filter(Boolean);
-  if (segments.length === 0) throw new Error("Nothing to move.");
-  // Realm roots and their config are structure, not content. Renaming a Realm
-  // is a different operation with its own rules (the `number` and `.realm.md`
-  // have to travel with it), so it is not reachable from a file move.
-  if (segments.length === 1) throw new Error("A Realm is not moved from the explorer.");
-  for (const segment of segments) {
-    if (RESERVED.has(segment)) throw new Error(`${segment} is configuration and cannot be moved.`);
-  }
+  if (relative.split("/").length === 1) throw new Error("A Realm is not moved from the explorer.");
 }
 
 /** A folder cannot be moved inside itself, which would otherwise delete it. */
@@ -63,16 +60,21 @@ async function plan(
   source: string,
   destinationFolder: string,
 ): Promise<{
+  from: string;
   sourcePath: string;
   targetPath: string;
 }> {
-  const relativeSource = source.replace(/^\/+|\/+$/g, "");
-  const relativeFolder = destinationFolder.replace(/^\/+|\/+$/g, "");
-  assertMovable(relativeSource);
-  assertNotDescendant(relativeSource, relativeFolder);
+  // A folder may arrive with a trailing slash, so that alone is trimmed
+  // before the guard, which refuses empty segments.
+  const resolvedSource = await resolveVaultEntry(vault, source.replace(/\/+$/, ""), "entry");
+  const resolvedFolder = await resolveVaultEntry(vault, destinationFolder.replace(/\/+$/, ""), "folder");
+  // Both checks run on the resolved paths, so a different letter case or a
+  // link cannot make a folder look like it is not its own descendant.
+  assertMovable(resolvedSource.relative);
+  assertNotDescendant(resolvedSource.relative, resolvedFolder.relative);
 
-  const sourcePath = resolveInside(vault, relativeSource);
-  const destinationPath = resolveInside(vault, relativeFolder);
+  const sourcePath = resolvedSource.absolute;
+  const destinationPath = resolvedFolder.absolute;
 
   const entry = await stat(sourcePath).catch(() => null);
   if (entry === null) throw new Error(`${source} no longer exists.`);
@@ -81,8 +83,12 @@ async function plan(
     throw new Error(`${destinationFolder} is not a folder.`);
   }
 
-  const name = relativeSource.split("/").pop() ?? relativeSource;
-  return { sourcePath, targetPath: await freeDestination(destinationPath, name) };
+  const name = resolvedSource.relative.split("/").pop() ?? resolvedSource.relative;
+  return {
+    from: resolvedSource.relative,
+    sourcePath,
+    targetPath: await freeDestination(destinationPath, name),
+  };
 }
 
 export async function moveEntry(
@@ -90,16 +96,16 @@ export async function moveEntry(
   source: string,
   destinationFolder: string,
 ): Promise<Relocation> {
-  const { sourcePath, targetPath } = await plan(vault, source, destinationFolder);
+  const { from, sourcePath, targetPath } = await plan(vault, source, destinationFolder);
   if (path.resolve(sourcePath) === path.resolve(targetPath)) {
     throw new Error("That is already where it lives.");
   }
   await rename(sourcePath, targetPath);
   
   // Rewrite inbound wiki links
-  const rewritten = await rewriteInboundLinks(vault, source, toRelative(vault, targetPath));
+  const rewritten = await rewriteInboundLinks(vault, from, toRelative(vault, targetPath));
   
-  return { from: source, to: toRelative(vault, targetPath), rewritten };
+  return { from, to: toRelative(vault, targetPath), rewritten };
 }
 
 /**
@@ -112,29 +118,33 @@ export async function renameEntry(
   source: string,
   newName: string,
 ): Promise<Relocation & { rewritten: Array<{ path: string; count: number }> }> {
-  const sourcePath = resolveInside(vault, source);
-  const parentDir = path.dirname(sourcePath);
-  const extension = source.endsWith(".md") ? ".md" : "";
-  const stem = extension ? newName.replace(/\.md$/, "") : newName;
+  const resolvedSource = await resolveVaultEntry(vault, source.replace(/\/+$/, ""), "entry");
+  const from = resolvedSource.relative;
+  const extension = from.endsWith(".md") ? ".md" : "";
+  const name = assertPlainName(newName, "file or folder");
+  const stem = extension ? name.replace(/\.md$/, "") : name;
   const newNameWithExt = `${stem}${extension}`;
-  
-  const entry = await stat(path.join(parentDir, newNameWithExt)).catch(() => null);
+
+  // The new name goes back through the guard as a whole path, so it lands
+  // beside the source and nowhere else, whatever it was spelled as.
+  const parent = from.includes("/") ? from.slice(0, from.lastIndexOf("/") + 1) : "";
+  const target = await resolveVaultEntry(vault, `${parent}${newNameWithExt}`, "entry");
+
+  const entry = await stat(target.absolute).catch(() => null);
   if (entry) {
     throw new Error("A file or folder with that name already exists.");
   }
-  
-  if (newNameWithExt === path.basename(sourcePath)) {
+
+  if (newNameWithExt === path.basename(resolvedSource.absolute)) {
     throw new Error("That is already the name.");
   }
-  
-  await rename(sourcePath, path.join(parentDir, newNameWithExt));
-  
-  const newSource = path.join(path.dirname(source), newNameWithExt).replace(/\\/g, "/");
-  
+
+  await rename(resolvedSource.absolute, target.absolute);
+
   // Rewrite inbound wiki links
-  const rewritten = await rewriteInboundLinks(vault, source, newSource);
-  
-  return { from: source, to: newSource, rewritten };
+  const rewritten = await rewriteInboundLinks(vault, from, target.relative);
+
+  return { from, to: target.relative, rewritten };
 }
 
 /**
@@ -189,10 +199,10 @@ export async function copyEntry(
   source: string,
   destinationFolder: string,
 ): Promise<Relocation> {
-  const { sourcePath, targetPath } = await plan(vault, source, destinationFolder);
+  const { from, sourcePath, targetPath } = await plan(vault, source, destinationFolder);
   await cp(sourcePath, targetPath, { recursive: true, force: false, errorOnExist: true });
   await reidentify(targetPath);
-  return { from: source, to: toRelative(vault, targetPath) };
+  return { from, to: toRelative(vault, targetPath) };
 }
 
 async function reidentify(target: string): Promise<void> {

@@ -22,7 +22,8 @@ import {
 import { queryRealms, reindexNote } from "./indexer.js";
 import { type OperationContext, OperationError } from "./operations.js";
 import { loadPresets } from "./presets.js";
-import { resolveInside, writeFileAtomic } from "./vault.js";
+import { writeFileAtomic } from "./vault.js";
+import { resolveVaultNote } from "./vault-path.js";
 
 /**
  * The Dungeon: a focus run the Service times (DESIGN.md §6, Stage 2 spec).
@@ -505,7 +506,7 @@ export function renderSession(record: SessionRecord): string {
  * heading names the run's start, end and Realm, which no two runs share.
  */
 export async function appendSession(vault: string, record: SessionRecord): Promise<boolean> {
-  const filePath = resolveInside(vault, record.path);
+  const filePath = (await resolveVaultNote(vault, record.path)).absolute;
   await mkdir(path.dirname(filePath), { recursive: true });
   const existing = await readFile(filePath, "utf8").catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;

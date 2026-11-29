@@ -4,7 +4,8 @@ import type { Database } from "bun:sqlite";
 import type { InboxDestination, InboxItem } from "@ascend/shared";
 import { queryTasksByBlockId } from "./indexer.js";
 import { trashText } from "./trash.js";
-import { createTask, resolveInside, writeFileAtomic } from "./vault.js";
+import { createTask, writeFileAtomic } from "./vault.js";
+import { assertPlainName, resolveVaultNote } from "./vault-path.js";
 
 /**
  * Triage: draining `Core/Inbox.md`, the one inbox above the Realms (ADR-0025),
@@ -131,13 +132,13 @@ export function parseInbox(content: string): InboxItem[] {
 }
 
 async function loadInbox(vault: string): Promise<InboxFile> {
-  const content = await readFile(resolveInside(vault, INBOX_PATH), "utf8").catch(() => "");
+  const content = await readFile((await resolveVaultNote(vault, INBOX_PATH)).absolute, "utf8").catch(() => "");
   const lines = content.split(/\r?\n/);
   return { lines, eol: content.includes("\r\n") ? "\r\n" : "\n", blocks: parseBlocks(lines) };
 }
 
 async function saveInbox(vault: string, file: InboxFile): Promise<void> {
-  await writeFileAtomic(resolveInside(vault, INBOX_PATH), file.lines.join(file.eol));
+  await writeFileAtomic((await resolveVaultNote(vault, INBOX_PATH)).absolute, file.lines.join(file.eol));
 }
 
 /** The line hint wins when it still holds the same text; otherwise the first item with that hash. */
@@ -197,17 +198,9 @@ export function taskTextOf(text: string): string {
     .join(" ");
 }
 
-/** A single path segment: a Realm or project name must not walk anywhere. */
-function plainName(value: string, what: string): string {
-  const name = value.trim();
-  if (!name || name.includes("/") || name.includes("\\") || name === "." || name === "..") {
-    throw new Error(`Invalid ${what} name`);
-  }
-  return name;
-}
-
 async function isFile(vault: string, relative: string): Promise<boolean> {
-  return stat(resolveInside(vault, relative))
+  return resolveVaultNote(vault, relative)
+    .then((resolved) => stat(resolved.absolute))
     .then((info) => info.isFile())
     .catch(() => false);
 }
@@ -219,34 +212,33 @@ async function isFile(vault: string, relative: string): Promise<boolean> {
  */
 async function destinationPath(vault: string, destination: InboxDestination): Promise<string> {
   if (destination.kind === "realm-tasks") {
-    const realm = plainName(destination.realm, "Realm");
+    const realm = assertPlainName(destination.realm, "Realm");
     if (!(await isFile(vault, `${realm}/.realm.md`))) throw new Error(`No Realm named ${realm}`);
     return `${realm}/Tasks.md`;
   }
   if (destination.kind === "project") {
-    const realm = plainName(destination.realm, "Realm");
-    const project = plainName(destination.project, "project");
+    const realm = assertPlainName(destination.realm, "Realm");
+    const project = assertPlainName(destination.project, "project");
     const index = `${realm}/Projects/${project}/index.md`;
     if (!(await isFile(vault, index))) throw new Error(`No project named ${project} in ${realm}`);
     return index;
   }
-  const notePath = destination.path.replace(/\\/g, "/").replace(/^\/+/, "");
-  if (
-    !notePath.endsWith(".md") ||
-    notePath === INBOX_PATH ||
-    notePath.split("/").some((segment) => segment.startsWith("."))
-  ) {
+  // The guard refuses anything outside the vault, in a dot-folder, or not a
+  // note. A Realm's `.realm.md` passes the guard but is configuration, and
+  // the inbox cannot be filed into itself.
+  const resolved = await resolveVaultNote(vault, destination.path).catch(() => undefined);
+  if (!resolved || resolved.relative === INBOX_PATH || resolved.relative.endsWith(".realm.md")) {
     throw new Error("Choose a note to file into");
   }
-  if (!(await isFile(vault, notePath))) throw new Error(`No note at ${notePath}`);
-  return notePath;
+  if (!(await isFile(vault, resolved.relative))) throw new Error(`No note at ${resolved.relative}`);
+  return resolved.relative;
 }
 
 /** Every item in the inbox, oldest first, after expiring reviewed items past their 24 hours. */
 export async function listInbox(ctx: InboxContext, now = new Date()): Promise<InboxItem[]> {
   await sweepReviewed(ctx, now);
   return parseInbox(
-    await readFile(resolveInside(ctx.vault, INBOX_PATH), "utf8").catch(() => ""),
+    await readFile((await resolveVaultNote(ctx.vault, INBOX_PATH)).absolute, "utf8").catch(() => ""),
   );
 }
 
@@ -256,7 +248,7 @@ export async function listInbox(ctx: InboxContext, now = new Date()): Promise<In
  * work waiting to be done.
  */
 export async function countInboxItems(vault: string): Promise<number> {
-  const content = await readFile(resolveInside(vault, INBOX_PATH), "utf8").catch(() => "");
+  const content = await readFile((await resolveVaultNote(vault, INBOX_PATH)).absolute, "utf8").catch(() => "");
   return parseInbox(content).filter((item) => item.reviewedAt === undefined).length;
 }
 
@@ -301,7 +293,7 @@ export async function fileInboxItem(
 
   const target = await destinationPath(ctx.vault, destination);
   if (destination.kind === "note") {
-    const filePath = resolveInside(ctx.vault, target);
+    const filePath = (await resolveVaultNote(ctx.vault, target)).absolute;
     const existing = await readFile(filePath, "utf8");
     const separator = existing.length === 0 ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
     await writeFileAtomic(filePath, `${existing}${separator}${block.text}\n`);
