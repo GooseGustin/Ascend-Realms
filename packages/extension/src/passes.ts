@@ -86,24 +86,6 @@ export function challengeFor(
   };
 }
 
-/**
- * Whether a tab at `url` is on one of `hosts` or a subdomain of one, matching
- * the way a DNR `requestDomains` rule does, so the tabs reloaded when a pass
- * closes are exactly the ones the challenge will now meet.
- */
-export function onHosts(url: string | undefined, hosts: readonly string[]): boolean {
-  if (url === undefined) return false;
-  let hostname: string;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    hostname = parsed.hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  return hosts.some((host) => hostname === host || hostname.endsWith(`.${host}`));
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }

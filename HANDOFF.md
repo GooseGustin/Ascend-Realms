@@ -23,7 +23,10 @@ clean. If the numbers below disagree with the repo, the repo is right — ask fo
 > every browser. `packages/extension/README.md` has the flow. One rule there is easy to break:
 > `requestDomains` matches subdomains, so the priority order (always-blocked > allowed now >
 > Hard > open pass > Soft) is what stops a pass on `google.com` from reopening a Hard
-> `mail.google.com`. Change a priority only with `tests/rules.test.ts` open.
+> `mail.google.com`. Change a priority only with `tests/rules.test.ts` open. Since #49 priority
+> settles only two tiers naming the same host: between a parent and its subdomain the most
+> specific entry wins, through `excludedRequestDomains` (`tests/resolver.test.ts`), and
+> `normaliseHost` (which drops `www.`) is the only host normaliser.
 
 ---
 
