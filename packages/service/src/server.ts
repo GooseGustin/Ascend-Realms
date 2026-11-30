@@ -227,6 +227,8 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   const dungeon: DungeonContext = {
     vault,
     database: database.database,
+    // Lets the tick tell the wall clock being set from time passing (#48).
+    monotonic: () => performance.now(),
     onChange,
     publish: (type, payload) => publishEvent(events, type, payload),
   };

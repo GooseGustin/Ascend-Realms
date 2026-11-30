@@ -482,7 +482,11 @@ function Ended({
       ? "Ended early"
       : record.reason === "recovered"
         ? "Closed after a restart"
-        : "Dungeon complete";
+        : record.reason === "abandoned"
+          ? "Closed after a sleep"
+          : record.reason === "paused"
+            ? "Ran out while paused"
+            : "Dungeon complete";
   const scope = record.preset ? `${record.realm} · ${record.preset}` : record.realm;
   return (
     <div className="flex flex-col gap-3" aria-label="Session summary">

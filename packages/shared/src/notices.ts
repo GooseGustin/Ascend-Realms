@@ -82,7 +82,11 @@ export function dungeonEndedNotice(record: SessionRecord, now: number): Notice |
     body:
       record.reason === "recovered"
         ? `${scope}: ${minutes}, closed while Ascend was not running`
-        : `${scope}: ${minutes}`,
+        : record.reason === "abandoned"
+          ? `${scope}: ${minutes}, closed after the computer slept`
+          : record.reason === "paused"
+            ? `${scope}: ${minutes}, ran out while paused`
+            : `${scope}: ${minutes}`,
     missed: false,
     createdAt: now,
   };

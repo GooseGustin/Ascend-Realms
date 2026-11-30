@@ -64,8 +64,14 @@ export interface DungeonRun {
   passes: SoftPass[];
 }
 
-/** How a run ended. `recovered` means a Service restart found it already past its end. */
-export type SessionEndReason = "completed" | "ended-early" | "recovered";
+/**
+ * How a run ended. `completed`: it ran to its end time. `ended-early`: the
+ * user left with an Override. `paused`: it sat paused until its time ran out.
+ * `abandoned`: the machine slept past its end, and it was closed where the
+ * Service last saw it. `recovered`: a Service restart found it already past
+ * its end, and closed it the same way.
+ */
+export type SessionEndReason = "completed" | "ended-early" | "paused" | "abandoned" | "recovered";
 
 /** A finished run: what `Core/Sessions/YYYY-MM-DD.md` records, plus where. */
 export interface SessionRecord {

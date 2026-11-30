@@ -1,5 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import type { Database } from "bun:sqlite";
 import type {
   DungeonOverview,
   DungeonRun,
@@ -48,6 +49,13 @@ import { resolveVaultNote } from "./vault-path.js";
 export interface DungeonContext extends OperationContext {
   /** The Service's clock, injectable so tests can move time by hand. */
   now?: (() => number) | undefined;
+  /**
+   * A clock that only moves forward, in milliseconds (`performance.now`). The
+   * tick compares it with `now` to tell the wall clock being set from time
+   * passing. Without one, wall-clock jumps go undetected, which is what the
+   * tests that move `now` by hand want.
+   */
+  monotonic?: (() => number) | undefined;
   /** Pushes an event to every socket. */
   publish?: ((type: string, payload: unknown) => void) | undefined;
 }
@@ -83,6 +91,34 @@ const HEARTBEAT_MS = 15_000;
 
 /** A finished run whose Session write failed is retried after this long. */
 const FLUSH_RETRY_MS = 30_000;
+
+/**
+ * A heartbeat older than this means the clock stopped beating: the machine
+ * slept, or the process was frozen. The tick beats every second and the
+ * heartbeat is refreshed every 15 s, so an awake Service never gets near it.
+ */
+const SUSPENSION_MS = 60_000;
+
+/**
+ * How far the wall clock may drift from the monotonic clock between two ticks
+ * before it counts as having been set. Ticks are a second apart, so honest
+ * drift is milliseconds.
+ */
+const CLOCK_JUMP_MS = 5_000;
+
+/**
+ * The last wall and monotonic readings each cache's tick took. Monotonic time
+ * means nothing across processes, so this lives in memory, keyed by the
+ * database the run is stored in.
+ */
+const clockSamples = new WeakMap<Database, { wall: number; mono: number }>();
+
+/**
+ * The Session write in flight for each cache. One run at a time can be
+ * ended, so one write at a time is all there is; a second caller waits for
+ * the first rather than reading the day file before the first has written.
+ */
+const sessionWrites = new WeakMap<Database, Promise<SessionRecord>>();
 
 /**
  * The run as stored. It carries what clients are not sent — the phrase — and
@@ -148,7 +184,11 @@ function requireRun(context: DungeonContext): StoredRun {
   return run;
 }
 
-/** Drops the server-only fields, so the phrase never leaves the Service. */
+/**
+ * Drops the server-only fields, so the phrase never travels with a run: not
+ * in `dungeon.state` events, not in the blocking rules every extension
+ * holds. The Presets themselves do carry it — see `dungeonOverview`.
+ */
 function publicRun(run: StoredRun): DungeonRun {
   return {
     id: run.id,
@@ -187,7 +227,16 @@ export function dungeonState(context: DungeonContext): DungeonState {
   return { now: clock(context), run, last };
 }
 
-/** The state plus the Presets, which the launcher needs and events do not carry. */
+/**
+ * The state plus the Presets, which the launcher needs and events do not carry.
+ *
+ * The Presets go out whole, phrase included, and that is deliberate (issue
+ * #48). The phrase is friction, not a secret: it sits in plain text in
+ * `Core/Presets.md`, which the user owns, and the Focus settings in the app
+ * tab edit it. What must not happen is a run carrying it, so that no
+ * extension or pushed event ever holds the answer to its own challenge; that
+ * is `publicRun`'s job. This reply goes only to the client that asked.
+ */
 export function dungeonOverview(context: DungeonContext): DungeonOverview {
   return { ...dungeonState(context), presets: loadPresets(context) };
 }
@@ -218,8 +267,24 @@ export interface StartInput {
  * Starts a run. The Realm and the rules are fixed here, so switching Realm
  * Tab mid-run cannot loosen them, and the end time is fixed here, so only an
  * explicit +5m or shortening ever moves it.
+ *
+ * A run that has ended but whose Session is not on disk yet is written first:
+ * replacing it would lose that Session. If it still cannot be written, the
+ * new run is refused and the old one stays for the tick to retry.
  */
-export function startDungeon(context: DungeonContext, input: StartInput): DungeonState {
+export async function startDungeon(context: DungeonContext, input: StartInput): Promise<DungeonState> {
+  const stored = readRun(context);
+  if (stored?.endedAt !== undefined) {
+    try {
+      await flush(context, stored);
+    } catch {
+      throw new OperationError(
+        "session_unwritten",
+        "The last Session could not be written to the vault yet. Try again in a moment.",
+        409,
+      );
+    }
+  }
   if (activeRun(context)) {
     throw new OperationError("dungeon_running", "A Dungeon is already running", 409);
   }
@@ -261,6 +326,8 @@ export function startDungeon(context: DungeonContext, input: StartInput): Dungeo
     clearSlot(context, "last");
     writeSlot(context, "run", run);
   })();
+  // A clock reading taken before this run began is no baseline for it.
+  clockSamples.delete(context.database);
   return announce(context);
 }
 
@@ -298,12 +365,19 @@ export function resumeDungeon(context: DungeonContext): DungeonState {
   return announce(context);
 }
 
-/** Moves the end time later. Free: staying longer should cost nothing. */
+/**
+ * Moves the end time later. Free: staying longer should cost nothing. The
+ * whole run, start to end, stays within `MAX_MINUTES`, so +5m pressed over
+ * and over cannot turn a Dungeon into a day.
+ */
 export function extendDungeon(context: DungeonContext, minutes = STEP_MINUTES): DungeonState {
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_MINUTES) {
     throw new OperationError("invalid_duration", "Extend by a positive whole number of minutes");
   }
   const run = requireRun(context);
+  if (run.endsAt + minutes * 60_000 - run.startedAt > MAX_MINUTES * 60_000) {
+    throw new OperationError("invalid_duration", `A Dungeon runs for at most ${MAX_MINUTES} minutes`);
+  }
   const now = clock(context);
   writeSlot(context, "run", { ...run, endsAt: run.endsAt + minutes * 60_000, seenAt: now } satisfies StoredRun);
   return announce(context);
@@ -538,14 +612,32 @@ async function finish(
   return flush(context, ended);
 }
 
-/** Writes an ended run's Session, then moves it from `run` to `last`. */
-async function flush(context: DungeonContext, ended: StoredRun): Promise<SessionRecord> {
+/**
+ * Writes an ended run's Session, then moves it from `run` to `last`. One
+ * write runs at a time: a caller that arrives while one is in flight gets
+ * that write's result instead of starting a second.
+ */
+function flush(context: DungeonContext, ended: StoredRun): Promise<SessionRecord> {
+  const inFlight = sessionWrites.get(context.database);
+  if (inFlight) return inFlight;
+  const write = writeSession(context, ended).finally(() => sessionWrites.delete(context.database));
+  sessionWrites.set(context.database, write);
+  return write;
+}
+
+async function writeSession(context: DungeonContext, ended: StoredRun): Promise<SessionRecord> {
   const record = toRecord(ended);
   const written = await appendSession(context.vault, record);
   await reindexNote(context.database, context.vault, record.path);
   context.database.transaction(() => {
-    clearSlot(context, "run");
-    writeSlot(context, "last", record);
+    // Only this run is cleared. Whatever replaced it in the slot meanwhile is
+    // a run in progress, and deleting it would end it with no Session and
+    // lift every browser's blocking mid-run.
+    const cleared = context.database.run(
+      "DELETE FROM dungeon WHERE slot = 'run' AND json_extract(state_json, '$.id') = ?",
+      [ended.id],
+    );
+    if (cleared.changes > 0) writeSlot(context, "last", record);
   })();
   if (written) {
     context.onChange?.([record.path]);
@@ -558,32 +650,104 @@ async function flush(context: DungeonContext, ended: StoredRun): Promise<Session
 // -------------------------------------------------------------- the clock
 
 /**
+ * How far the wall clock was set since the last tick, or 0. The wall clock
+ * moving further than the monotonic clock did is someone (or NTP) setting
+ * it, not time passing. Every tick takes a reading, idle or not, so a jump
+ * made between runs is not charged to the next one.
+ */
+function wallClockJump(context: DungeonContext, now: number): number {
+  if (!context.monotonic) return 0;
+  const mono = context.monotonic();
+  const previous = clockSamples.get(context.database);
+  clockSamples.set(context.database, { wall: now, mono });
+  if (!previous) return 0;
+  const jump = now - previous.wall - (mono - previous.mono);
+  return Math.abs(jump) > CLOCK_JUMP_MS ? jump : 0;
+}
+
+/**
+ * The run with every wall-clock time on it moved by `by`, so a clock set
+ * forward or back leaves the run exactly as long, and as far along, as it
+ * was. The moved end time goes to every browser, which compare it with
+ * their own, equally moved, clocks.
+ */
+function shiftRun(run: StoredRun, by: number): StoredRun {
+  return {
+    ...run,
+    startedAt: run.startedAt + by,
+    endsAt: run.endsAt + by,
+    pausedAt: run.pausedAt === undefined ? undefined : run.pausedAt + by,
+    seenAt: run.seenAt + by,
+    passes: run.passes.map((pass) => ({ ...pass, until: pass.until + by })),
+  };
+}
+
+/**
+ * The run with the stretch since it was last seen taken off its focus time.
+ * Nobody can vouch for time the Service did not see — a sleep, a frozen
+ * process, a restart — so it counts as paused. A run already paused has that
+ * stretch inside its open pause, and loses it there.
+ */
+function discountUnseen(run: StoredRun, now: number): StoredRun {
+  if (run.status === "paused") return run;
+  return { ...run, pausedMs: run.pausedMs + Math.max(0, now - run.seenAt) };
+}
+
+/** The last moment a run was seen alive, within its own start and end. */
+function lastSeenAt(run: StoredRun): number {
+  return Math.min(run.endsAt, Math.max(run.seenAt, run.startedAt));
+}
+
+/**
  * One beat of the Service clock. Ends a run whose end time has passed —
  * exactly at that end time, however late the tick — keeps the heartbeat a
  * restart reads fresh, and retries a Session write that failed.
  *
+ * Time the clock did not beat through is not focus (issue #48). A wall clock
+ * set forward or back moves the whole run with it. A heartbeat older than
+ * `SUSPENSION_MS` means the machine slept: inside the run, the gap comes off
+ * focus time; past its end, the run is closed where it was last seen, as
+ * `abandoned`, the way a restart closes one. Where the monotonic clock stops
+ * during sleep (macOS, Linux), a sleep reads as a clock jump instead, and the
+ * run carries on with the time it had left. Either way, no run ends
+ * `completed` on time nobody saw.
+ *
  * Returns the record when this tick ended a run.
  */
 export async function tickDungeon(context: DungeonContext): Promise<SessionRecord | undefined> {
+  const now = clock(context);
+  const jump = wallClockJump(context, now);
   const stored = readRun(context);
   if (!stored) return undefined;
-  const now = clock(context);
   if (stored.endedAt !== undefined) {
     // finish() is mid-write, or its write failed. Only an old ending is
-    // retried, so a tick never races the write it would duplicate.
+    // retried, and never while a write is in flight, so a tick never races
+    // the write it would duplicate.
+    if (sessionWrites.has(context.database)) return undefined;
     if (now - stored.seenAt >= FLUSH_RETRY_MS) return flush(context, stored);
     return undefined;
   }
-  if (now >= stored.endsAt) return finish(context, stored, "completed", stored.endsAt);
-  const passes = openPasses(stored, now);
-  if (passes.length < stored.passes.length) {
-    // A pass ran out. Taking it back here, on the Service clock, and pushing
-    // the rules is what brings the challenge back in every browser at once.
-    writeSlot(context, "run", { ...stored, passes, seenAt: now });
+  let run = jump === 0 ? stored : shiftRun(stored, jump);
+  let moved = jump !== 0;
+  if (now - run.seenAt > SUSPENSION_MS) {
+    if (now >= run.endsAt) return finish(context, run, "abandoned", lastSeenAt(run));
+    run = discountUnseen(run, now);
+    moved = true;
+  }
+  if (now >= run.endsAt) {
+    // A run that sat paused until its time ran out was not completed.
+    return finish(context, run, run.status === "paused" ? "paused" : "completed", run.endsAt);
+  }
+  const passes = openPasses(run, now);
+  if (moved || passes.length < run.passes.length) {
+    // A pass ran out, or the run's times moved. Pushing the rules from here,
+    // on the Service clock, is what brings a challenge back, or keeps a
+    // browser from lifting its blocks at a stale end time, everywhere at once.
+    writeSlot(context, "run", { ...run, passes, seenAt: now });
     announce(context);
     return undefined;
   }
-  if (now - stored.seenAt >= HEARTBEAT_MS) writeSlot(context, "run", { ...stored, seenAt: now });
+  if (now - run.seenAt >= HEARTBEAT_MS) writeSlot(context, "run", { ...run, seenAt: now });
   return undefined;
 }
 
@@ -596,7 +760,8 @@ export function recordHeartbeat(context: DungeonContext): void {
 /**
  * Brings a run through a Service restart. A run whose end time has not
  * passed is resumed as it was, paused or not: its end time is fixed, so the
- * clock simply carries on. One whose end time passed while the Service was
+ * clock simply carries on, but the downtime is not counted as focus. One
+ * whose end time passed while the Service was
  * down is closed with what was recorded — it ends at the last moment the
  * Service saw it alive, because crediting the downtime as focus would make
  * the Session claim work nobody can vouch for. A run that ended but whose
@@ -613,12 +778,11 @@ export async function recoverDungeon(
   }
   const now = clock(context);
   if (now < stored.endsAt) {
-    writeSlot(context, "run", { ...stored, passes: openPasses(stored, now), seenAt: now });
+    writeSlot(context, "run", { ...discountUnseen(stored, now), passes: openPasses(stored, now), seenAt: now });
     announce(context);
     return "resumed";
   }
-  const at = Math.min(stored.endsAt, Math.max(stored.seenAt, stored.startedAt));
-  await finish(context, stored, "recovered", at);
+  await finish(context, stored, "recovered", lastSeenAt(stored));
   return "closed";
 }
 

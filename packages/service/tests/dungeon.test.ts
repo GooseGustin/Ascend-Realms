@@ -17,7 +17,14 @@ import {
   handleMessage,
   type ProtocolContext,
 } from "../src/protocol.js";
-import { appendSession, recoverDungeon, renderSession, tickDungeon } from "../src/dungeon.js";
+import {
+  appendSession,
+  type DungeonContext,
+  MAX_MINUTES,
+  recoverDungeon,
+  renderSession,
+  tickDungeon,
+} from "../src/dungeon.js";
 import { handleRequest } from "../src/api.js";
 import { createAuthState } from "../src/auth.js";
 
@@ -35,6 +42,8 @@ let vault: string;
 let database: Database;
 let context: ProtocolContext;
 let clock: number;
+/** The fake monotonic clock: it moves with `clock` except when a test sets the wall clock. */
+let mono: number;
 let commandId = 0;
 
 /** 14:32 local time on a fixed day, so the Session heading is predictable in any time zone. */
@@ -78,6 +87,7 @@ beforeEach(async () => {
   await migrateDatabase(database, SCHEMA_DIR);
   await rebuildIndex(database, vault);
   clock = START;
+  mono = 0;
   context = protocolContext();
 });
 
@@ -111,6 +121,29 @@ async function failure(type: string, payload: Record<string, unknown> = {}): Pro
 
 function advance(minutes: number): void {
   clock += minutes * MINUTE;
+  mono += minutes * MINUTE;
+}
+
+/** How often `beat` ticks: well inside the gap that reads as a suspension. */
+const BEAT_MS = 30_000;
+
+/** The Dungeon as the Service's one-second clock sees it, with the monotonic source. */
+function ticking(): DungeonContext {
+  return { ...dungeonContext(context), monotonic: () => mono };
+}
+
+/**
+ * Lets time pass the way it does in a Service that is awake: the clock ticks
+ * every few seconds. Returns the record of a run a tick ended, if any did.
+ */
+async function beat(minutes: number): Promise<SessionRecord | undefined> {
+  let ended: SessionRecord | undefined;
+  for (let elapsed = 0; elapsed < minutes * MINUTE; elapsed += BEAT_MS) {
+    clock += BEAT_MS;
+    mono += BEAT_MS;
+    ended = (await tickDungeon(ticking())) ?? ended;
+  }
+  return ended;
 }
 
 async function dayFile(): Promise<string> {
@@ -285,9 +318,8 @@ describe("the Service clock", () => {
     await ok("dungeon.pause");
     advance(4);
     await ok("dungeon.resume");
-    // The tick lands late; the run still ends at its fixed end time.
-    advance(37);
-    const ended = await tickDungeon(dungeonContext(context));
+    // The clock beats on past the end; the run ends at its fixed end time.
+    const ended = await beat(37);
     expect(ended).toMatchObject({
       reason: "completed",
       endedAt: START + 50 * MINUTE,
@@ -322,26 +354,28 @@ describe("the Service clock", () => {
     await ok("dungeon.start", { realm: "Core", minutes: 30 });
     advance(20);
     await ok("dungeon.pause");
-    advance(15);
-    const ended = await tickDungeon(dungeonContext(context));
-    expect(ended).toMatchObject({ focusMinutes: 20, interruptions: 1, endedAt: START + 30 * MINUTE });
+    const ended = await beat(15);
+    // Running out while paused is not a completed run.
+    expect(ended).toMatchObject({
+      reason: "paused",
+      focusMinutes: 20,
+      interruptions: 1,
+      endedAt: START + 30 * MINUTE,
+    });
   });
 
   test("a tick before the end time changes nothing", async () => {
     await ok("dungeon.start", { realm: "Core", minutes: 30 });
-    advance(29);
-    expect(await tickDungeon(dungeonContext(context))).toBeUndefined();
+    expect(await beat(29)).toBeUndefined();
     expect((await ok("dungeon.state")).run?.status).toBe("running");
   });
 
   test("a second run the same day is appended below the first", async () => {
     await ok("dungeon.start", { realm: "Core", minutes: 10 });
-    advance(10);
-    await tickDungeon(dungeonContext(context));
+    await beat(10);
     advance(5);
     await ok("dungeon.start", { realm: "Coding", preset: "Deep", minutes: 10 });
-    advance(10);
-    await tickDungeon(dungeonContext(context));
+    await beat(10);
     const content = await dayFile();
     expect(content.match(/^## Session/gm)).toHaveLength(2);
     expect(content.indexOf("14:32–14:42 (Core)")).toBeLessThan(content.indexOf("14:47–14:57 (Coding · Deep)"));
@@ -385,11 +419,158 @@ describe("a Service restart", () => {
 
   test("never appends the same Session twice", async () => {
     await ok("dungeon.start", { realm: "Core", minutes: 10 });
-    advance(10);
-    const ended = (await tickDungeon(dungeonContext(context))) as SessionRecord;
+    const ended = (await beat(10)) as SessionRecord;
     // Replaying the write, as a crash between the append and clearing the run would.
     expect(await appendSession(vault, ended)).toBe(false);
     expect((await dayFile()).match(/^## Session/gm)).toHaveLength(1);
+  });
+});
+
+// Issue #48: an ended run whose Session is not yet on disk, and time the
+// Service did not see pass.
+describe("an ended run whose Session is not written yet", () => {
+  /** Makes the day file unwritable by putting a folder where it belongs. */
+  async function blockDayFile(): Promise<void> {
+    await mkdir(path.join(vault, DAY_FILE), { recursive: true });
+  }
+
+  async function unblockDayFile(): Promise<void> {
+    await rm(path.join(vault, DAY_FILE), { recursive: true, force: true });
+  }
+
+  test("is written before another run starts", async () => {
+    await ok("dungeon.start", { realm: "Core", minutes: 30 });
+    advance(10);
+    await blockDayFile();
+    // The run ends, but its Session cannot be written.
+    expect((await send("dungeon.end")).kind).toBe("error");
+    await unblockDayFile();
+
+    const state = await ok("dungeon.start", { realm: "Coding", minutes: 25 });
+    expect(state.run?.realm).toBe("Coding");
+    expect(await dayFile()).toContain("## Session — 14:32–14:42 (Core)");
+  });
+
+  test("refuses a new run while the Session still cannot be written, and keeps the old one", async () => {
+    await ok("dungeon.start", { realm: "Core", minutes: 30 });
+    advance(10);
+    await blockDayFile();
+    await send("dungeon.end");
+    expect(await failure("dungeon.start", { realm: "Coding", minutes: 25 })).toBe("session_unwritten");
+
+    await unblockDayFile();
+    advance(1);
+    await tickDungeon(dungeonContext(context));
+    expect(await dayFile()).toContain("## Session — 14:32–14:42 (Core)");
+  });
+
+  test("a write still in flight never clears the run started after it", async () => {
+    const events = createEventLog(200);
+    context = protocolContext(events);
+    await ok("dungeon.start", { realm: "Core", minutes: 10 });
+    await beat(9.5);
+    clock += BEAT_MS;
+    mono += BEAT_MS;
+    // The tick that ends the run is still writing when the next run starts.
+    const ending = tickDungeon(ticking());
+    const started = ok("dungeon.start", { realm: "Coding", minutes: 25 });
+    await Promise.all([ending, started]);
+
+    const state = await ok("dungeon.state");
+    expect(state.run?.realm).toBe("Coding");
+    expect(state.last).toBeUndefined();
+    const rules = events.buffer.filter((event) => event.type === "blocking.rules");
+    expect((rules.at(-1)?.payload as { dungeon?: { realm: string } }).dungeon?.realm).toBe("Coding");
+    expect(await dayFile()).toContain("(Core)");
+  });
+
+  test("is written once, however many retries overlap", async () => {
+    const events = createEventLog(200);
+    context = protocolContext(events);
+    await ok("dungeon.start", { realm: "Core", minutes: 30 });
+    advance(10);
+    await blockDayFile();
+    await send("dungeon.end");
+    await unblockDayFile();
+    advance(1);
+    // Two retries at once, as a write slower than the retry interval allows.
+    const dungeon = dungeonContext(context);
+    await Promise.all([tickDungeon(dungeon), tickDungeon(dungeon)]);
+    expect((await dayFile()).match(/^## Session/gm)).toHaveLength(1);
+    expect(events.buffer.filter((event) => event.type === "session.written")).toHaveLength(1);
+  });
+});
+
+describe("time the Service did not see pass", () => {
+  test("a sleep past the end closes the run at the last moment it was seen, not as completed", async () => {
+    await ok("dungeon.start", { realm: "Coding", preset: "Deep", minutes: 60 });
+    await beat(10);
+    // The laptop sleeps three hours; both clocks moved, but no tick ran.
+    advance(180);
+    const ended = await tickDungeon(ticking());
+    expect(ended).toMatchObject({ reason: "abandoned", focusMinutes: 10, endedAt: START + 10 * MINUTE });
+    expect((await ok("dungeon.state")).run).toBeUndefined();
+  });
+
+  test("a sleep inside the run keeps it going but does not count the sleep as focus", async () => {
+    await ok("dungeon.start", { realm: "Core", minutes: 60 });
+    await beat(10);
+    advance(20);
+    expect(await tickDungeon(ticking())).toBeUndefined();
+    const state = await ok("dungeon.state");
+    expect(state.run).toMatchObject({ status: "running", endsAt: START + 60 * MINUTE });
+
+    const ended = await beat(30);
+    expect(ended).toMatchObject({ reason: "completed", focusMinutes: 40 });
+  });
+
+  test("a wall clock set forward does not end the run", async () => {
+    const events = createEventLog(200);
+    context = protocolContext(events);
+    await ok("dungeon.start", { realm: "Coding", preset: "Deep", minutes: 60 });
+    await beat(10);
+    // Someone sets the clock two hours ahead; only a second really passed.
+    clock += 120 * MINUTE + 1_000;
+    mono += 1_000;
+    expect(await tickDungeon(ticking())).toBeUndefined();
+
+    const state = await ok("dungeon.state");
+    expect(state.run).toMatchObject({ status: "running", endsAt: START + 180 * MINUTE });
+    // Every browser hears the moved end time, so none drops its rules.
+    const rules = events.buffer.filter((event) => event.type === "blocking.rules").at(-1);
+    expect((rules?.payload as { dungeon?: { endsAt: number } }).dungeon?.endsAt).toBe(START + 180 * MINUTE);
+
+    const ended = await beat(50);
+    expect(ended).toMatchObject({ reason: "completed", focusMinutes: 60 });
+  });
+
+  test("a wall clock set back does not lengthen the run", async () => {
+    await ok("dungeon.start", { realm: "Core", minutes: 60 });
+    await beat(10);
+    clock -= 30 * MINUTE;
+    mono += 1_000;
+    clock += 1_000;
+    await tickDungeon(ticking());
+    expect((await ok("dungeon.state")).run?.endsAt).toBe(START + 30 * MINUTE);
+  });
+
+  test("a restart before the end does not count the downtime as focus", async () => {
+    await ok("dungeon.start", { realm: "Core", minutes: 50 });
+    await beat(10);
+    // The Service is down for five minutes.
+    advance(5);
+    context = protocolContext();
+    expect(await recoverDungeon(dungeonContext(context))).toBe("resumed");
+    const ended = await beat(35);
+    expect(ended).toMatchObject({ reason: "completed", focusMinutes: 45 });
+  });
+});
+
+describe("the length of a run", () => {
+  test("+5m cannot take a run past the longest a Dungeon may last", async () => {
+    await ok("dungeon.start", { realm: "Core", minutes: MAX_MINUTES - 5 });
+    expect((await ok("dungeon.extend", { minutes: 5 })).run?.endsAt).toBe(START + MAX_MINUTES * MINUTE);
+    expect(await failure("dungeon.extend", { minutes: 5 })).toBe("invalid_duration");
   });
 });
 
