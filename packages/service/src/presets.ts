@@ -40,6 +40,21 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+/**
+ * A host list as the file holds it, read through `normaliseHost`, the one
+ * normaliser (issue #49): a hand-edited `YouTube.com/` or `www.reddit.com` is
+ * shown in the form a Dungeon enforces. An entry that is no hostname is
+ * dropped, as the rule compiler would drop it.
+ */
+function hostList(value: unknown): string[] {
+  const hosts: string[] = [];
+  for (const item of stringList(value)) {
+    const host = normaliseHost(item);
+    if (host !== undefined && !hosts.includes(host)) hosts.push(host);
+  }
+  return hosts;
+}
+
 function entryName(entry: unknown): string {
   if (typeof entry !== "object" || entry === null) return "";
   const name = (entry as Entry).name;
@@ -55,10 +70,10 @@ function toPreset(entry: unknown): Preset | undefined {
   const minutes = record["suggested-duration-minutes"];
   return {
     name,
-    allowlist: stringList(record.allowlist),
-    blocklist: stringList(record.blocklist),
-    hard: stringList(record.hard),
-    soft: stringList(record.soft),
+    allowlist: hostList(record.allowlist),
+    blocklist: hostList(record.blocklist),
+    hard: hostList(record.hard),
+    soft: hostList(record.soft),
     phrase,
     suggestedMinutes:
       typeof minutes === "number" && Number.isInteger(minutes) && minutes > 0 ? minutes : undefined,

@@ -200,6 +200,25 @@ describe("the round trip to Core/Presets.md", () => {
     expect((await ok("preset.list")).map((preset) => preset.name)).toEqual(["Deep", "Obsidian", "Reading"]);
   });
 
+  test("a hand-edited host is read in the one form a Dungeon enforces", async () => {
+    const text = await file();
+    await writeFile(
+      path.join(vault, PRESETS_PATH),
+      text.replace(
+        /\n---\n/,
+        '\n  - name: Messy\n    allowlist: ["https://www.GitHub.com/me"]\n    blocklist: [YouTube.com/, www.reddit.com, "not a site"]\n    soft: [WWW.Reddit.com]\n---\n',
+      ),
+      "utf8",
+    );
+    await scanVault(database, vault);
+    const messy = (await ok("preset.list")).find((preset) => preset.name === "Messy")!;
+    expect(messy.allowlist).toEqual(["github.com"]);
+    expect(presetBlocks(messy)).toEqual([
+      { host: "reddit.com", kind: "soft" },
+      { host: "youtube.com", kind: "hard" },
+    ]);
+  });
+
   test("a write the index has not caught up with is not overwritten", async () => {
     const text = await file();
     await writeFile(
@@ -422,7 +441,7 @@ describe("the frontmatter writer", () => {
 
 describe("hostnames", () => {
   test("are normalised from what a user pastes", () => {
-    expect(normaliseHost(" https://WWW.Reddit.com/r/all?x=1 ")).toBe("www.reddit.com");
+    expect(normaliseHost(" https://WWW.Reddit.com/r/all?x=1 ")).toBe("reddit.com");
     expect(normaliseHost("localhost:5173")).toBe("localhost");
     expect(normaliseHost("x.com.")).toBe("x.com");
     expect(normaliseHost("not a site")).toBeUndefined();

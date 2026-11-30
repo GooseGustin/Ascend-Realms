@@ -43,7 +43,10 @@ function fakeBrowser() {
   const errors: string[] = [];
   /** The fault the connection would be carrying in its heartbeats, if any. */
   const faultsRaised: string[] = [];
-  const closed: string[][] = [];
+  /** The URLs of the tabs open in this browser. */
+  let tabs: string[] = [];
+  /** The tabs reloaded, one list per rule change that reloaded any. */
+  const reloaded: string[][] = [];
   let updates = 0;
   /** Which runs the Service still counts attempts for. */
   const liveRuns = new Set<string>();
@@ -76,7 +79,10 @@ function fakeBrowser() {
       clearFault: () => {
         faultsRaised.length = 0;
       },
-      passesClosed: (hosts) => closed.push(hosts),
+      reloadShut: (shut) => {
+        const hit = tabs.filter((url) => shut(url));
+        if (hit.length > 0) reloaded.push(hit);
+      },
     });
 
   return {
@@ -88,7 +94,10 @@ function fakeBrowser() {
     errors,
     faultsRaised,
     faults: () => [...faultsRaised],
-    closed,
+    reloaded,
+    setTabs: (urls: string[]) => {
+      tabs = urls;
+    },
     updates: () => updates,
     setNow: (value: number) => {
       now = value;
@@ -252,6 +261,31 @@ describe("blocked attempts", () => {
   });
 });
 
+describe("tabs already open", () => {
+  test("a run starting reloads the tabs on the sites it blocks, so an open page cannot outlast the start", async () => {
+    const browser = fakeBrowser();
+    browser.setTabs(["https://www.youtube.com/watch?v=1", "https://github.com/", "https://m.facebook.com/"]);
+    await browser.wake().receive(rulesFor("run-1", ["youtube.com", "facebook.com"]));
+    expect(browser.reloaded).toEqual([["https://www.youtube.com/watch?v=1", "https://m.facebook.com/"]]);
+  });
+
+  test("a rule change mid-run reloads only the tabs it newly blocks", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(rulesFor("run-1", ["youtube.com"]));
+    browser.setTabs(["https://youtube.com/", "https://x.com/home"]);
+    await browser.wake().receive(rulesFor("run-1", ["youtube.com", "x.com"]));
+    expect(browser.reloaded).toEqual([["https://x.com/home"]]);
+  });
+
+  test("rules already applied reload nothing on a worker wake", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(rulesFor("run-1", ["youtube.com"]));
+    browser.setTabs(["https://youtube.com/"]);
+    await browser.wake().reconcile();
+    expect(browser.reloaded).toEqual([]);
+  });
+});
+
 describe("Soft Block passes", () => {
   const PASS_ENDS = NOW + 10 * 60_000;
   const passed = () => rulesFor("run-1", [], ENDS, ["reddit.com"], [{ host: "reddit.com", until: PASS_ENDS }]);
@@ -270,30 +304,35 @@ describe("Soft Block passes", () => {
   test("close at their time with no Service, and reload the tabs on the site", async () => {
     const browser = fakeBrowser();
     await browser.wake().receive(passed());
+    browser.setTabs(["https://www.reddit.com/r/all", "https://github.com/"]);
     browser.setNow(PASS_ENDS + 1_000);
     await browser.wake().reconcile();
     expect(opened(browser.dynamic())).toBe(false);
     expect(challenged(browser.dynamic())).toBe(true);
-    expect(browser.closed).toEqual([["reddit.com"]]);
+    expect(browser.reloaded).toEqual([["https://www.reddit.com/r/all"]]);
     expect(browser.expiries.at(-1)).toBe(ENDS);
   });
 
   test("close when the Service takes them back, in every browser it pushes to", async () => {
     const chrome = fakeBrowser();
     const edge = fakeBrowser();
-    for (const browser of [chrome, edge]) await browser.wake().receive(passed());
+    for (const browser of [chrome, edge]) {
+      await browser.wake().receive(passed());
+      browser.setTabs(["https://www.reddit.com/r/all"]);
+    }
     for (const browser of [chrome, edge]) {
       await browser.wake().receive(rulesFor("run-1", [], ENDS, ["reddit.com"]));
       expect(challenged(browser.dynamic())).toBe(true);
-      expect(browser.closed).toEqual([["reddit.com"]]);
+      expect(browser.reloaded).toEqual([["https://www.reddit.com/r/all"]]);
     }
   });
 
   test("ending with the run reloads nothing: the site is simply open", async () => {
     const browser = fakeBrowser();
     await browser.wake().receive(passed());
+    browser.setTabs(["https://www.reddit.com/r/all"]);
     await browser.wake().receive({ dungeon: undefined });
     expect(browser.dynamic()).toEqual([]);
-    expect(browser.closed).toEqual([]);
+    expect(browser.reloaded).toEqual([]);
   });
 });

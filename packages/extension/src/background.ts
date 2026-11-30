@@ -10,7 +10,7 @@ import { detectBrowser } from "./browser.js";
 import { createConnection } from "./connection.js";
 import { createEnforcer, emptyStore, type EnforcerStore } from "./enforcer.js";
 import { showNotice } from "./notices.js";
-import { challengeFor, onHosts, requestPass } from "./passes.js";
+import { challengeFor, requestPass } from "./passes.js";
 import { BLOCKED_MESSAGE, BLOCKED_PAGE, CHALLENGE_MESSAGE, CHALLENGE_PAGE, PASS_MESSAGE } from "./rules.js";
 
 /**
@@ -114,13 +114,14 @@ const enforcer = createEnforcer({
     if (at === undefined) void chrome.alarms.clear(EXPIRY_ALARM);
     else void chrome.alarms.create(EXPIRY_ALARM, { when: at + 1_000 });
   },
-  // A tab left open on a site whose pass closed would outlast its ten
-  // minutes; reloading it sends the page load through the challenge again.
-  passesClosed: (hosts) => {
+  // A tab left open on a site the new rules shut would keep playing: a run
+  // starting with it open, or a pass closing. Reloading it sends the page
+  // load through the blocked page or the challenge.
+  reloadShut: (shut) => {
     void chrome.tabs.query({}).then(
       (tabs) => {
         for (const tab of tabs) {
-          if (tab.id !== undefined && onHosts(tab.url, hosts)) void chrome.tabs.reload(tab.id).catch(() => undefined);
+          if (tab.id !== undefined && shut(tab.url)) void chrome.tabs.reload(tab.id).catch(() => undefined);
         }
       },
       () => undefined,

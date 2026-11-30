@@ -31,7 +31,9 @@ the extension.
 
 `requestDomains` also matches subdomains, so a Hard Block on `google.com` covers
 `mail.google.com`. "Allowed now" is compiled as allow rules that outrank the run's blocks, so an
-allowlisted `docs.google.com` still loads. If Chrome refuses the rules, the extension reports the
+allowlisted `docs.google.com` still loads. When the rules change, including when a run starts,
+the worker reloads every tab that was open and is now blocked. DNR acts only on new page loads,
+so without the reload a YouTube tab open at the start would play for the whole run. If Chrome refuses the rules, the extension reports the
 `dnr:dynamic` fault in every heartbeat until an update succeeds, and the Service records it as a
 Protection Gap (see "Protection Gaps" below).
 
@@ -56,11 +58,35 @@ phrase gets a button and no field. The load counts as a blocked attempt, as on `
    if the Service went away.
 5. When a pass closes while its challenge stays, the worker reloads every tab on that site, so
    the challenge meets it again. Without that, a page left open would outlast its ten minutes.
+   This is the same reload as at a run's start (`newlyShut` in `src/rules.ts`).
 
 Rule priorities, highest first: Always-Blocked List 300, allowed now 200, Hard 100, an open pass
 75, Soft 50. Because `requestDomains` matches subdomains, the order has to hold both ways. A pass
 on `google.com` must not reopen a Hard `mail.google.com`, and a Soft `m.youtube.com` must not
 soften a Hard `youtube.com`.
+
+Priority settles only two tiers that name the very same host (issue #49). Between a parent and
+its subdomain, the most specific entry decides. The resolver in `@ascend/shared` settles this, and
+the compiler enforces it. Every rule except the Always-Blocked List's lists the hosts beneath it
+that another tier names in `excludedRequestDomains`. So an allowed `google.com` leaves a Hard
+`news.google.com` blocked. A Soft Block whose nearest listed parent is Hard, or that sits under an
+always-blocked site, is resolved as Hard, because the phrase could never open it.
+
+Every host goes through `normaliseHost`, the only normaliser. It drops a scheme, path, port,
+trailing dot and leading `www.`, so a pasted `https://www.reddit.com/r/all` blocks `reddit.com`.
+The resolver, the compiler, passes and the Preset reader all use it.
+
+### Manual checks DNR needs a browser for
+
+Run these in Chrome and in Edge during a Dungeon that Hard-blocks `youtube.com`:
+
+- A trailing-dot host: open `https://youtube.com./`. It should reach the blocked page.
+- An IP literal: add a blocked IP address (for example a LAN device) to a Preset, then open
+  `http://<ip>/`. Hostname rules do not cover a site reached by its IP, so note what happens.
+- A PWA or service-worker page: install YouTube as an app, or open it after a visit has cached
+  it. Then start a run and open it. It should reach the blocked page, not a cached copy.
+- A tab open at the start: leave a video playing and start a run. The tab should reload into the
+  blocked page.
 
 The worker-side logic is in `src/passes.ts`. The page is `src/challenge.ts`. Both run under
 `bun test`. After a pass the tab opens the site's front page, because a DNR `extensionPath`

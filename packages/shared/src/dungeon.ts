@@ -100,13 +100,27 @@ export interface DungeonOverview extends DungeonState {
   presets: Preset[];
 }
 
-function hostList(values: string[]): string[] {
+/**
+ * Hostnames normalised the one way (`normaliseHost`), each once, sorted. An
+ * entry that is not a hostname is dropped: the compiler would drop it anyway,
+ * and the launcher must not show a site the browser never blocks.
+ */
+function hostList(values: readonly string[]): string[] {
   const seen = new Set<string>();
   for (const value of values) {
-    const host = value.trim().toLowerCase();
-    if (host) seen.add(host);
+    const host = normaliseHost(value);
+    if (host !== undefined) seen.add(host);
   }
   return [...seen].sort();
+}
+
+/**
+ * Whether a rule on `parent` reaches `host`: the host itself or any subdomain
+ * of it, the way a DNR `requestDomains` entry matches. Both sides are
+ * normalised hostnames.
+ */
+export function coversHost(parent: string, host: string): boolean {
+  return host === parent || host.endsWith(`.${parent}`);
 }
 
 /**
@@ -119,6 +133,15 @@ function hostList(values: string[]): string[] {
  * unclassified distraction should fail closed, and a user who wants a way
  * through can list it under `soft`. An entry listed as both is Hard, for the
  * same reason. With no Preset, only the Always-Blocked List applies.
+ *
+ * Subdomain overlaps are settled here, once (issue #49). The most specific
+ * entry decides a host, so an allowed `google.com` never reopens a blocked
+ * `news.google.com`; the compiler enforces that with excluded domains, and
+ * priority only settles two tiers naming the very same host. Two overlaps
+ * are settled in the lists themselves. An allowlist entry at or under an
+ * always-blocked site is dropped, since nothing reopens one. A Soft Block whose
+ * nearest listed parent is Hard, or that sits under an always-blocked site,
+ * becomes Hard: the phrase could never open it, so calling it Soft would lie.
  */
 export function resolveEffectiveRules(
   realmAllowlist: string[],
@@ -126,19 +149,36 @@ export function resolveEffectiveRules(
   alwaysBlocked: string[] = [],
 ): EffectiveRules {
   const always = hostList(alwaysBlocked);
-  const alwaysSet = new Set(always);
   if (!preset) return { alwaysBlocked: always, allowlist: [], hard: [], soft: [] };
 
-  const allowlist = hostList([...realmAllowlist, ...preset.allowlist]).filter(
-    (host) => !alwaysSet.has(host),
-  );
+  const underAlways = (host: string) => always.some((parent) => coversHost(parent, host));
+  const allowlist = hostList([...realmAllowlist, ...preset.allowlist]).filter((host) => !underAlways(host));
   const allowed = new Set([...allowlist, ...always]);
+  const blocks = presetBlocks(preset).filter((block) => !allowed.has(block.host));
+
+  // Every listed host and what it says, so a Soft Block can find the nearest
+  // entry above it. Shorter hosts first: a Soft parent turned Hard has to be
+  // settled before its own Soft subdomains look at it.
+  const verdict = new Map<string, "allow" | "hard" | "soft">();
+  for (const host of allowlist) verdict.set(host, "allow");
+  for (const block of blocks) verdict.set(block.host, block.kind);
+  const nearestParent = (host: string): "allow" | "hard" | "soft" | undefined => {
+    for (let dot = host.indexOf("."); dot !== -1; dot = host.indexOf(".", dot + 1)) {
+      const found = verdict.get(host.slice(dot + 1));
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const byLength = [...blocks].sort((a, b) => a.host.split(".").length - b.host.split(".").length);
+  for (const block of byLength) {
+    if (block.kind === "soft" && (underAlways(block.host) || nearestParent(block.host) === "hard")) {
+      verdict.set(block.host, "hard");
+    }
+  }
+
   const hard: string[] = [];
   const soft: string[] = [];
-  for (const block of presetBlocks(preset)) {
-    if (allowed.has(block.host)) continue;
-    (block.kind === "soft" ? soft : hard).push(block.host);
-  }
+  for (const block of blocks) (verdict.get(block.host) === "soft" ? soft : hard).push(block.host);
   return { alwaysBlocked: always, allowlist, hard, soft };
 }
 
@@ -168,9 +208,14 @@ export function presetBlocks(preset: Pick<Preset, "blocklist" | "hard" | "soft">
 
 /**
  * A hostname as a Preset stores it, from whatever the user typed: trimmed,
- * lower-cased, with any scheme, path, query or port dropped, so pasting
- * `https://www.reddit.com/r/all` gives `www.reddit.com`. Returns `undefined`
- * when what is left is not a hostname. A Domain is a website here, always.
+ * lower-cased, with any scheme, path, query, port or trailing dot dropped, and
+ * a leading `www.` too, so pasting `https://www.reddit.com/r/all` gives
+ * `reddit.com` and blocks the whole site. Returns `undefined` when what is
+ * left is not a hostname. A Domain is a website here, always.
+ *
+ * This is the only normaliser (issue #49): the resolver, the rule compiler,
+ * Soft Block passes and the Preset and Realm files all read hosts through it,
+ * so a hand-edited `YouTube.com/` is shown and enforced in one form.
  */
 export function normaliseHost(value: string): string | undefined {
   const host = value
@@ -182,7 +227,10 @@ export function normaliseHost(value: string): string | undefined {
     .replace(/\.$/, "");
   if (host.length === 0 || host.length > 253) return undefined;
   const label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
-  return new RegExp(`^${label}(?:\\.${label})*$`).test(host) ? host : undefined;
+  if (!new RegExp(`^${label}(?:\\.${label})*$`).test(host)) return undefined;
+  // `www.com` keeps its `www.`: what would be left is a bare top-level domain.
+  const bare = host.replace(/^www\./, "");
+  return bare !== host && bare.includes(".") ? bare : host;
 }
 
 /** Milliseconds of focus so far: the run up to `at`, less every paused stretch. */

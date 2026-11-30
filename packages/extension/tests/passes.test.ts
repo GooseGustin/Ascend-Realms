@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { BlockingRules, SoftPass } from "@ascend/shared";
 import { dungeonName, failureText, siteUrl } from "../src/challenge";
-import { challengeFor, onHosts, requestPass } from "../src/passes";
+import { challengeFor, requestPass } from "../src/passes";
 
 // The challenge page's worker side: what the page is told to show, and a
 // typed phrase taken to a fake Service. What is asserted is what the user
@@ -117,13 +117,3 @@ describe("the challenge page's words", () => {
   });
 });
 
-describe("onHosts", () => {
-  test("matches a host and its subdomains, as a DNR rule does", () => {
-    expect(onHosts("https://www.reddit.com/r/x", ["reddit.com"])).toBe(true);
-    expect(onHosts("https://reddit.com/", ["reddit.com"])).toBe(true);
-    expect(onHosts("https://notreddit.com/", ["reddit.com"])).toBe(false);
-    expect(onHosts("chrome-extension://id/challenge.html?host=reddit.com", ["reddit.com"])).toBe(false);
-    expect(onHosts(undefined, ["reddit.com"])).toBe(false);
-    expect(onHosts("not a url", ["reddit.com"])).toBe(false);
-  });
-});

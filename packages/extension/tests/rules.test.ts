@@ -7,12 +7,13 @@ import {
   type SoftPass,
 } from "@ascend/shared";
 import {
-  closedPasses,
   compileRules,
   type DnrRule,
   HOSTS_PER_RULE,
   MAX_REDIRECT_HOSTS,
+  newlyShut,
   nextChange,
+  pageLoads,
   passedHosts,
   RULE_PRIORITY,
   sameRules,
@@ -42,14 +43,16 @@ function blocking(rules: Partial<EffectiveRules>, endsAt = ENDS, passes: SoftPas
 
 /**
  * What a main-frame load of `host` meets, deciding as DNR does: every rule
- * whose `requestDomains` lists the host or a parent of it matches, and the
- * highest priority wins (allow beats block at equal priority).
+ * whose `requestDomains` lists the host or a parent of it, and whose
+ * `excludedRequestDomains` does not, matches, and the highest priority wins
+ * (allow beats block at equal priority).
  */
 function outcome(rules: DnrRule[], host: string, type: "main_frame" | "sub_frame" = "main_frame") {
   const matches = rules.filter(
     (rule) =>
       rule.condition.resourceTypes.includes(type) &&
-      rule.condition.requestDomains.some((domain) => host === domain || host.endsWith(`.${domain}`)),
+      rule.condition.requestDomains.some((domain) => host === domain || host.endsWith(`.${domain}`)) &&
+      !(rule.condition.excludedRequestDomains ?? []).some((domain) => host === domain || host.endsWith(`.${domain}`)),
   );
   if (matches.length === 0) return "loads";
   const top = Math.max(...matches.map((rule) => rule.priority));
@@ -228,14 +231,43 @@ describe("Soft Blocks and their passes", () => {
     expect(nextChange(undefined, NOW)).toBeUndefined();
   });
 
-  test("closedPasses names a pass taken back while its challenge stays, not one that ended with the run", () => {
+  test("newlyShut names a tab whose pass was taken back while its challenge stays, not one that ended with the run", () => {
     const passes = [{ host: "reddit.com", until: PASS_ENDS }];
     const open = compileRules(blocking({ soft: ["reddit.com", "x.com"] }, ENDS, passes), NOW);
     const shut = compileRules(blocking({ soft: ["reddit.com", "x.com"] }, ENDS, passes), PASS_ENDS);
     expect(passedHosts(open)).toEqual(["reddit.com"]);
-    expect(closedPasses(open, shut)).toEqual(["reddit.com"]);
-    expect(closedPasses(open, open)).toEqual([]);
-    expect(closedPasses(open, [])).toEqual([]);
+    expect(newlyShut(open, shut, "https://old.reddit.com/r/all")).toBe(true);
+    // x.com was challenged before and after: a tab on it is on the challenge page already.
+    expect(newlyShut(open, shut, "https://x.com/")).toBe(false);
+    expect(newlyShut(open, open, "https://reddit.com/")).toBe(false);
+    expect(newlyShut(open, [], "https://reddit.com/")).toBe(false);
+  });
+});
+
+describe("tabs open when the rules change", () => {
+  test("a run starting shuts every tab already on a site it blocks, subdomains and www. included", () => {
+    const started = compileRules(blocking({ hard: ["youtube.com"], soft: ["reddit.com"], allowlist: ["docs.youtube.com"] }), NOW);
+    expect(newlyShut([], started, "https://www.youtube.com/watch?v=1")).toBe(true);
+    expect(newlyShut([], started, "https://reddit.com/r/all")).toBe(true);
+    expect(newlyShut([], started, "https://docs.youtube.com/")).toBe(false);
+    expect(newlyShut([], started, "https://github.com/")).toBe(false);
+    expect(newlyShut([], started, "https://notreddit.com/")).toBe(false);
+    expect(newlyShut([], started, "chrome-extension://abc/blocked.html?host=youtube.com")).toBe(false);
+    expect(newlyShut([], started, "chrome://extensions")).toBe(false);
+    expect(newlyShut([], started, undefined)).toBe(false);
+  });
+
+  test("a change mid-run shuts only the tabs on the newly blocked site", () => {
+    const before = compileRules(blocking({ hard: ["youtube.com"] }), NOW);
+    const after = compileRules(blocking({ hard: ["youtube.com", "x.com"] }), NOW);
+    expect(newlyShut(before, after, "https://x.com/home")).toBe(true);
+    expect(newlyShut(before, after, "https://youtube.com/")).toBe(false);
+  });
+
+  test("pageLoads reads a trailing-dot host as the host it names", () => {
+    const rules = compileRules(blocking({ hard: ["youtube.com"] }), NOW);
+    expect(pageLoads(rules, "https://youtube.com./")).toBe(false);
+    expect(pageLoads(rules, "not a url")).toBe(true);
   });
 });
 
