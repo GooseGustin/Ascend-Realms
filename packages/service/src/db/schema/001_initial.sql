@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS notes (
   tasks_enabled    INTEGER NOT NULL DEFAULT 1,-- 0 when frontmatter says `tasks: false`
   mtime            INTEGER NOT NULL,          -- ms, for the rescan comparison
   size             INTEGER NOT NULL DEFAULT 0,-- bytes; mtime alone is too coarse
-  hash             TEXT NOT NULL              -- content hash, stale vs changed
+  hash             TEXT NOT NULL,             -- content hash, compared when mtime is ambiguous
+  indexed_at       INTEGER NOT NULL DEFAULT 0 -- ms when the indexed copy was read; see 008
 );
 CREATE INDEX IF NOT EXISTS idx_notes_realm ON notes(realm_id);
 

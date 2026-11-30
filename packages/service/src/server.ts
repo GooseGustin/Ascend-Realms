@@ -291,13 +291,23 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     // day's Daily Note gets its Reminders armed after midnight.
     rescheduleReminders();
   };
+  // A tick on a large vault, or one stalled on a slow disk, can outlast the
+  // interval. Overlapping ticks would sweep the Inbox twice and queue scans
+  // behind each other, so a tick that finds the last one still running skips.
+  let pollRunning = false;
   const poll = setInterval(() => {
-    void pollTick().catch((error: unknown) =>
-      logger.log(
-        "warn",
-        `Vault scan failed: ${error instanceof Error ? error.message : String(error)}`,
-      ),
-    );
+    if (pollRunning) return;
+    pollRunning = true;
+    void pollTick()
+      .catch((error: unknown) =>
+        logger.log(
+          "warn",
+          `Vault scan failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
+      .finally(() => {
+        pollRunning = false;
+      });
   }, 30_000);
 
   const AUTO_COMMIT_INTERVAL_MS = options.autoCommitInterval ?? 15 * 60 * 1000;
