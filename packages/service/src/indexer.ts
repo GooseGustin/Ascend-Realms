@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Database } from "bun:sqlite";
@@ -309,12 +310,15 @@ function writeNoteRows(
   note: NoteSnapshot,
   realmIds: Map<string, string>,
   byBasename: Map<string, string>,
+  replace = true,
 ): number {
   const { frontmatter } = parseFrontmatter(note.content);
   const enabled = tasksEnabled(frontmatter);
   const title = titleFor(note.content, note.path);
 
-  deleteNoteRows(database, note.path);
+  // A rebuild has just emptied every table, and notes_fts has no index on
+  // path, so deleting by path there would scan the whole table once per note.
+  if (replace) deleteNoteRows(database, note.path);
   database.run(
     `INSERT INTO notes (path, id, realm_id, title, frontmatter_json, tasks_enabled, mtime, size, hash, indexed_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -407,6 +411,8 @@ export function resolveWikiTarget(rawTarget: string, notePaths: string[]): strin
   return target ?? undefined;
 }
 
+const READ_BATCH = 32;
+
 function countTasks(database: Database): number {
   const row = database.query("SELECT COUNT(*) AS count FROM tasks").get() as {
     count?: number;
@@ -428,9 +434,13 @@ export async function rebuildIndex(database: Database, vault: string): Promise<I
   const realms = await listRealms(vault);
   const files = await listIndexableFiles(vault);
   const snapshots: NoteSnapshot[] = [];
-  for (const file of files) {
-    const snapshot = await readSnapshot(vault, file);
-    if (snapshot) snapshots.push(snapshot);
+  // Reads go out in small batches: one at a time leaves the disk idle between
+  // round trips, and all at once opens thousands of handles on a large vault.
+  for (let start = 0; start < files.length; start += READ_BATCH) {
+    const batch = files.slice(start, start + READ_BATCH);
+    for (const snapshot of await Promise.all(batch.map((file) => readSnapshot(vault, file)))) {
+      if (snapshot) snapshots.push(snapshot);
+    }
   }
   const byBasename = buildBasenameMap(snapshots.map((snapshot) => snapshot.path));
 
@@ -441,7 +451,7 @@ export async function rebuildIndex(database: Database, vault: string): Promise<I
     database.run("DELETE FROM notes_fts");
     database.run("DELETE FROM notes");
     const realmIds = writeRealms(database, realms, true);
-    for (const snapshot of snapshots) writeNoteRows(database, snapshot, realmIds, byBasename);
+    for (const snapshot of snapshots) writeNoteRows(database, snapshot, realmIds, byBasename, false);
     return realmIds.size;
   })();
 
@@ -516,8 +526,18 @@ async function scanOnce(database: Database, vault: string): Promise<ScanResult> 
   const byBasename = rememberBasenames(database, vault, files);
   let changed = 0;
 
-  for (const file of files) {
-    const stats = await stat(path.join(vault, file)).catch(() => undefined);
+  // Every file is stat'ed on every tick, so the stats go out in batches rather
+  // than one round trip at a time.
+  const allStats: (Stats | undefined)[] = [];
+  for (let start = 0; start < files.length; start += READ_BATCH) {
+    const batch = files.slice(start, start + READ_BATCH);
+    allStats.push(
+      ...(await Promise.all(batch.map((file) => stat(path.join(vault, file)).catch(() => undefined)))),
+    );
+  }
+
+  for (const [index, file] of files.entries()) {
+    const stats = allStats[index];
     if (!stats) continue;
     const mtime = Math.floor(stats.mtimeMs);
     const seen = known.get(file);
