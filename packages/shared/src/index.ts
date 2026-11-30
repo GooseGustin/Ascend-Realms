@@ -136,6 +136,13 @@ export interface Note {
   content: string;
   realm: string;
   updated_at: string;
+  /**
+   * A hash of `content` as read from disk. A save quotes it back as its base
+   * version, and the Service refuses the save with a 409 if the file no longer
+   * matches, so an edit made in Obsidian is never silently overwritten. Only a
+   * note read from disk carries it; one built from the index does not.
+   */
+  version?: string | undefined;
 }
 
 export interface Task {

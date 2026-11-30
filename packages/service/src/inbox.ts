@@ -6,6 +6,7 @@ import { queryTasksByBlockId } from "./indexer.js";
 import { trashText } from "./trash.js";
 import { createTask, readTextIfExists, writeFileAtomic } from "./vault.js";
 import { assertPlainName, resolveVaultNote } from "./vault-path.js";
+import { withFileLock, withFileLocks } from "./write-lock.js";
 
 /**
  * Triage: draining `Core/Inbox.md`, the one inbox above the Realms (ADR-0025),
@@ -147,7 +148,20 @@ async function loadInbox(vault: string): Promise<InboxFile> {
 }
 
 async function saveInbox(vault: string, file: InboxFile): Promise<void> {
-  await writeFileAtomic((await resolveVaultNote(vault, INBOX_PATH)).absolute, file.lines.join(file.eol));
+  await writeFileAtomic(await inboxFile(vault), file.lines.join(file.eol));
+}
+
+async function inboxFile(vault: string): Promise<string> {
+  return (await resolveVaultNote(vault, INBOX_PATH)).absolute;
+}
+
+/**
+ * Runs one read-modify-write of the inbox under its write lock. The poll's
+ * sweep, a `GET /api/inbox` sweep, Triage and an editor save all rewrite the
+ * whole file, and without the lock the last to write dropped the others.
+ */
+async function withInboxLock<T>(vault: string, run: () => Promise<T>): Promise<T> {
+  return withFileLock(await inboxFile(vault), run);
 }
 
 /** The line hint wins when it still holds the same text; otherwise the first item with that hash. */
@@ -266,20 +280,22 @@ export async function countInboxItems(vault: string): Promise<number> {
  * retention period. Returns how many items it expired.
  */
 export async function sweepReviewed(ctx: InboxContext, now = new Date()): Promise<number> {
-  const file = await loadInbox(ctx.vault);
-  const expired = file.blocks.filter(
-    (block) =>
-      block.reviewedAt !== undefined &&
-      now.getTime() - parseStamp(block.reviewedAt).getTime() >= EXPIRY_MS,
-  );
-  if (expired.length === 0) return 0;
-  // Trash first, so an item is never out of the inbox without being in the trash.
-  for (const block of expired) {
-    await trashText(ctx, INBOX_PATH, file.lines.slice(block.start, block.end + 1).join("\n"), "inbox-block", now);
-  }
-  for (const block of [...expired].reverse()) removeBlock(file.lines, block);
-  await saveInbox(ctx.vault, file);
-  return expired.length;
+  return withInboxLock(ctx.vault, async () => {
+    const file = await loadInbox(ctx.vault);
+    const expired = file.blocks.filter(
+      (block) =>
+        block.reviewedAt !== undefined &&
+        now.getTime() - parseStamp(block.reviewedAt).getTime() >= EXPIRY_MS,
+    );
+    if (expired.length === 0) return 0;
+    // Trash first, so an item is never out of the inbox without being in the trash.
+    for (const block of expired) {
+      await trashText(ctx, INBOX_PATH, file.lines.slice(block.start, block.end + 1).join("\n"), "inbox-block", now);
+    }
+    for (const block of [...expired].reverse()) removeBlock(file.lines, block);
+    await saveInbox(ctx.vault, file);
+    return expired.length;
+  });
 }
 
 /**
@@ -294,35 +310,40 @@ export async function fileInboxItem(
   ref: InboxRef,
   destination: InboxDestination,
 ): Promise<InboxResult> {
-  const before = await loadInbox(ctx.vault);
-  const block = locate(before.blocks, ref);
-  if (!block) return CHANGED;
-
+  // The destination is resolved before any lock is taken, so both files can
+  // be locked together; it only reads.
   const target = await destinationPath(ctx.vault, destination);
-  if (destination.kind === "note") {
-    const filePath = (await resolveVaultNote(ctx.vault, target)).absolute;
-    const existing = await readFile(filePath, "utf8");
-    const separator = existing.length === 0 ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
-    await writeFileAtomic(filePath, `${existing}${separator}${block.text}\n`);
-  } else {
-    const text = taskTextOf(block.text);
-    if (!text) throw new Error("That item has no text to file as a task");
-    const isTaken = (id: string) => queryTasksByBlockId(ctx.database, id).length > 0;
-    await createTask(ctx.vault, target, text, {
-      isTaken,
-      ...(destination.kind === "project" ? { heading: "Tasks" } : {}),
-    });
-  }
+  const filePath = (await resolveVaultNote(ctx.vault, target)).absolute;
+  return withFileLocks([await inboxFile(ctx.vault), filePath], async () => {
+    const before = await loadInbox(ctx.vault);
+    const block = locate(before.blocks, ref);
+    if (!block) return CHANGED;
 
-  // Re-read rather than reuse `before`: a capture may have landed while the
-  // destination was being written, and rewriting the stale copy would drop it.
-  const after = await loadInbox(ctx.vault);
-  const current = locate(after.blocks, { line: block.line, hash: block.hash });
-  if (current) {
-    removeBlock(after.lines, current);
-    await saveInbox(ctx.vault, after);
-  }
-  return { ok: true, written: [target, INBOX_PATH] };
+    if (destination.kind === "note") {
+      const existing = await readFile(filePath, "utf8");
+      const separator = existing.length === 0 ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
+      await writeFileAtomic(filePath, `${existing}${separator}${block.text}\n`);
+    } else {
+      const text = taskTextOf(block.text);
+      if (!text) throw new Error("That item has no text to file as a task");
+      const isTaken = (id: string) => queryTasksByBlockId(ctx.database, id).length > 0;
+      await createTask(ctx.vault, target, text, {
+        isTaken,
+        ...(destination.kind === "project" ? { heading: "Tasks" } : {}),
+      });
+    }
+
+    // Re-read rather than reuse `before`: Obsidian may have added a capture
+    // while the destination was being written, and rewriting the stale copy
+    // would drop it.
+    const after = await loadInbox(ctx.vault);
+    const current = locate(after.blocks, { line: block.line, hash: block.hash });
+    if (current) {
+      removeBlock(after.lines, current);
+      await saveInbox(ctx.vault, after);
+    }
+    return { ok: true, written: [target, INBOX_PATH] };
+  });
 }
 
 /**
@@ -335,15 +356,17 @@ export async function keepInboxItem(
   ref: InboxRef,
   now = new Date(),
 ): Promise<InboxResult> {
-  const file = await loadInbox(ctx.vault);
-  const block = locate(file.blocks, ref);
-  if (!block) return CHANGED;
-  for (let index = block.start; index <= block.end; index += 1) {
-    file.lines[index] = (file.lines[index] ?? "").replace(REVIEWED, "");
-  }
-  file.lines[block.end] = `${file.lines[block.end] ?? ""} %%reviewed:${localStamp(now)}%%`;
-  await saveInbox(ctx.vault, file);
-  return { ok: true, written: [INBOX_PATH] };
+  return withInboxLock(ctx.vault, async () => {
+    const file = await loadInbox(ctx.vault);
+    const block = locate(file.blocks, ref);
+    if (!block) return CHANGED;
+    for (let index = block.start; index <= block.end; index += 1) {
+      file.lines[index] = (file.lines[index] ?? "").replace(REVIEWED, "");
+    }
+    file.lines[block.end] = `${file.lines[block.end] ?? ""} %%reviewed:${localStamp(now)}%%`;
+    await saveInbox(ctx.vault, file);
+    return { ok: true, written: [INBOX_PATH] };
+  });
 }
 
 /** Drop: the item goes to the trash now, then out of the inbox. */
@@ -352,13 +375,15 @@ export async function dropInboxItem(
   ref: InboxRef,
   now = new Date(),
 ): Promise<InboxResult> {
-  const file = await loadInbox(ctx.vault);
-  const block = locate(file.blocks, ref);
-  if (!block) return CHANGED;
-  await trashText(ctx, INBOX_PATH, file.lines.slice(block.start, block.end + 1).join("\n"), "inbox-block", now);
-  removeBlock(file.lines, block);
-  await saveInbox(ctx.vault, file);
-  return { ok: true, written: [INBOX_PATH] };
+  return withInboxLock(ctx.vault, async () => {
+    const file = await loadInbox(ctx.vault);
+    const block = locate(file.blocks, ref);
+    if (!block) return CHANGED;
+    await trashText(ctx, INBOX_PATH, file.lines.slice(block.start, block.end + 1).join("\n"), "inbox-block", now);
+    removeBlock(file.lines, block);
+    await saveInbox(ctx.vault, file);
+    return { ok: true, written: [INBOX_PATH] };
+  });
 }
 
 /** Narrows an untrusted request body to a destination, or undefined. */

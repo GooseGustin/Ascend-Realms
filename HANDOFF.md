@@ -291,7 +291,7 @@ POST /api/move | /api/copy  { source, destination }         → { ok, from, to }
 GET  /api/blocks?id=&note=       → { ok, matches[], ambiguous }
 GET  /api/notes/:path            → Note
 POST /api/notes   { realm, title, content, path? }          → Note
-PUT  /api/notes/:path  { content }                          → Note
+PUT  /api/notes/:path  { content, baseVersion? }            → Note   409 note_conflict { details.current } when stale
 DELETE /api/notes/:path          → { ok }                   no UI calls this yet
 GET  /api/tasks?realm=           → { tasks }
 POST /api/tasks   { path, text }                            → Task
@@ -800,6 +800,12 @@ codebase invites.
     it with the one new task. Read through `readTextIfExists`; every other error aborts the write.
 15. **Find frontmatter with `locateFrontmatter`, never `startsWith("---\n")`.** A BOM or CRLF hid
     the user's block, `ensureNoteIdentity` prepended a second one, and the real one became body.
+16. **Every read-modify-write of a vault file runs under `withFileLocks` (`write-lock.ts`).**
+    Handlers interleave at every `await`: two ticks in one note both read the original and the
+    second write dropped the first. A multi-file write names all its files up front so they
+    lock in one sorted order; taking a new file from inside a locked section throws rather than
+    risk a deadlock. A note save quotes the `version` it loaded (`baseVersion`), and a stale
+    one is a 409 `note_conflict` that writes nothing.
 
 ---
 

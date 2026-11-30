@@ -14,7 +14,7 @@ import type {
   Task as SharedTask,
 } from "@ascend/shared";
 import { PRESETS_PATH } from "@ascend/shared";
-import { api, describeError, type ErrorReport } from "./api";
+import { api, ApiError, describeError, type ErrorReport } from "./api";
 import { FocusSettings } from "./focus/FocusSettings";
 import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs, type NoteView } from "./notes/NoteTabs";
@@ -152,9 +152,10 @@ export function App() {
   const outline = useMemo(() => createOutlineLink(), []);
 
   /** What is on disk for the open note, so a draft can be told apart from it. */
-  const savedContent = useRef<{ path: string | null; content: string }>({
+  const savedContent = useRef<{ path: string | null; content: string; version: string | undefined }>({
     path: null,
     content: "",
+    version: undefined,
   });
   /** The latest keystroke, readable by the debounce without re-arming it. */
   const pendingDraft = useRef<string | null>(null);
@@ -244,19 +245,28 @@ export function App() {
    * the tab entirely. The status row reports which of the three states it is in.
    */
   const flushDraft = useCallback(async () => {
-    const { path, content } = savedContent.current;
+    const { path, content, version } = savedContent.current;
     if (path === null || pendingDraft.current === null || pendingDraft.current === content) return;
     const next = pendingDraft.current;
     setSaveState("saving");
     try {
-      await api.saveNote(path, next);
+      const saved = await api.saveNote(path, next, version);
       // Only the text that was actually written becomes the new baseline; the
       // user may have typed on while the request was in flight.
-      savedContent.current = { path, content: next };
+      savedContent.current = { path, content: next, version: saved.version };
       setSaveState(pendingDraft.current === next ? "saved" : "unsaved");
     } catch (caught) {
       setSaveState("unsaved");
-      reportError(caught, `Unable to save ${path}`);
+      // A 409 means the file changed outside Ascend since it was opened, and
+      // the Service wrote nothing rather than overwrite that edit. Settling
+      // the two versions is the note session's job (issue #42); until then
+      // the user is told, and reopening shows what is on disk.
+      if (caught instanceof ApiError && caught.status === 409)
+        setErrorReport({
+          message: `${path} changed outside Ascend since you opened it, so your edit was not saved over it.`,
+          hint: "Reopen the note to see the current version. Anything typed since the last save will need typing again.",
+        });
+      else reportError(caught, `Unable to save ${path}`);
     }
   }, [reportError]);
 
@@ -273,7 +283,7 @@ export function App() {
       setNote(next);
       setDraft(next.content);
       pendingDraft.current = next.content;
-      savedContent.current = { path, content: next.content };
+      savedContent.current = { path, content: next.content, version: next.version };
       setSaveState("saved");
     },
     [openTab, flushDraft],
@@ -476,9 +486,10 @@ export function App() {
    */
   const persistToggle = (path: string, change: { content: string; line: number; done: boolean }) =>
     void guard(async () => {
-      await api.saveNote(path, change.content);
+      const base = savedContent.current.path === path ? savedContent.current.version : undefined;
+      const saved = await api.saveNote(path, change.content, base);
       pendingDraft.current = change.content;
-      savedContent.current = { path, content: change.content };
+      savedContent.current = { path, content: change.content, version: saved.version };
       setSaveState("saved");
       await api.completeLine(path, change.line, change.done);
       await load(selectedRealm, path);
@@ -680,7 +691,7 @@ export function App() {
         setNote(EMPTY_NOTE);
         setDraft("");
         pendingDraft.current = null;
-        savedContent.current = { path: null, content: "" };
+        savedContent.current = { path: null, content: "", version: undefined };
         setSaveState("saved");
       });
   };

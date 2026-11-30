@@ -168,10 +168,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ realm, title, content, ...(path ? { path } : {}) }),
     }),
-  saveNote: (path: string, content: string) =>
+  /**
+   * Saves a note over the version it was loaded at. If the file changed since,
+   * in Obsidian or anywhere else, the Service answers 409 and writes nothing;
+   * the `ApiError`'s details carry the note as it is now.
+   */
+  saveNote: (path: string, content: string, baseVersion: string | undefined) =>
     request<Note>(`/api/notes/${encodeURIComponent(path)}`, {
       method: "PUT",
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, ...(baseVersion === undefined ? {} : { baseVersion }) }),
     }),
   deleteNote: (path: string) =>
     request<{ ok: true }>(`/api/notes/${encodeURIComponent(path)}`, { method: "DELETE" }),

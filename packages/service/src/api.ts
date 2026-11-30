@@ -11,6 +11,7 @@ import {
   saveNote,
 } from "./vault.js";
 import { resolveVaultNote } from "./vault-path.js";
+import { withFileLock } from "./write-lock.js";
 import { carryTask, deferTask } from "./tasks.js";
 import { copyEntry, moveEntry } from "./relocate.js";
 import {
@@ -527,8 +528,17 @@ export async function handleRequest(request: Request, context: RequestContext): 
       if (request.method === "GET")
         return sendJson(await readNote(context.vault, notePath), {}, request, port);
       if (request.method === "PUT") {
-        const { content } = await readBody<{ content: string }>(request);
-        return sendJson(await saveNoteAndIndex(context, notePath, content), {}, request, port);
+        // `baseVersion` is the version the client loaded. A save without one
+        // is unconditional, which only the Service's own writers should rely on.
+        const { content, baseVersion } = await readBody<{ content: string; baseVersion?: string }>(
+          request,
+        );
+        return sendJson(
+          await saveNoteAndIndex(context, notePath, content, baseVersion),
+          {},
+          request,
+          port,
+        );
       }
       if (request.method === "DELETE") {
         const trashed = await trash.moveToTrash(
@@ -569,7 +579,15 @@ export async function handleRequest(request: Request, context: RequestContext): 
         }.md`;
       // Creating is not saving. The app refuses a taken name, but the Service
       // is the one writer, so it refuses too rather than overwrite a note.
-      if (await Bun.file((await resolveVaultNote(context.vault, notePath)).absolute).exists()) {
+      // The check and the write share one lock, so two creates cannot both
+      // pass the check and the second overwrite the first.
+      const target = (await resolveVaultNote(context.vault, notePath)).absolute;
+      const created = await withFileLock(target, async () =>
+        (await Bun.file(target).exists())
+          ? undefined
+          : saveNote(context.vault, notePath, body.content),
+      );
+      if (!created) {
         return sendError(
           `A note already exists at ${notePath}. Choose another name.`,
           409,
@@ -578,7 +596,6 @@ export async function handleRequest(request: Request, context: RequestContext): 
           port,
         );
       }
-      const created = await saveNote(context.vault, notePath, body.content);
       await reindexNote(context.database, context.vault, created.path);
       return sendJson(created, {}, request, port);
     }

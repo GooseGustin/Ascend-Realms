@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { TrashEntry } from "@ascend/shared";
 import { resolveVaultEntry, type VaultPathKind } from "./vault-path.js";
+import { withFileLock } from "./write-lock.js";
 
 export interface TrashContext {
   vault: string;
@@ -85,7 +86,9 @@ export async function moveToTrash(
 
   const contentPath = path.join(entryDir, CONTENT);
 
-  await rename(source.absolute, contentPath);
+  // Under the note's lock, so a save or a tick cannot land on the old path
+  // just after the note left it and bring it back.
+  await withFileLock(source.absolute, () => rename(source.absolute, contentPath));
 
   const manifest: TrashEntry = {
     id: entryId,

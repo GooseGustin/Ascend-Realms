@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Stats } from "node:fs";
 import { appendFile, mkdir, readdir, rename, rm, readFile, stat, writeFile } from "node:fs/promises";
@@ -8,6 +8,7 @@ import { localDateString } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
 import { locateFrontmatter, parseFrontmatter } from "./frontmatter.js";
 import { assertPlainName, resolveVaultNote, resolveVaultEntry } from "./vault-path.js";
+import { withFileLock, withFileLocks } from "./write-lock.js";
 
 export { parseFrontmatter } from "./frontmatter.js";
 
@@ -397,6 +398,16 @@ export async function createRealm(vault: string, name: string, purpose = "", opt
 async function getNoteStats(filePath: string): Promise<{ mtime: Date }> {
   return { mtime: (await stat(filePath)).mtime };
 }
+/**
+ * The version a save quotes back: a hash of the note's text. A hash rather
+ * than the modification time, because Ascend's own task writes often rewrite
+ * a file byte-for-byte unchanged, and a bumped time would then refuse the
+ * editor's next save for nothing.
+ */
+export function noteVersion(content: string): string {
+  return createHash("sha256").update(content, "utf8").digest("hex").slice(0, 32);
+}
+
 export async function readNote(vault: string, relativePathValue: string): Promise<Note> {
   const { absolute: filePath, relative } = await resolveVaultNote(vault, relativePathValue);
   const content = await readFile(filePath, "utf8");
@@ -409,27 +420,67 @@ export async function readNote(vault: string, relativePathValue: string): Promis
     content,
     realm: relative.split("/")[0] ?? "Core",
     updated_at: new Date((await getNoteStats(filePath)).mtime).toISOString(),
+    version: noteVersion(content),
   };
 }
 export function isDailyNotePath(relativePathValue: string): boolean {
   return relativePathValue.replace(/\\/g, "/").startsWith("Core/Daily/");
 }
 
+/**
+ * A save refused because the file changed after the client read it: in
+ * Obsidian, in Claude Code, or through another Ascend write. `current` is the
+ * note as it is now, or `undefined` when it has been deleted since.
+ */
+export class StaleNoteError extends Error {
+  constructor(
+    public readonly notePath: string,
+    public readonly current: Note | undefined,
+  ) {
+    super(`${notePath} changed since it was opened`);
+    this.name = "StaleNoteError";
+  }
+}
+
+/** What a save may require of the file it replaces. */
+export interface SaveNoteOptions {
+  /**
+   * The {@link Note.version} the client read. When given, the save lands only
+   * if the file still has that version; otherwise it throws
+   * {@link StaleNoteError} and leaves the file as it is. Left out, the save
+   * is unconditional, as the Service's own writers (Presets) need.
+   */
+  baseVersion?: string | undefined;
+}
+
+/** Writes a note's full content, refusing a stale save when given a base version. */
 export async function saveNote(
   vault: string,
   relativePathValue: string,
   content: string,
+  options: SaveNoteOptions = {},
 ): Promise<Note> {
   const { absolute: filePath, relative } = await resolveVaultNote(vault, relativePathValue);
-  await mkdir(path.dirname(filePath), { recursive: true });
-  // The Daily Note exception is decided on the resolved path. The raw string
-  // only has to start like a Daily path to look like one, and a body written
-  // verbatim, without the identity block, is exactly what that would buy.
-  const finalContent = isDailyNotePath(relative) ? content : ensureNoteIdentity(content);
-  const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-  await writeFile(temporary, finalContent, "utf8");
-  await rename(temporary, filePath);
-  return readNote(vault, relative);
+  // The check and the write sit under one lock, or a task write could land
+  // between them and be overwritten by a save that had just been approved.
+  return withFileLock(filePath, async () => {
+    if (options.baseVersion !== undefined) {
+      const existing = await readTextIfExists(filePath);
+      if (existing === undefined || noteVersion(existing) !== options.baseVersion) {
+        throw new StaleNoteError(
+          relative,
+          existing === undefined ? undefined : await readNote(vault, relative),
+        );
+      }
+    }
+    await mkdir(path.dirname(filePath), { recursive: true });
+    // The Daily Note exception is decided on the resolved path. The raw string
+    // only has to start like a Daily path to look like one, and a body written
+    // verbatim, without the identity block, is exactly what that would buy.
+    const finalContent = isDailyNotePath(relative) ? content : ensureNoteIdentity(content);
+    await writeFileAtomic(filePath, finalContent);
+    return readNote(vault, relative);
+  });
 }
 /**
  * Writes a whole file through a temporary sibling and a rename, so a crash
@@ -629,23 +680,23 @@ export async function createTask(
 ): Promise<Task> {
   const filePath = (await resolveVaultNote(vault, relativePathValue)).absolute;
   await mkdir(path.dirname(filePath), { recursive: true });
-  // Only a note that does not exist starts empty. Any other read failure stops
-  // here: the write below replaces the whole file, so an unread note would be
-  // replaced by the one new task.
-  const existing = (await readTextIfExists(filePath)) || ensureNoteIdentity("");
-  
   // Generate unique block ID
   const blockId = await generateUniqueBlockId(options.isTaken);
   const line = `- [ ] ${text.trim()} ^${blockId}\n`;
-  
-  let final: string;
-  if (options.heading) {
-    final = insertTaskUnderHeading(existing, options.heading, line);
-  } else {
-    final = existing.endsWith("\n") ? `${existing}${line}` : `${existing}\n${line}`;
-  }
-  
-  await writeFileAtomic(filePath, final);
+
+  const final = await withFileLock(filePath, async () => {
+    // Only a note that does not exist starts empty. Any other read failure
+    // stops here: the write below replaces the whole file, so an unread note
+    // would be replaced by the one new task.
+    const existing = (await readTextIfExists(filePath)) || ensureNoteIdentity("");
+    const next = options.heading
+      ? insertTaskUnderHeading(existing, options.heading, line)
+      : existing.endsWith("\n")
+        ? `${existing}${line}`
+        : `${existing}\n${line}`;
+    await writeFileAtomic(filePath, next);
+    return next;
+  });
   const tasks = await listTasks(vault, path.dirname(filePath));
   return (
     tasks.find((item) => item.blockId === blockId) ?? {
@@ -689,13 +740,17 @@ export function renderTaskLine(parsed: ParsedTaskLine, done?: boolean): string {
 
 export async function updateTask(vault: string, update: TaskUpdate): Promise<Task | undefined> {
   const filePath = (await resolveVaultNote(vault, update.path)).absolute;
-  const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
-  const targetIndex = findTaskIndex(lines, update);
+  const targetIndex = await withFileLock(filePath, async () => {
+    const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
+    const index = findTaskIndex(lines, update);
+    if (index < 0) return -1;
+    const parsed = parseTaskLine(lines[index] ?? "", index + 1);
+    if (!parsed) return -1;
+    lines[index] = renderTaskLine(parsed, update.done);
+    await writeFileAtomic(filePath, lines.join("\n"));
+    return index;
+  });
   if (targetIndex < 0) return undefined;
-  const parsed = parseTaskLine(lines[targetIndex] ?? "", targetIndex + 1);
-  if (!parsed) return undefined;
-  lines[targetIndex] = renderTaskLine(parsed, update.done);
-  await writeFile(filePath, lines.join("\n"), "utf8");
   const updated = (await listTasks(vault, path.dirname(filePath))).find(
     (item) => item.line === targetIndex + 1,
   );
@@ -703,19 +758,30 @@ export async function updateTask(vault: string, update: TaskUpdate): Promise<Tas
 }
 export async function removeTask(vault: string, update: TaskUpdate): Promise<boolean> {
   const filePath = (await resolveVaultNote(vault, update.path)).absolute;
-  const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
-  const index = findTaskIndex(lines, update);
-  if (index < 0 || !parseTaskLine(lines[index] ?? "", index + 1)) return false;
-  lines.splice(index, 1);
-  await writeFile(filePath, lines.join("\n"), "utf8");
-  return true;
+  return withFileLock(filePath, async () => {
+    const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
+    const index = findTaskIndex(lines, update);
+    if (index < 0 || !parseTaskLine(lines[index] ?? "", index + 1)) return false;
+    lines.splice(index, 1);
+    await writeFileAtomic(filePath, lines.join("\n"));
+    return true;
+  });
 }
+/**
+ * The vault path of a day's Daily Note, whether or not it exists yet. A write
+ * that will reach it names it up front, so it can be locked with the other
+ * file in the operation before either is read.
+ */
+export function dailyNotePath(date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid daily note date");
+  return `Core/Daily/${date}.md`;
+}
+
 export async function createDailyNote(
   vault: string,
   date = localDateString(),
 ): Promise<string> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid daily note date");
-  const daily = path.join(vault, "Core", "Daily", `${date}.md`);
+  const daily = path.join(vault, ...dailyNotePath(date).split("/"));
   await mkdir(path.dirname(daily), { recursive: true });
   await writeIfMissing(daily, `# ${date}\n\n## Plan\n\n## Notes\n`);
   return relativePath(vault, daily);
@@ -746,6 +812,21 @@ export async function commitTask(
   options: CommitTaskOptions = {},
 ): Promise<string> {
   const sourceFile = (await resolveVaultNote(vault, update.path)).absolute;
+  const dailyFile = (await resolveVaultNote(vault, dailyNotePath(date))).absolute;
+  // Both files are locked together, in the lock module's fixed order, so a
+  // tick on either copy cannot interleave with the commit.
+  return withFileLocks([sourceFile, dailyFile], () =>
+    commitLocked(vault, sourceFile, update, date, options),
+  );
+}
+
+async function commitLocked(
+  vault: string,
+  sourceFile: string,
+  update: TaskUpdate,
+  date: string,
+  options: CommitTaskOptions,
+): Promise<string> {
   const sourceLines = (await readFile(sourceFile, "utf8")).split(/\r?\n/);
   let at = findTaskIndex(sourceLines, update);
   // A stale line number must not commit whichever task now sits there: when
@@ -807,18 +888,19 @@ export async function ensureVaultIdentity(vault: string): Promise<string[]> {
       () => undefined,
     );
     if (filePath === undefined) continue;
-    // A note that cannot be read is skipped, never written: it keeps what it
-    // has, and `saveNote` gives it an id the next time it is saved.
-    const content = await readFile(filePath, "utf8").catch(() => undefined);
-    if (content === undefined) continue;
+    const rewrote = await withFileLock(filePath, async () => {
+      // A note that cannot be read is skipped, never written: it keeps what
+      // it has, and `saveNote` gives it an id the next time it is saved.
+      const content = await readFile(filePath, "utf8").catch(() => undefined);
+      if (content === undefined) return false;
 
-    const withIdentity = ensureNoteIdentity(content);
-    if (withIdentity === content) continue;
+      const withIdentity = ensureNoteIdentity(content);
+      if (withIdentity === content) return false;
 
-    const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-    await writeFile(temporary, withIdentity, "utf8");
-    await rename(temporary, filePath);
-    changed.push(file);
+      await writeFileAtomic(filePath, withIdentity);
+      return true;
+    });
+    if (rewrote) changed.push(file);
   }
 
   return changed;
