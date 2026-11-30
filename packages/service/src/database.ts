@@ -10,6 +10,12 @@ export class ServiceDatabase {
     if (!databaseDirectory) throw new Error("database directory is required");
     ensureDirectory(databaseDirectory);
     this.database = new Database(databasePath);
+    // WAL lets the app read while the indexer writes, and a commit costs one
+    // append rather than a journal round trip. NORMAL is safe under WAL: a power
+    // cut can lose the last commits, never corrupt the file, and the index is a
+    // cache that the next scan rebuilds anyway (issue #47).
+    this.database.run("PRAGMA journal_mode = WAL");
+    this.database.run("PRAGMA synchronous = NORMAL");
     this.database.run(`
       CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY,

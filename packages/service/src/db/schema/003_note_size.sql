@@ -16,4 +16,5 @@
 -- The index below is what the scan reads on every tab focus: all three columns
 -- it compares, so it never has to touch the table itself.
 
-CREATE INDEX IF NOT EXISTS idx_notes_scan ON notes(path, mtime, size);
+-- 008 widened it with hash and indexed_at, which the scan now reads as well.
+CREATE INDEX IF NOT EXISTS idx_notes_scan ON notes(path, mtime, size, hash, indexed_at);

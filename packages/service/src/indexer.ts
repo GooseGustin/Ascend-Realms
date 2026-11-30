@@ -201,26 +201,45 @@ function indexBacklinks(
   }
 }
 
-async function indexRealms(database: Database, vault: string): Promise<Map<string, string>> {
-  const realms = await listRealms(vault);
+/**
+ * Writes the realms table, but only when what is on disk differs from what is
+ * stored. The rescan runs every 30 seconds, and deleting and reinserting the
+ * same rows each time was pure write traffic. Must run inside a transaction.
+ */
+function writeRealms(database: Database, realms: Realm[], force: boolean): Map<string, string> {
   const ids = new Map<string, string>();
-  database.run("DELETE FROM realms");
-  for (const realm of realms) {
+  const rows = realms.map((realm) => {
     const id = slugify(realm.name);
     ids.set(realm.path, id);
+    return {
+      id,
+      path: realm.path,
+      name: realm.name,
+      kind: realm.name === "Core" ? "core" : "realm",
+      config_json: JSON.stringify(realm.config ?? {}),
+    };
+  });
+  const stored = database
+    .query("SELECT id, path, name, kind, config_json FROM realms ORDER BY path")
+    .all() as typeof rows;
+  const sortByPath = (list: typeof rows) =>
+    [...list].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  if (!force && JSON.stringify(sortByPath(rows)) === JSON.stringify(stored)) return ids;
+
+  database.run("DELETE FROM realms");
+  const now = Date.now();
+  for (const row of rows) {
     database.run(
       "INSERT OR REPLACE INTO realms (id, path, name, kind, config_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-      [
-        id,
-        realm.path,
-        realm.name,
-        realm.name === "Core" ? "core" : "realm",
-        JSON.stringify(realm.config ?? {}),
-        Date.now(),
-      ],
+      [row.id, row.path, row.name, row.kind, row.config_json, now],
     );
   }
   return ids;
+}
+
+async function indexRealms(database: Database, vault: string): Promise<Map<string, string>> {
+  const realms = await listRealms(vault);
+  return database.transaction(() => writeRealms(database, realms, false))();
 }
 
 /**
@@ -236,46 +255,111 @@ function uniqueIdFor(database: Database, notePath: string, candidate: unknown): 
   return !owner || owner.path === notePath ? candidate : null;
 }
 
-async function indexOneNote(
+/**
+ * Two writes inside one filesystem timestamp tick share an mtime, so a note
+ * indexed within this long of its mtime might have been edited again, at the
+ * same size, after it was read. Such a note is re-read and its hash compared;
+ * every other note is trusted on mtime and size alone. Two seconds covers FAT's
+ * timestamp resolution, the coarsest a vault is likely to sit on.
+ */
+const RACY_WINDOW_MS = 2_000;
+
+/** One note as read from disk, before any of it touches the database. */
+interface NoteSnapshot {
+  path: string;
+  content: string;
+  mtime: number;
+  size: number;
+  hash: string;
+  /** When the read began: the moment the index's copy is known to be current. */
+  readAt: number;
+}
+
+/**
+ * Reads one note. Returns undefined when the file has gone, which a caller
+ * treats as a deletion; any other failure is thrown, because it says nothing
+ * about whether the note still exists.
+ */
+async function readSnapshot(vault: string, notePath: string): Promise<NoteSnapshot | undefined> {
+  const absolute = path.join(vault, notePath);
+  const readAt = Date.now();
+  try {
+    const [content, stats] = await Promise.all([readFile(absolute, "utf8"), stat(absolute)]);
+    return {
+      path: notePath,
+      content,
+      mtime: Math.floor(stats.mtimeMs),
+      size: stats.size,
+      hash: hashContent(content),
+      readAt,
+    };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Replaces one note's rows. Not a transaction on its own: callers wrap it, so a
+ * single note commits as one unit and a rebuild commits as one unit.
+ */
+function writeNoteRows(
   database: Database,
-  vault: string,
-  notePath: string,
+  note: NoteSnapshot,
   realmIds: Map<string, string>,
   byBasename: Map<string, string>,
-): Promise<number> {
-  const absolute = path.join(vault, notePath);
-  const [content, stats] = await Promise.all([readFile(absolute, "utf8"), stat(absolute)]);
-  const { frontmatter } = parseFrontmatter(content);
+): number {
+  const { frontmatter } = parseFrontmatter(note.content);
   const enabled = tasksEnabled(frontmatter);
+  const title = titleFor(note.content, note.path);
 
-  deleteNoteRows(database, notePath);
+  deleteNoteRows(database, note.path);
   database.run(
-    `INSERT INTO notes (path, id, realm_id, title, frontmatter_json, tasks_enabled, mtime, size, hash)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO notes (path, id, realm_id, title, frontmatter_json, tasks_enabled, mtime, size, hash, indexed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      notePath,
-      uniqueIdFor(database, notePath, frontmatter.id),
-      realmIdForPath(notePath, realmIds),
-      titleFor(content, notePath),
+      note.path,
+      uniqueIdFor(database, note.path, frontmatter.id),
+      realmIdForPath(note.path, realmIds),
+      title,
       JSON.stringify(frontmatter),
       enabled ? 1 : 0,
-      Math.floor(stats.mtimeMs),
-      stats.size,
-      hashContent(content),
+      note.mtime,
+      note.size,
+      note.hash,
+      note.readAt,
     ],
   );
   database.run("INSERT INTO notes_fts (path, title, body) VALUES (?, ?, ?)", [
-    notePath,
-    titleFor(content, notePath),
-    content,
+    note.path,
+    title,
+    note.content,
   ]);
-  indexBlocks(database, notePath, content);
-  indexBacklinks(database, notePath, content, byBasename);
-  return enabled ? indexTaskLines(database, notePath, content) : 0;
+  indexBlocks(database, note.path, note.content);
+  indexBacklinks(database, note.path, note.content, byBasename);
+  return enabled ? indexTaskLines(database, note.path, note.content) : 0;
 }
 
-async function basenameMap(vault: string): Promise<Map<string, string>> {
-  const files = (await listMarkdownFiles(vault)).filter((file) => !isDotfileNote(file));
+/** Writes one note as a single transaction: all of its rows or none of them. */
+function commitNote(
+  database: Database,
+  note: NoteSnapshot,
+  realmIds: Map<string, string>,
+  byBasename: Map<string, string>,
+): number {
+  return database.transaction(() => writeNoteRows(database, note, realmIds, byBasename))();
+}
+
+/**
+ * Link resolution needs every note's path, and walking the vault for it on
+ * every save cost a full directory traversal per keystroke-save. The full
+ * scans refresh this cache; between them a save adds its own path, which is
+ * the only way a new note appears without a scan.
+ */
+const basenameCache = new WeakMap<Database, { vault: string; map: Map<string, string> }>();
+
+function buildBasenameMap(files: string[]): Map<string, string> {
   const map = new Map<string, string>();
   for (const file of files) {
     map.set(file, file);
@@ -285,114 +369,197 @@ async function basenameMap(vault: string): Promise<Map<string, string>> {
   return map;
 }
 
+function rememberBasenames(database: Database, vault: string, files: string[]): Map<string, string> {
+  const map = buildBasenameMap(files);
+  basenameCache.set(database, { vault, map });
+  return map;
+}
+
+async function basenameMap(database: Database, vault: string, notePath: string): Promise<Map<string, string>> {
+  const cached = basenameCache.get(database);
+  if (!cached || cached.vault !== vault) {
+    return rememberBasenames(database, vault, await listIndexableFiles(vault));
+  }
+  if (!cached.map.has(notePath)) {
+    cached.map.set(notePath, notePath);
+    const base = path.basename(notePath);
+    if (!cached.map.has(base)) cached.map.set(base, notePath);
+  }
+  return cached.map;
+}
+
+async function listIndexableFiles(vault: string): Promise<string[]> {
+  return (await listMarkdownFiles(vault)).filter((file) => !isDotfileNote(file));
+}
+
 /**
  * Resolve a wiki link target to a note path using the same logic as the indexer.
  * Returns the resolved note path or undefined if not found.
  */
 export function resolveWikiTarget(rawTarget: string, notePaths: string[]): string | undefined {
-  // Build basename map from notePaths
-  const byBasename = new Map<string, string>();
-  for (const file of notePaths) {
-    byBasename.set(file, file);
-    const base = path.basename(file);
-    if (!byBasename.has(base)) byBasename.set(base, file);
-  }
-
+  const byBasename = buildBasenameMap(notePaths);
   const raw = rawTarget.trim();
   if (!raw) return undefined;
-  
+
   const normalised = raw.endsWith(".md") ? raw : `${raw}.md`;
   const target = byBasename.get(normalised) ?? byBasename.get(path.basename(normalised)) ?? null;
-  
+
   return target ?? undefined;
 }
 
-/** Throws the index away and rebuilds it from the vault. */
-export async function rebuildIndex(database: Database, vault: string): Promise<IndexStats> {
-  const realmIds = await indexRealms(database, vault);
-  const byBasename = await basenameMap(vault);
-  const files = (await listMarkdownFiles(vault)).filter((file) => !isDotfileNote(file));
-
-  database.run("DELETE FROM tasks");
-  database.run("DELETE FROM blocks");
-  database.run("DELETE FROM backlinks");
-  database.run("DELETE FROM notes_fts");
-  database.run("DELETE FROM notes");
-
-  let tasks = 0;
-  for (const file of files) {
-    tasks += await indexOneNote(database, vault, file, realmIds, byBasename);
-  }
-  return { notes: files.length, tasks, realms: realmIds.size };
+function countTasks(database: Database): number {
+  const row = database.query("SELECT COUNT(*) AS count FROM tasks").get() as {
+    count?: number;
+  } | null;
+  return row?.count ?? 0;
 }
 
-/** Reindexes one note after the Service has written it. */
+/**
+ * Throws the index away and rebuilds it from the vault.
+ *
+ * Every file is read before the database is touched, and the old rows are
+ * swapped for the new ones in one transaction. Rename, move and reset all call
+ * this; while it used to empty the tables first and then refill them across
+ * many awaits, the pool read empty and a completion in that window found no
+ * Daily twin to write back to. Now a reader sees the old index or the new one,
+ * never a half of either, and a rebuild that fails leaves the old one in place.
+ */
+export async function rebuildIndex(database: Database, vault: string): Promise<IndexStats> {
+  const realms = await listRealms(vault);
+  const files = await listIndexableFiles(vault);
+  const snapshots: NoteSnapshot[] = [];
+  for (const file of files) {
+    const snapshot = await readSnapshot(vault, file);
+    if (snapshot) snapshots.push(snapshot);
+  }
+  const byBasename = buildBasenameMap(snapshots.map((snapshot) => snapshot.path));
+
+  const realmCount = database.transaction(() => {
+    database.run("DELETE FROM tasks");
+    database.run("DELETE FROM blocks");
+    database.run("DELETE FROM backlinks");
+    database.run("DELETE FROM notes_fts");
+    database.run("DELETE FROM notes");
+    const realmIds = writeRealms(database, realms, true);
+    for (const snapshot of snapshots) writeNoteRows(database, snapshot, realmIds, byBasename);
+    return realmIds.size;
+  })();
+
+  basenameCache.set(database, { vault, map: byBasename });
+  return { notes: snapshots.length, tasks: countTasks(database), realms: realmCount };
+}
+
+/**
+ * Reindexes one note after the Service has written it.
+ *
+ * A note whose file has gone is forgotten. A failure to write the index is
+ * thrown and the note's previous rows stay, because the transaction rolled
+ * back: forgetting it then would turn a cache hiccup into a vanished note.
+ */
 export async function reindexNote(
   database: Database,
   vault: string,
   notePath: string,
 ): Promise<void> {
   const relative = toPosix(notePath);
-  if (isDotfileNote(relative)) {
-    await indexRealms(database, vault);
+  const realmIds = await indexRealms(database, vault);
+  if (isDotfileNote(relative)) return;
+  const snapshot = await readSnapshot(vault, relative);
+  if (!snapshot) {
+    forgetNote(database, relative);
     return;
   }
-  const realmIds = await indexRealms(database, vault);
-  const byBasename = await basenameMap(vault);
-  await indexOneNote(database, vault, relative, realmIds, byBasename).catch(() =>
-    forgetNote(database, relative),
-  );
+  commitNote(database, snapshot, realmIds, await basenameMap(database, vault, relative));
 }
 
 /**
- * Compares each file's mtime against the index and reindexes what moved. This
- * is the answer to CLAUDE.md's "there are no filesystem change notifications";
- * it runs on tab focus and on a background poll.
+ * One scan per database at a time. The poll, a tab-focus rescan and a route
+ * that rescans after writing can all start one; run together they read the
+ * same stale rows and index the same files twice. A scan that arrives while
+ * another runs waits for it and then runs itself, so a caller that just wrote a
+ * file still gets a scan that started after its write.
  */
-export async function scanVault(database: Database, vault: string): Promise<ScanResult> {
-  const files = (await listMarkdownFiles(vault)).filter((file) => !isDotfileNote(file));
-  const known = new Map<string, { mtime: number; size: number }>();
-  for (const row of database.query("SELECT path, mtime, size FROM notes").all() as {
+const scansInFlight = new WeakMap<Database, Promise<unknown>>();
+
+/**
+ * Compares each file's mtime and size against the index and reindexes what
+ * moved. This is the answer to CLAUDE.md's "there are no filesystem change
+ * notifications"; it runs on tab focus and on a background poll.
+ */
+export function scanVault(database: Database, vault: string): Promise<ScanResult> {
+  const previous = scansInFlight.get(database) ?? Promise.resolve();
+  const run = previous.then(
+    () => scanOnce(database, vault),
+    () => scanOnce(database, vault),
+  );
+  scansInFlight.set(database, run);
+  void run.finally(() => {
+    if (scansInFlight.get(database) === run) scansInFlight.delete(database);
+  }).catch(() => undefined);
+  return run;
+}
+
+async function scanOnce(database: Database, vault: string): Promise<ScanResult> {
+  const files = await listIndexableFiles(vault);
+  const known = new Map<string, { mtime: number; size: number; hash: string; indexedAt: number }>();
+  for (const row of database.query("SELECT path, mtime, size, hash, indexed_at FROM notes").all() as {
     path: string;
     mtime: number;
     size: number;
+    hash: string;
+    indexed_at: number;
   }[]) {
-    known.set(row.path, { mtime: row.mtime, size: row.size });
+    known.set(row.path, { mtime: row.mtime, size: row.size, hash: row.hash, indexedAt: row.indexed_at });
   }
 
   const realmIds = await indexRealms(database, vault);
-  const byBasename = await basenameMap(vault);
+  const byBasename = rememberBasenames(database, vault, files);
   let changed = 0;
-  let tasks = 0;
 
   for (const file of files) {
-    const absolute = path.join(vault, file);
-    const stats = await stat(absolute).catch(() => undefined);
+    const stats = await stat(path.join(vault, file)).catch(() => undefined);
     if (!stats) continue;
     const mtime = Math.floor(stats.mtimeMs);
+    const seen = known.get(file);
+    known.delete(file);
     // mtime alone was not enough. Two writes inside one filesystem tick share a
     // timestamp, so an edit could be missed and the index left stale with
     // nothing to notice it — and with no filesystem change notifications
-    // (CLAUDE.md) this scan is the only thing that would have caught it.
-    const seen = known.get(file);
-    if (seen !== undefined && seen.mtime === mtime && seen.size === stats.size) {
-      const row = database
-        .query("SELECT COUNT(*) AS count FROM tasks WHERE note_path = ?")
-        .get(file) as { count?: number } | null;
-      tasks += row?.count ?? 0;
-      known.delete(file);
+    // (CLAUDE.md) this scan is the only thing that would have caught it. Size
+    // catches most such edits; the hash catches the rest, but reading a file
+    // to hash it is only worth doing when its mtime is close enough to when it
+    // was indexed for that race to have happened.
+    const unchanged = seen !== undefined && seen.mtime === mtime && seen.size === stats.size;
+    if (unchanged && seen.indexedAt - mtime >= RACY_WINDOW_MS) continue;
+
+    const snapshot = await readSnapshot(vault, file);
+    if (!snapshot) {
+      forgetNote(database, file);
       continue;
     }
-    tasks += await indexOneNote(database, vault, file, realmIds, byBasename);
-    known.delete(file);
+    if (unchanged && snapshot.hash === seen.hash) {
+      // Same content after all. Recording the later read moves the note out of
+      // the racy window once its mtime is old enough, so it is not read again.
+      database.run("UPDATE notes SET indexed_at = ? WHERE path = ?", [snapshot.readAt, file]);
+      continue;
+    }
+    commitNote(database, snapshot, realmIds, byBasename);
     changed += 1;
   }
 
-  for (const removedPath of known.keys()) {
-    deleteNoteRows(database, removedPath);
+  if (known.size > 0) {
+    database.transaction(() => {
+      for (const removedPath of known.keys()) deleteNoteRows(database, removedPath);
+    })();
   }
 
-  return { notes: files.length, tasks, realms: realmIds.size, changed, removed: known.size };
+  return {
+    notes: countIndexedNotes(database),
+    tasks: countTasks(database),
+    realms: realmIds.size,
+    changed,
+    removed: known.size,
+  };
 }
 
 // -------------------------------------------------------------------- read
@@ -483,16 +650,22 @@ export function queryBlocks(database: Database, notePath: string): BlockRef[] {
   }));
 }
 
-/** The Task Pool: source lines in one Realm, never Daily copies. */
+/**
+ * The Task Pool: source lines in one Realm, never Daily copies.
+ *
+ * The Realm prefix is compared exactly with substr. LIKE treated `_` and `%`
+ * in a Realm's name as wildcards and ignored case, so `My_Realm` also matched
+ * `MyXRealm` and `coding` matched `Coding`.
+ */
 export function queryTasks(database: Database, realm: string): Task[] {
   const rows = database
     .query(
       `SELECT ${TASK_COLUMNS}
          FROM tasks t JOIN notes n ON n.path = t.note_path
-        WHERE t.role = 'source' AND (t.note_path = ? OR t.note_path LIKE ?)
+        WHERE t.role = 'source' AND (t.note_path = ? OR substr(t.note_path, 1, length(?)) = ?)
         ORDER BY t.note_path, t.line_no`,
     )
-    .all(realm, `${realm}/%`) as TaskRow[];
+    .all(realm, `${realm}/`, `${realm}/`) as TaskRow[];
   return rows.map(toTask);
 }
 
@@ -544,25 +717,49 @@ export function queryCommittedBlockIds(database: Database, date: string): string
   return rows.map((row) => row.block_id);
 }
 
+/**
+ * Turns what the user typed into an FTS5 query that cannot be a syntax error.
+ *
+ * Each whitespace-separated token becomes a quoted string with a prefix star,
+ * `"tok"*`, with any `"` inside doubled. Inside quotes FTS5 treats `-`, `:`,
+ * `?`, `+`, parentheses and the words AND, OR, NOT and NEAR as plain text, so
+ * `c++`, `foo-bar`, `what?` and `x: y` all search for what they say. Tokens
+ * with no letter or digit carry nothing the tokenizer would keep, and are
+ * dropped. Returns undefined when nothing searchable is left.
+ */
+export function toFtsQuery(query: string): string | undefined {
+  const tokens = query
+    .split(/\s+/)
+    .filter((token) => /[\p{L}\p{N}]/u.test(token))
+    .map((token) => `"${token.replace(/"/g, '""')}"*`);
+  return tokens.length ? tokens.join(" ") : undefined;
+}
+
+/**
+ * Full-text search over note titles and bodies. User text never reaches FTS5
+ * as syntax (see toFtsQuery); should FTS5 still reject a query, the answer is
+ * no results rather than a failed request.
+ */
 export function searchIndexedNotes(database: Database, query: string, limit = 50): Note[] {
   const needle = query.trim();
   if (needle.length < 2) return [];
-  const rows = database
-    .query(
-      `SELECT n.path AS path, n.id AS id, n.title AS title, n.realm_id AS realm, n.mtime AS mtime
-         FROM notes_fts f
-         JOIN notes n ON n.path = f.path
-        WHERE notes_fts MATCH ?
-        ORDER BY rank
-        LIMIT ?`,
-    )
-    .all(`${needle.replace(/["*]/g, " ")}*`, limit) as {
-    path: string;
-    id: string | null;
-    title: string;
-    realm: string | null;
-    mtime: number;
-  }[];
+  const match = toFtsQuery(needle);
+  if (!match) return [];
+  let rows: { path: string; id: string | null; title: string; realm: string | null; mtime: number }[];
+  try {
+    rows = database
+      .query(
+        `SELECT n.path AS path, n.id AS id, n.title AS title, n.realm_id AS realm, n.mtime AS mtime
+           FROM notes_fts f
+           JOIN notes n ON n.path = f.path
+          WHERE notes_fts MATCH ?
+          ORDER BY rank
+          LIMIT ?`,
+      )
+      .all(match, limit) as typeof rows;
+  } catch {
+    return [];
+  }
 
   return rows.map((row) => ({
     path: row.path,
@@ -640,10 +837,10 @@ export function queryProjects(database: Database, realm: string): Project[] {
   const rows = database
     .query(
       `SELECT path FROM notes
-        WHERE path LIKE ? AND path LIKE '%/index.md'
+        WHERE substr(path, 1, length(?)) = ? AND path LIKE '%/index.md'
         ORDER BY path`,
     )
-    .all(`${realm}/Projects/%`) as { path: string }[];
+    .all(`${realm}/Projects/`, `${realm}/Projects/`) as { path: string }[];
 
   return (
     rows
@@ -653,8 +850,10 @@ export function queryProjects(database: Database, realm: string): Project[] {
       .map((row) => {
         const directory = row.path.slice(0, row.path.lastIndexOf("/"));
         const count = database
-          .query("SELECT COUNT(*) AS count FROM tasks WHERE role = 'source' AND note_path LIKE ?")
-          .get(`${directory}/%`) as { count?: number } | null;
+          .query(
+            "SELECT COUNT(*) AS count FROM tasks WHERE role = 'source' AND substr(note_path, 1, length(?)) = ?",
+          )
+          .get(`${directory}/`, `${directory}/`) as { count?: number } | null;
         return {
           path: directory,
           name: directory.split("/").pop() ?? directory,
