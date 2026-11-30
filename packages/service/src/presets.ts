@@ -6,6 +6,7 @@ import { type OperationContext, OperationError, saveNoteAndIndex } from "./opera
 import { reindexNote } from "./indexer.js";
 import { listRealms, writeFileAtomic } from "./vault.js";
 import { resolveVaultNote } from "./vault-path.js";
+import { withFileLock, withFileLocks } from "./write-lock.js";
 
 /**
  * Presets: the user-level focus rules in `Core/Presets.md` (ADR-0013,
@@ -210,10 +211,13 @@ async function rewrite(
   context: OperationContext,
   change: (entries: unknown[]) => unknown[],
 ): Promise<PresetList> {
-  const content = await readPresetsFile(context.vault);
-  const current = parseFrontmatter(content).frontmatter.presets;
-  const entries = change(Array.isArray(current) ? current : []);
-  await saveNoteAndIndex(context, PRESETS_PATH, replaceFrontmatterEntry(content, "presets", entries));
+  const file = (await resolveVaultNote(context.vault, PRESETS_PATH)).absolute;
+  await withFileLock(file, async () => {
+    const content = await readPresetsFile(context.vault);
+    const current = parseFrontmatter(content).frontmatter.presets;
+    const entries = change(Array.isArray(current) ? current : []);
+    await saveNoteAndIndex(context, PRESETS_PATH, replaceFrontmatterEntry(content, "presets", entries));
+  });
   return { presets: loadPresets(context) };
 }
 
@@ -296,6 +300,21 @@ export interface PresetContext extends OperationContext {
  * the other.
  */
 export async function updatePreset(
+  context: PresetContext,
+  name: string,
+  input: unknown,
+): Promise<PresetList> {
+  // A rename may reach any Realm's config, so every one is locked with
+  // Presets.md before anything is read.
+  const files = await Promise.all(
+    [PRESETS_PATH, ...(await listRealms(context.vault)).map((realm) => `${realm.path}/.realm.md`)].map(
+      async (relative) => (await resolveVaultNote(context.vault, relative)).absolute,
+    ),
+  );
+  return withFileLocks(files, () => updateLocked(context, name, input));
+}
+
+async function updateLocked(
   context: PresetContext,
   name: string,
   input: unknown,

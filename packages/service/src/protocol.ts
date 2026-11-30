@@ -301,7 +301,12 @@ async function runCommand(
     case "note.save": {
       const content = payload.content;
       if (typeof content !== "string") throw invalid('"content" must be a string');
-      return saveNoteAndIndex(context, requireString(payload, "path"), content);
+      return saveNoteAndIndex(
+        context,
+        requireString(payload, "path"),
+        content,
+        optionalString(payload, "baseVersion"),
+      );
     }
     case "task.create": {
       const path = optionalString(payload, "path");

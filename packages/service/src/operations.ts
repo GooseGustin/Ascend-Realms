@@ -18,6 +18,7 @@ import {
   readNote,
   removeTask,
   saveNote,
+  StaleNoteError,
 } from "./vault.js";
 import { resolveVaultNote } from "./vault-path.js";
 import { completeTask, hasOpenChildren } from "./tasks.js";
@@ -130,16 +131,38 @@ export function serviceState(context: OperationContext, inputs: StatusInputs): S
   };
 }
 
-/** Writes a note's full content, then indexes it. */
+/**
+ * Writes a note's full content, then indexes it. With a `baseVersion`, a
+ * note that changed since the client read it is refused with a 409
+ * `note_conflict` whose details carry the note as it is now (`current`, or
+ * `null` when it was deleted), and the file is left alone.
+ */
 export async function saveNoteAndIndex(
   context: OperationContext,
   notePath: string,
   content: string,
+  baseVersion?: string | undefined,
 ): Promise<Note> {
   if (typeof content !== "string") {
     throw new OperationError("invalid_payload", "A note's content must be a string");
   }
-  const saved = await saveNote(context.vault, notePath, content);
+  if (baseVersion !== undefined && typeof baseVersion !== "string") {
+    throw new OperationError("invalid_payload", "A note's base version must be a string");
+  }
+  let saved: Note;
+  try {
+    saved = await saveNote(context.vault, notePath, content, { baseVersion });
+  } catch (error) {
+    if (!(error instanceof StaleNoteError)) throw error;
+    throw new OperationError(
+      "note_conflict",
+      error.current
+        ? `${error.notePath} changed outside this editor since it was opened`
+        : `${error.notePath} was deleted since it was opened`,
+      409,
+      { current: error.current ?? null },
+    );
+  }
   await reindexNote(context.database, context.vault, saved.path);
   reportChange(context, [saved.path]);
   return saved;

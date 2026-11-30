@@ -23,6 +23,7 @@ import { queryRealms, reindexNote } from "./indexer.js";
 import { type OperationContext, OperationError } from "./operations.js";
 import { loadPresets } from "./presets.js";
 import { writeFileAtomic } from "./vault.js";
+import { withFileLock } from "./write-lock.js";
 import { resolveVaultNote } from "./vault-path.js";
 
 /**
@@ -508,18 +509,20 @@ export function renderSession(record: SessionRecord): string {
 export async function appendSession(vault: string, record: SessionRecord): Promise<boolean> {
   const filePath = (await resolveVaultNote(vault, record.path)).absolute;
   await mkdir(path.dirname(filePath), { recursive: true });
-  const existing = await readFile(filePath, "utf8").catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
+  return withFileLock(filePath, async () => {
+    const existing = await readFile(filePath, "utf8").catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    });
+    const section = renderSession(record);
+    const heading = section.split("\n", 1)[0] ?? "";
+    if (existing?.split(/\r?\n/).includes(heading)) return false;
+    const date = path.posix.basename(record.path, ".md");
+    const base = existing ?? `# ${date}\n`;
+    const separator = base.endsWith("\n\n") ? "" : base.endsWith("\n") ? "\n" : "\n\n";
+    await writeFileAtomic(filePath, `${base}${separator}${section}`);
+    return true;
   });
-  const section = renderSession(record);
-  const heading = section.split("\n", 1)[0] ?? "";
-  if (existing?.split(/\r?\n/).includes(heading)) return false;
-  const date = path.posix.basename(record.path, ".md");
-  const base = existing ?? `# ${date}\n`;
-  const separator = base.endsWith("\n\n") ? "" : base.endsWith("\n") ? "\n" : "\n\n";
-  await writeFileAtomic(filePath, `${base}${separator}${section}`);
-  return true;
 }
 
 /**

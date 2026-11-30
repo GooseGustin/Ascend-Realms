@@ -1,11 +1,13 @@
-import { randomUUID } from "node:crypto";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import type { Database } from "bun:sqlite";
 import { localDateString, stripReminderTime } from "@ascend/shared";
 import {
   createDailyNote,
+  dailyNotePath,
   parseTaskLine,
+  readTextIfExists,
   renderTaskLine,
+  writeFileAtomic,
   type ParsedTaskLine,
 } from "./vault.js";
 
@@ -13,7 +15,8 @@ import { isRepeating } from "./vault.js";
 
 export { isRepeating };
 import { queryTasksByBlockId } from "./indexer.js";
-import { resolveVaultNote } from "./vault-path.js";
+import { resolveVaultNote, type VaultPath } from "./vault-path.js";
+import { withFileLock, withFileLocks } from "./write-lock.js";
 
 /**
  * Completing a task.
@@ -140,10 +143,31 @@ export function hasOpenChildren(lines: string[], at: number): boolean {
   return childrenOf(tasks, at).some((line) => !line.parsed.done);
 }
 
-async function writeAtomic(filePath: string, contents: string): Promise<void> {
-  const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-  await writeFile(temporary, contents, "utf8");
-  await rename(temporary, filePath);
+/** One file a multi-file write changed: what it held, and what was written. */
+interface WrittenFile {
+  file: string;
+  before: string;
+  after: string;
+}
+
+/**
+ * Undoes a multi-file write, newest first. Each file goes back only if it
+ * still holds exactly what this write put there. The lock keeps other Ascend
+ * writes out, but Obsidian is a second writer, and restoring over its edit
+ * would lose that edit to save one already lost.
+ */
+async function rollBack(written: WrittenFile[]): Promise<void> {
+  for (const entry of [...written].reverse()) {
+    // One file that cannot be read or restored must not stop the others, and
+    // the caller rethrows the failure that started the rollback.
+    try {
+      if ((await readTextIfExists(entry.file)) === entry.after) {
+        await writeFileAtomic(entry.file, entry.before);
+      }
+    } catch {
+      continue;
+    }
+  }
 }
 
 /**
@@ -190,58 +214,105 @@ export async function completeTask(
   vault: string,
   target: CompletionTarget,
 ): Promise<CompletionResult> {
-  const primaryPath = (await resolveVaultNote(vault, target.path)).absolute;
-  const primaryBefore = await readFile(primaryPath, "utf8");
+  const primary = await resolveVaultNote(vault, target.path);
+  // The twins are only known once the primary line has been read, and every
+  // file must be locked before any is read, in one fixed order, or ticking the
+  // source and its Daily copy at once would deadlock. So the files are found
+  // first, then locked together, then read again under the lock; if the set
+  // changed in between, the lock is released and the files found again.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const twins = await findTwins(database, vault, primary, target);
+    if (twins === undefined) return { written: [], changed: 0 };
+    const files = [primary.absolute, ...twins.map((twin) => twin.absolute)];
+    const result = await withFileLocks(files, async () => {
+      const current = await findTwins(database, vault, primary, target);
+      if (current === undefined) return { written: [], changed: 0 };
+      if (!sameFiles(current, twins)) return undefined;
+      return completeLocked(primary, twins, target);
+    });
+    if (result) return result;
+  }
+  throw new Error(`The copies of that task kept changing while it was being completed; try again`);
+}
+
+/**
+ * The other files that hold the task's block id, or `undefined` when the
+ * primary line is not a task. Read from the index; a repeating task has no
+ * twins in this sense (see {@link completeTask}).
+ */
+async function findTwins(
+  database: Database,
+  vault: string,
+  primary: VaultPath,
+  target: CompletionTarget,
+): Promise<VaultPath[] | undefined> {
+  const lines = (await readFile(primary.absolute, "utf8")).split(/\r?\n/);
+  const at = locate(lines, target);
+  const parsed = at < 0 ? undefined : parseTaskLine(lines[at] ?? "", at + 1);
+  if (!parsed) return undefined;
+  if (!parsed.blockId || isRepeating(parsed.text)) return [];
+  const paths = [
+    ...new Set(
+      queryTasksByBlockId(database, parsed.blockId)
+        .map((task) => task.path)
+        .filter((twinPath) => twinPath !== primary.relative),
+    ),
+  ];
+  return Promise.all(paths.map((twinPath) => resolveVaultNote(vault, twinPath)));
+}
+
+function sameFiles(left: VaultPath[], right: VaultPath[]): boolean {
+  const key = (files: VaultPath[]) => files.map((file) => file.absolute).sort().join("\n");
+  return key(left) === key(right);
+}
+
+/** The completion itself, with the primary file and every twin already locked. */
+async function completeLocked(
+  primary: VaultPath,
+  twins: VaultPath[],
+  target: CompletionTarget,
+): Promise<CompletionResult> {
+  const primaryBefore = await readFile(primary.absolute, "utf8");
   const primaryLines = primaryBefore.split(/\r?\n/);
   const at = locate(primaryLines, target);
-  if (at < 0) return { written: [], changed: 0 };
-
-  const parsed = parseTaskLine(primaryLines[at] ?? "", at + 1);
+  const parsed = at < 0 ? undefined : parseTaskLine(primaryLines[at] ?? "", at + 1);
   if (!parsed) return { written: [], changed: 0 };
 
-  let primary = applyCompletion(primaryLines, at, target.done);
+  let next = applyCompletion(primaryLines, at, target.done);
   if (parsed.blockId) {
-    const siblings = applyToBlockId(primary.lines, parsed.blockId, target.done);
-    primary = { lines: siblings.lines, changed: primary.changed + siblings.changed };
+    const siblings = applyToBlockId(next.lines, parsed.blockId, target.done);
+    next = { lines: siblings.lines, changed: next.changed + siblings.changed };
   }
   // No early return when nothing changed here: an editor tick saves the note
   // with the box already flipped and then calls this (HANDOFF.md §8, trap 7),
   // so the primary file is often already in the requested state and the work
   // that remains is reaching the other copy.
 
-  // Every other file holding the block id gets the same state. A repeating
-  // task has no twins in this sense: see the note above.
-  const twins =
-    parsed.blockId && !isRepeating(parsed.text)
-      ? [
-          ...new Set(
-            queryTasksByBlockId(database, parsed.blockId)
-              .map((task) => task.path)
-              .filter((twinPath) => twinPath !== target.path),
-          ),
-        ]
-      : [];
-
-  const written: string[] = [];
-  await writeAtomic(primaryPath, primary.lines.join("\n"));
-  written.push(target.path);
-
+  const written: WrittenFile[] = [];
+  const writtenPaths: string[] = [];
   try {
+    const primaryAfter = next.lines.join("\n");
+    await writeFileAtomic(primary.absolute, primaryAfter);
+    written.push({ file: primary.absolute, before: primaryBefore, after: primaryAfter });
+    writtenPaths.push(target.path);
+
     for (const twin of twins) {
-      const twinPath = (await resolveVaultNote(vault, twin)).absolute;
-      const twinLines = (await readFile(twinPath, "utf8")).split(/\r?\n/);
-      const updated = applyToBlockId(twinLines, parsed.blockId ?? "", target.done);
+      const before = await readFile(twin.absolute, "utf8");
+      const updated = applyToBlockId(before.split(/\r?\n/), parsed.blockId ?? "", target.done);
       if (updated.changed === 0) continue;
-      await writeAtomic(twinPath, updated.lines.join("\n"));
-      written.push(twin);
+      const after = updated.lines.join("\n");
+      await writeFileAtomic(twin.absolute, after);
+      written.push({ file: twin.absolute, before, after });
+      writtenPaths.push(twin.relative);
     }
   } catch (error) {
-    // Put the first file back rather than leave one copy ticked and one not.
-    await writeAtomic(primaryPath, primaryBefore);
+    // Every file already written goes back, rather than leave one copy
+    // ticked and another not.
+    await rollBack(written);
     throw error;
   }
 
-  return { written, changed: primary.changed };
+  return { written: writtenPaths, changed: next.changed };
 }
 
 export interface CarryResult {
@@ -260,15 +331,17 @@ export async function deferTask(
   target: { path: string; line?: number; blockId?: string },
 ): Promise<boolean> {
   const filePath = (await resolveVaultNote(vault, target.path)).absolute;
-  const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
-  const at = locate(lines, { ...target, done: false });
-  if (at < 0) return false;
-  const parsed = parseTaskLine(lines[at] ?? "", at + 1);
-  if (!parsed) return false;
+  return withFileLock(filePath, async () => {
+    const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
+    const at = locate(lines, { ...target, done: false });
+    if (at < 0) return false;
+    const parsed = parseTaskLine(lines[at] ?? "", at + 1);
+    if (!parsed) return false;
 
-  lines[at] = renderTaskLine({ ...parsed, done: false, deferred: true });
-  await writeAtomic(filePath, lines.join("\n"));
-  return true;
+    lines[at] = renderTaskLine({ ...parsed, done: false, deferred: true });
+    await writeFileAtomic(filePath, lines.join("\n"));
+    return true;
+  });
 }
 
 /**
@@ -278,22 +351,51 @@ export async function deferTask(
  * The copy arrives untimed. Its leading time was a decision about yesterday's
  * shape, and re-arming it silently would fire a notification at an hour that
  * already failed once (DESIGN.md §5).
+ *
+ * Carrying is idempotent. A line already deferred or done has been dealt with,
+ * so a double click carries once. And when today's Plan already holds an open
+ * copy with the same block id, as a crash between the two writes leaves it,
+ * only yesterday's line is deferred. If the second write fails, the first is
+ * rolled back.
  */
 export async function carryTask(
   vault: string,
   target: { path: string; line?: number; blockId?: string },
   date = localDateString(),
 ): Promise<CarryResult> {
-  const filePath = (await resolveVaultNote(vault, target.path)).absolute;
-  const lines = (await readFile(filePath, "utf8")).split(/\r?\n/);
+  const source = await resolveVaultNote(vault, target.path);
+  const daily = await resolveVaultNote(vault, dailyNotePath(date));
+  if (source.absolute === daily.absolute) {
+    throw new Error("A task cannot be carried into the note it is already in");
+  }
+  return withFileLocks([source.absolute, daily.absolute], () =>
+    carryLocked(vault, source.absolute, target, date),
+  );
+}
+
+async function carryLocked(
+  vault: string,
+  filePath: string,
+  target: { path: string; line?: number; blockId?: string },
+  date: string,
+): Promise<CarryResult> {
+  const sourceBefore = await readFile(filePath, "utf8");
+  const lines = sourceBefore.split(/\r?\n/);
   const at = locate(lines, { ...target, done: false });
   if (at < 0) return { written: [], carried: 0 };
   const parsed = parseTaskLine(lines[at] ?? "", at + 1);
-  if (!parsed) return { written: [], carried: 0 };
+  if (!parsed || parsed.deferred || parsed.done) return { written: [], carried: 0 };
 
   const dailyPath = await createDailyNote(vault, date);
   const dailyFile = (await resolveVaultNote(vault, dailyPath)).absolute;
-  const dailyLines = (await readFile(dailyFile, "utf8")).split(/\r?\n/);
+  const dailyBefore = await readFile(dailyFile, "utf8");
+  const dailyLines = dailyBefore.split(/\r?\n/);
+  const alreadyCarried =
+    parsed.blockId !== undefined &&
+    dailyLines.some((text, index) => {
+      const copy = parseTaskLine(text, index + 1);
+      return copy !== undefined && copy.blockId === parsed.blockId && !copy.done && !copy.deferred;
+    });
 
   const carried = (parsed.carried ?? 0) + 1;
   // Through the shared grammar, so an `@1430` is dropped as surely as `14:30`.
@@ -308,12 +410,23 @@ export async function carryTask(
     marker: "-",
   });
 
-  const planAt = dailyLines.indexOf("## Plan");
-  dailyLines.splice(planAt === -1 ? dailyLines.length : planAt + 1, 0, line);
-  await writeAtomic(dailyFile, dailyLines.join("\n"));
+  const written: WrittenFile[] = [];
+  try {
+    if (!alreadyCarried) {
+      const planAt = dailyLines.indexOf("## Plan");
+      dailyLines.splice(planAt === -1 ? dailyLines.length : planAt + 1, 0, line);
+      const dailyAfter = dailyLines.join("\n");
+      await writeFileAtomic(dailyFile, dailyAfter);
+      written.push({ file: dailyFile, before: dailyBefore, after: dailyAfter });
+    }
 
-  lines[at] = renderTaskLine({ ...parsed, done: false, deferred: true });
-  await writeAtomic(filePath, lines.join("\n"));
+    lines[at] = renderTaskLine({ ...parsed, done: false, deferred: true });
+    await writeFileAtomic(filePath, lines.join("\n"));
+  } catch (error) {
+    // Today's copy goes back rather than leave the task open in both days.
+    await rollBack(written);
+    throw error;
+  }
 
-  return { written: [dailyPath, target.path], carried };
+  return { written: alreadyCarried ? [target.path] : [dailyPath, target.path], carried };
 }

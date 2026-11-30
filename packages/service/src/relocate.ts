@@ -5,6 +5,7 @@ import { locateFrontmatter } from "./frontmatter.js";
 import { isNotFound, listMarkdownFiles, statIfExists, writeFileAtomic } from "./vault.js";
 import { assertPlainName, resolveVaultEntry } from "./vault-path.js";
 import { type PathMove, rewriteMovedLinks } from "./links.js";
+import { withFileLocks } from "./write-lock.js";
 
 /**
  * Moving and copying notes and folders.
@@ -112,8 +113,9 @@ export async function moveEntry(
   if (path.resolve(sourcePath) === path.resolve(targetPath)) {
     throw new Error("That is already where it lives.");
   }
-  await rename(sourcePath, targetPath);
-  
+  // A save to the note mid-move would recreate it at the old path.
+  await withFileLocks([sourcePath, targetPath], () => rename(sourcePath, targetPath));
+
   // Rewrite inbound wiki links
   const rewritten = await rewriteInboundLinks(vault, from, toRelative(vault, targetPath));
   
@@ -167,7 +169,9 @@ export async function renameEntry(
       }
     : guarded;
 
-  await rename(resolvedSource.absolute, target.absolute);
+  await withFileLocks([resolvedSource.absolute, target.absolute], () =>
+    rename(resolvedSource.absolute, target.absolute),
+  );
 
   // Rewrite inbound wiki links
   const rewritten = await rewriteInboundLinks(vault, from, target.relative);
@@ -205,25 +209,40 @@ async function rewriteInboundLinks(
   if (moves.length === 0) return [];
   const before = after.map((file) => (moved(file) ? `${from}${file.slice(to.length)}` : file));
 
-  const changes: Array<{ path: string; original: string; next: string; count: number }> = [];
-  for (const file of after) {
-    const original = await readFile(path.join(vault, file), "utf8");
-    const { content, count } = rewriteMovedLinks(original, moves, before, after);
-    if (count > 0) changes.push({ path: file, original, next: content, count });
-  }
+  type Change = { path: string; original: string; next: string; count: number };
+  const rewrite = async (files: string[]): Promise<Change[]> => {
+    const found: Change[] = [];
+    for (const file of files) {
+      const original = await readFile(path.join(vault, file), "utf8");
+      const { content, count } = rewriteMovedLinks(original, moves, before, after);
+      if (count > 0) found.push({ path: file, original, next: content, count });
+    }
+    return found;
+  };
 
-  const written: typeof changes = [];
-  try {
-    for (const change of changes) {
-      await writeFileAtomic(path.join(vault, change.path), change.next);
-      written.push(change);
-    }
-  } catch (error) {
-    for (const change of written) {
-      await writeFileAtomic(path.join(vault, change.path), change.original);
-    }
-    throw error;
-  }
+  // The notes that link in are found first, then locked together and read
+  // again under the lock, so a tick or a save landing in between is kept.
+  const linking = (await rewrite(after)).map((change) => change.path);
+  if (linking.length === 0) return [];
+  const changes = await withFileLocks(
+    linking.map((file) => path.join(vault, file)),
+    async () => {
+      const fresh = await rewrite(linking);
+      const written: Change[] = [];
+      try {
+        for (const change of fresh) {
+          await writeFileAtomic(path.join(vault, change.path), change.next);
+          written.push(change);
+        }
+      } catch (error) {
+        for (const change of written) {
+          await writeFileAtomic(path.join(vault, change.path), change.original);
+        }
+        throw error;
+      }
+      return fresh;
+    },
+  );
 
   return changes.map(({ path: file, count }) => ({ path: file, count }));
 }
