@@ -1,5 +1,5 @@
 import { BLOCKING_MESSAGES, type BlockingRules, parseBlockingRules } from "@ascend/shared";
-import { closedPasses, compileRules, type DnrRule, nextChange, sameRules } from "./rules.js";
+import { compileRules, type DnrRule, newlyShut, nextChange, sameRules } from "./rules.js";
 
 /**
  * Keeps the browser enforcing what the Service last said (issue #12).
@@ -40,10 +40,13 @@ export interface EnforcerDeps {
    */
   scheduleExpiry(at: number | undefined): void;
   /**
-   * A Soft Block pass on these hosts just closed. Tabs already on them are
-   * reloaded, so the challenge meets them (issue #13).
+   * The rules just changed. Every tab for which `shut(url)` is true was open
+   * and is now blocked or challenged, and is reloaded so the new rules meet
+   * it: DNR acts only on new page loads. That covers a run starting with the
+   * tab already open (issue #49), a site newly blocked mid-run, and a Soft
+   * Block pass closing while its challenge stays (issue #13).
    */
-  passesClosed?: (hosts: string[]) => void;
+  reloadShut?: (shut: (url: string | undefined) => boolean) => void;
   /** Sends a command to the Service; rejects when there is no connection. */
   request(type: string, payload: Record<string, unknown>): Promise<unknown>;
   now(): number;
@@ -110,8 +113,7 @@ export function createEnforcer(deps: EnforcerDeps): Enforcer {
         desired,
       );
       deps.clearFault?.();
-      const closed = closedPasses(existing, desired);
-      if (closed.length > 0) deps.passesClosed?.(closed);
+      deps.reloadShut?.((url) => newlyShut(existing, desired, url));
     } catch (caught) {
       // Chrome changed nothing, so the browser is enforcing the old rules or
       // none while the user believes the run is protected. Say so, loudly:
