@@ -205,6 +205,30 @@ test("the macOS purge hands osascript the path itself, not a PowerShell variable
   expect(command[command.length - 1]).toBe("/Users/me/vault/.ascend/trash/x/content");
 });
 
+test("the Windows purge sends to the Recycle Bin and takes the path from the environment", () => {
+  const command = osTrashCommand("win32", "C:\\vault\\.ascend\\trash\\x\\content");
+  const script = command[command.length - 1] ?? "";
+  expect(command[0]).toBe("powershell");
+  expect(script).toContain("SendToRecycleBin");
+  expect(script).toContain("$env:ASCEND_TRASH_PATH");
+  expect(script).not.toContain("C:\\vault");
+  // `|` inside a method call is a pipeline in PowerShell and fails to parse.
+  expect(script).not.toMatch(/0x\w+\s*\|/);
+});
+
+test.skipIf(process.platform !== "win32")("the Windows purge script parses in PowerShell", async () => {
+  const script = osTrashCommand("win32", "unused").at(-1) ?? "";
+  const check =
+    "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:ASCEND_SCRIPT, [ref]$null, [ref]$e); if ($e.Count) { $e | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; exit 1 }";
+  const proc = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command", check], {
+    env: { ...process.env, ASCEND_SCRIPT: script },
+    stderr: "pipe",
+  });
+  const code = await proc.exited;
+  expect(await new Response(proc.stderr).text()).toBe("");
+  expect(code).toBe(0);
+}, 30_000);
+
 test("restoreFromTrash fails for non-existent entry", async () => {
   const result = await restoreFromTrash(getCtx(), "non-existent-id");
   expect(result.ok).toBe(false);
