@@ -3,6 +3,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { Note } from "@ascend/shared";
 import { dailyNotePath, localDateString } from "@ascend/shared";
 import { NotesWidget } from "../src/widgets";
+import { markdownHighlighting } from "../src/NoteEditor";
+import { tags, type Tag } from "@lezer/highlight";
 
 afterEach(cleanup);
 
@@ -48,5 +50,20 @@ describe("the Notes widget", () => {
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Raw" })).toBeNull();
     expect(screen.queryByRole("group", { name: "View" })).toBeNull();
+  });
+});
+
+describe("editor fonts", () => {
+  /** The CSS rule CodeMirror generates for the class it gives these tags. */
+  function ruleFor(tag: Tag): string {
+    const className = markdownHighlighting.style([tag]);
+    if (!className) return "";
+    const rules = markdownHighlighting.module?.getRules() ?? "";
+    return rules.split("}").find((rule) => rule.includes(`.${className.split(" ")[0]}`)) ?? "";
+  }
+
+  test("only code is monospace; paragraph text keeps the body font", () => {
+    expect(ruleFor(tags.monospace)).toContain("var(--mono)");
+    expect(ruleFor(tags.content)).not.toContain("var(--mono)");
   });
 });

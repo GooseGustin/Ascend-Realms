@@ -64,7 +64,11 @@ const flashedLine = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-const markdownHighlighting = HighlightStyle.define([
+/**
+ * How Markdown tokens look in the editor. Exported for the test that keeps
+ * body text in the body font.
+ */
+export const markdownHighlighting = HighlightStyle.define([
   {
     tag: tags.heading1,
     fontSize: "1.6em",
@@ -84,7 +88,9 @@ const markdownHighlighting = HighlightStyle.define([
   { tag: tags.strikethrough, textDecoration: "line-through", opacity: "0.6" },
   { tag: tags.link, color: "var(--accent)", textDecoration: "underline" },
   { tag: tags.url, color: "var(--text-dim)" },
-  { tag: [tags.monospace, tags.content], fontFamily: "var(--mono)" },
+  // Only code is monospace. `tags.content` is every plain paragraph in the
+  // Markdown grammar; giving it the code font set all body text in Consolas.
+  { tag: tags.monospace, fontFamily: "var(--mono)" },
   { tag: tags.quote, color: "var(--text-dim)", fontStyle: "italic" },
   { tag: tags.list, color: "var(--text)" },
   { tag: tags.processingInstruction, color: "var(--text-dim)", opacity: "0.55" },
