@@ -279,12 +279,23 @@ export async function restoreFromTrash(
  */
 export function osTrashCommand(platform: NodeJS.Platform, absPath: string): string[] {
   if (platform === "win32") {
+    // The old script never worked: `0x4 | 0x10` is a pipeline in PowerShell,
+    // not a bitwise OR, so it failed to parse, and MoveHere on the item's own
+    // parent folder would only have moved it onto itself. The VisualBasic
+    // FileSystem API sends a file or a folder to the Recycle Bin and throws on
+    // failure. The path still arrives through the environment, never the
+    // script text, so no quoting can break out of it.
+    const recycle =
+      "[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin";
     return [
       "powershell",
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      `try { $shell = New-Object -ComObject Shell.Application; $folder = $shell.NameSpace((Get-Item -LiteralPath $env:ASCEND_TRASH_PATH).Parent.FullName); $item = $folder.ParseName((Get-Item -LiteralPath $env:ASCEND_TRASH_PATH).Name); $folder.MoveHere($item, 0x4 | 0x10) } catch { exit 1 }`,
+      "try { Add-Type -AssemblyName Microsoft.VisualBasic; $p = $env:ASCEND_TRASH_PATH; " +
+        `if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, ${recycle}) } ` +
+        `elseif (Test-Path -LiteralPath $p -PathType Leaf) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, ${recycle}) } ` +
+        "else { exit 2 } } catch { [Console]::Error.WriteLine($_); exit 1 }",
     ];
   }
   if (platform === "darwin") {
