@@ -3,9 +3,15 @@ import { EXTENSION_ID, EXTENSION_ORIGIN, NATIVE_HOST_NAME } from "@ascend/shared
 import { homedir } from "node:os";
 import path from "node:path";
 import { access, mkdir, writeFile, chmod } from "node:fs/promises";
-import { clearLock, isProcessRunning, readLock, readToken, startService } from "./internal.js";
+import {
+  clearLock,
+  isProcessRunning,
+  readLock,
+  readToken,
+  ServiceAlreadyRunningError,
+  startService,
+} from "./internal.js";
 import { getConfigDir, getEnvironment, readConfig, writeConfig } from "./config.js";
-import { bootstrapVault } from "./vault.js";
 import { VERSION } from "./help.js";
 
 interface ParsedArgs {
@@ -318,10 +324,17 @@ async function foreground(parsed: ParsedArgs): Promise<void> {
   const vault = parsed.vault ?? config.vault;
   if (!vault) throw new Error("No vault selected. Run `ascend --vault <path>` to establish one.");
   const resolved = path.resolve(vault);
-  if (!parsed.noBootstrap) await bootstrapVault(resolved, environment);
+  // startService takes the lock before it bootstraps. Bootstrapping or saving
+  // the config here first let a second start move files in another vault and
+  // point the config at it, and only then find a Service already running.
+  const service = await startService({
+    configDir,
+    environment,
+    vault: resolved,
+    bootstrap: !parsed.noBootstrap,
+  });
   await writeConfig(configDir, { ...config, environment, vault: resolved });
   await ensureNativeHost(configDir);
-  const service = await startService({ configDir, environment, vault: resolved, bootstrap: false });
   console.log(`Ascend Service listening on http://127.0.0.1:${service.server.port}`);
   console.log(`Vault: ${service.vault}`);
   console.log(`Config: ${configDir}`);
@@ -341,8 +354,12 @@ async function backgroundStart(parsed: ParsedArgs): Promise<void> {
   const vault = parsed.vault ?? config.vault;
   if (!vault) throw new Error("No vault selected. Run `ascend --vault <path>` to establish one.");
   const resolved = path.resolve(vault);
-  await bootstrapVault(resolved, environment);
-  await writeConfig(configDir, { ...config, environment, vault: resolved });
+  // Refuse before the child starts, so `start` reports the running Service.
+  // The child bootstraps and saves the config itself, after taking the lock.
+  const running = await readLock(configDir);
+  if (running?.pid !== undefined && isProcessRunning(running.pid)) {
+    throw new ServiceAlreadyRunningError({ ...running, token: "" });
+  }
   // cli.ts is the entry point; cli-commands.ts has no import.meta.main block,
   // so spawning this module would exit immediately and never take the lock.
   const child = Bun.spawn(
@@ -353,7 +370,6 @@ async function backgroundStart(parsed: ParsedArgs): Promise<void> {
       `--config-dir=${configDir}`,
       `--environment=${environment}`,
       `--vault=${resolved}`,
-      "--no-bootstrap",
     ],
     { detached: true, stdout: "ignore", stderr: "ignore" },
   );
