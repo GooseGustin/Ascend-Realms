@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
 import { useState } from "react";
 import { EditorView } from "@codemirror/view";
-import { undo } from "@codemirror/commands";
+import { history, undo } from "@codemirror/commands";
+import { EditorState } from "@codemirror/state";
+import { toggleTaskLine, type TaskToggle } from "../src/decorations";
 import type { Note } from "@ascend/shared";
 import { NotesWidget } from "../src/widgets";
 
@@ -122,5 +124,21 @@ describe("switching notes", () => {
     });
     expect(editorIn(container).state.doc.toString()).toBe(reloaded);
     expect(saves).toEqual([]);
+  });
+});
+
+describe("ticking a box in the editor", () => {
+  test("is not undoable, so Ctrl+Z cannot write the old box back past the cascade", () => {
+    const before = "# Tasks\n\n- [ ] first task\n";
+    const after = "# Tasks\n\n- [x] first task\n";
+    const view = new EditorView({ state: EditorState.create({ doc: before, extensions: [history()] }) });
+    const toggles: TaskToggle[] = [];
+    toggleTaskLine(view, 3, (change) => toggles.push(change));
+    expect(view.state.doc.toString()).toBe(after);
+    expect(toggles).toEqual([{ content: after, line: 3, done: true }]);
+
+    undo(view);
+    expect(view.state.doc.toString()).toBe(after);
+    view.destroy();
   });
 });

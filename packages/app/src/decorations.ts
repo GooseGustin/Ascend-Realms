@@ -5,6 +5,7 @@ import {
   type Range,
   StateEffect,
   StateField,
+  Transaction,
 } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
@@ -488,7 +489,7 @@ export function buildPreview(
  * becomes done; nothing here ever *sets* deferred, because that is carry-over's
  * decision and not a click's (DESIGN.md §5).
  */
-function toggleTaskLine(
+export function toggleTaskLine(
   view: EditorView,
   lineNumber: number,
   onAction?: (change: TaskToggle) => void,
@@ -499,7 +500,14 @@ function toggleTaskLine(
   const box = task[3] ?? " ";
   const next = box.toLowerCase() === "x" ? " " : "x";
   const at = line.from + (task[0] ?? "").indexOf(`[${box}]`);
-  view.dispatch({ changes: { from: at + 1, to: at + 2, insert: next } });
+  // Not undoable. The Service applies the tick's cascade to subtasks and to
+  // the other copy of a committed task; Ctrl+Z reverting only this character
+  // would let autosave write the old box back, outside the completion route,
+  // and leave those copies disagreeing (HANDOFF §8 trap 7). Untick by clicking.
+  view.dispatch({
+    changes: { from: at + 1, to: at + 2, insert: next },
+    annotations: Transaction.addToHistory.of(false),
+  });
   // Ticking a box is a discrete act, not typing: it persists straight away
   // rather than waiting for an explicit save the user has no reason to expect.
   // Report the line, not just the text: completion has to cascade through
