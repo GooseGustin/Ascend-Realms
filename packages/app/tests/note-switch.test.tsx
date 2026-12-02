@@ -53,7 +53,6 @@ function Harness({
       note={note(path)}
       draft={draft}
       saveState="saved"
-      view="raw"
       pinned={false}
       onChange={(content) => {
         saves.push({ path, content });
@@ -62,7 +61,6 @@ function Harness({
       onAction={() => undefined}
       onFollow={() => undefined}
       highlightLine={undefined}
-      onView={() => undefined}
       onPin={() => undefined}
       emptyAction={() => undefined}
     />
