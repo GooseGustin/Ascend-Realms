@@ -77,6 +77,18 @@ const PANEL_NAMES: Record<PanelId, string> = {
 /** How many recently opened notes the switcher remembers. */
 const RECENT_LIMIT = 20;
 
+/**
+ * The open lines the Task Pool shows for one Realm. Core is the hub, so its
+ * pool also carries every other Realm's pool, each fetched by the same
+ * per-Realm query the Realm itself uses; the widget splits them back out.
+ */
+async function poolTasks(realm: string, realms: readonly SharedRealm[]): Promise<SharedTask[]> {
+  if (realm !== "Core") return (await api.tasks(realm)).tasks;
+  const others = realms.filter((item) => item.path !== "Core").map((item) => item.path);
+  const results = await Promise.all(["Core", ...others].map((path) => api.tasks(path)));
+  return results.flatMap((result) => result.tasks);
+}
+
 /** The workspace shell: all state, all data loading, and the one keyboard listener. */
 export function App() {
   const [realms, setRealms] = useState<SharedRealm[]>([]);
@@ -310,14 +322,14 @@ export function App() {
         // Today's Daily Note is created on demand and is what the user lands on:
         // DESIGN.md §5 makes the plan the first thing you see.
         const [taskData, projectData, pinData, yesterdayData, dailyNote] = await Promise.all([
-          api.tasks(realmPath),
+          poolTasks(realmPath, bootstrap.realms),
           api.projects(realmPath),
           api.pins().catch(() => ({ pins: [] })),
           api.yesterday().catch(() => ({ tasks: [] as SharedTask[] })),
           api.daily().catch(() => null),
         ]);
         const daily = realmPath === "Core" ? (dailyNote?.path ?? null) : null;
-        setTasks(taskData.tasks);
+        setTasks(taskData);
         setProjects(projectData.projects);
         setPins(pinData.pins);
         setYesterday(yesterdayData.tasks);
@@ -409,14 +421,17 @@ export function App() {
     return () => window.removeEventListener("focus", onFocus);
   }, [load, selectedRealm, selectedPath, flushDraft]);
 
-  const refreshTasks = useCallback(async (forRealm: string) => {
-    const [taskData, yesterdayData] = await Promise.all([
-      api.tasks(forRealm),
-      api.yesterday().catch(() => ({ tasks: [] as SharedTask[] })),
-    ]);
-    setTasks(taskData.tasks);
-    setYesterday(yesterdayData.tasks);
-  }, []);
+  const refreshTasks = useCallback(
+    async (forRealm: string) => {
+      const [taskData, yesterdayData] = await Promise.all([
+        poolTasks(forRealm, realms),
+        api.yesterday().catch(() => ({ tasks: [] as SharedTask[] })),
+      ]);
+      setTasks(taskData);
+      setYesterday(yesterdayData.tasks);
+    },
+    [realms],
+  );
 
   const refreshFiles = useCallback(async () => {
     const bootstrap = await api.bootstrap();
@@ -755,7 +770,12 @@ export function App() {
             head={({ open: isOpen, toggle }) => (
               <PoolHead
                 realm={selectedRealm}
-                count={tasks.filter((task) => !task.done).length}
+                // The Realm's own lines: in Core the other Realms' sections
+                // carry their own counts.
+                count={
+                  tasks.filter((task) => !task.done && task.path.startsWith(`${selectedRealm}/`))
+                    .length
+                }
                 open={isOpen}
                 flat={flatPool}
                 value={taskText}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import type { Task as SharedTask } from "@ascend/shared";
 import { ChevronDown, ChevronRight, ListChecks, Plus, Repeat, Trash2 } from "lucide-react";
 import { api } from "../api";
@@ -19,12 +19,10 @@ function isRepeating(text: string): boolean {
 
 /**
  * A Realm's own `Tasks.md` is the Realm's master list and is named as such;
- * anything under `Projects/` is named by its project. In Core the Pool spans
- * every Realm, so there the Realm is the grouping.
+ * anything under `Projects/` is named by its project.
  */
 function groupOf(task: SharedTask, realm: string): string {
   const parts = task.path.split("/");
-  if (realm === "Core") return parts[0] ?? "Core";
   if (parts[1] === "Projects" && parts[2]) return parts[2];
   if (parts[1] === "Tasks.md") return "Realm master tasks";
   return parts.slice(1).join("/").replace(/\.md$/, "") || realm;
@@ -225,13 +223,18 @@ export function TaskPoolWidget({
     };
   }, [tasks]);
 
-  const groups = useMemo(() => {
-    const byGroup = new Map<string, SharedTask[]>();
+  // The Realm's own lines come first. In Core the list also carries every
+  // other Realm's pool (see `poolTasks` in App.tsx), and each of those becomes
+  // a section below, in the order the Realms were fetched.
+  const { own, others } = useMemo(() => {
+    const byRealm = new Map<string, SharedTask[]>();
     for (const task of visible) {
-      const key = groupOf(task, realm);
-      byGroup.set(key, [...(byGroup.get(key) ?? []), task]);
+      const key = task.path.split("/")[0] ?? realm;
+      byRealm.set(key, [...(byRealm.get(key) ?? []), task]);
     }
-    return [...byGroup.entries()].sort(([a], [b]) => a.localeCompare(b));
+    const ownTasks = byRealm.get(realm) ?? [];
+    byRealm.delete(realm);
+    return { own: ownTasks, others: [...byRealm.entries()] };
   }, [visible, realm]);
 
   if (tasks.length === 0) return <div className="muted small">No open tasks here yet.</div>;
@@ -243,8 +246,60 @@ export function TaskPoolWidget({
     );
   }
 
+  const groups = (forRealm: string, list: SharedTask[]) => (
+    <PoolGroups
+      tasks={list}
+      realm={forRealm}
+      committed={committed}
+      onCommit={onCommit}
+      onToggle={onToggle}
+      onRemove={onRemove}
+    />
+  );
+
   return (
     <div className="pool">
+      {own.length > 0 ? (
+        groups(realm, own)
+      ) : (
+        <div className="muted small">No open tasks in {realm}.</div>
+      )}
+      {others.map(([other, list]) => (
+        <RealmSection key={other} realm={other} count={list.length}>
+          {groups(other, list)}
+        </RealmSection>
+      ))}
+    </div>
+  );
+}
+
+/** One Realm's lines, grouped by the note they live in. */
+function PoolGroups({
+  tasks,
+  realm,
+  committed,
+  onCommit,
+  onToggle,
+  onRemove,
+}: {
+  tasks: SharedTask[];
+  realm: string;
+  committed: ReadonlySet<string>;
+  onCommit: (task: SharedTask) => void;
+  onToggle: (task: SharedTask, done: boolean) => void;
+  onRemove: (task: SharedTask) => void;
+}) {
+  const groups = useMemo(() => {
+    const byGroup = new Map<string, SharedTask[]>();
+    for (const task of tasks) {
+      const key = groupOf(task, realm);
+      byGroup.set(key, [...(byGroup.get(key) ?? []), task]);
+    }
+    return [...byGroup.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [tasks, realm]);
+
+  return (
+    <>
       {groups.map(([group, groupTasks]) => (
         <div key={group} className="pool-group">
           <div className="pool-heading">
@@ -264,6 +319,37 @@ export function TaskPoolWidget({
           </div>
         </div>
       ))}
-    </div>
+    </>
+  );
+}
+
+/**
+ * Another Realm's pool, shown under Core's. It collapses on its own so a busy
+ * Realm can be folded away without leaving Core.
+ */
+function RealmSection({
+  realm,
+  count,
+  children,
+}: {
+  realm: string;
+  count: number;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section className="pool-realm" aria-label={`${realm} tasks`}>
+      <button
+        className="pool-realm-heading"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        type="button"
+      >
+        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        {realm}
+        <span className="pool-heading-count">{count} open</span>
+      </button>
+      {open && <div className="pool">{children}</div>}
+    </section>
   );
 }

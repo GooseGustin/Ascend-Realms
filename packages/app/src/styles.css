@@ -533,6 +533,14 @@ button, input, textarea { font: inherit; color: inherit; }
   text-transform: uppercase; color: var(--accent); margin-bottom: 6px;
 }
 .pool-heading-count { color: var(--text-dim); }
+/* Another Realm's pool under Core's: a rule above it, so the sections read as separate pools. */
+.pool-realm { border-top: 1px solid var(--line); padding-top: 12px; }
+.pool-realm-heading {
+  display: flex; align-items: center; gap: 6px; margin-bottom: 10px;
+  border: none; background: none; padding: 0; cursor: pointer;
+  font-size: 13px; font-weight: 700; color: var(--text);
+}
+.pool-realm-heading .pool-heading-count { font-family: var(--mono); font-size: 10px; font-weight: 600; }
 .pool-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 14px; }
 .pool-task {
   display: flex; align-items: center; gap: 10px;
