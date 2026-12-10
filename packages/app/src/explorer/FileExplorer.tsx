@@ -712,7 +712,9 @@ export function FileExplorer({
               paths={daily}
               selected={selected}
               onSelect={onSelect}
-              startOpen
+              // Collapsed like Sessions: today's note opens on load anyway, so
+              // the list of older days is archive, not something to scroll past.
+              startOpen={false}
             />
             <DatedGroup
               title="Sessions"
