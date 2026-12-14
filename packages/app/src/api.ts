@@ -19,6 +19,8 @@ import { localDateString } from "@ascend/shared";
 export interface ViewState {
   realm: string | null;
   notes: Record<string, string>;
+  /** Realm path to the notes open as tabs there, in tab order. */
+  tabs: Record<string, string[]>;
 }
 
 export class ApiError extends Error {

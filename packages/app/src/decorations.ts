@@ -133,6 +133,31 @@ class TaskBoxWidget extends WidgetType {
   }
 }
 
+/** The bullet each nesting level draws, cycling past the third. */
+const BULLETS = ["•", "◦", "▪"];
+
+/**
+ * A `-`, `*` or `+` list marker drawn as a real bullet. Only the drawing
+ * changes: the file keeps its `-`, so Obsidian and git see plain Markdown.
+ */
+export class BulletWidget extends WidgetType {
+  constructor(readonly depth: number) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return other instanceof BulletWidget && other.depth === this.depth;
+  }
+
+  override toDOM(): HTMLElement {
+    const bullet = document.createElement("span");
+    bullet.className = "cm-bullet";
+    bullet.textContent = BULLETS[this.depth % BULLETS.length] ?? "•";
+    bullet.setAttribute("aria-hidden", "true");
+    return bullet;
+  }
+}
+
 class CarriedWidget extends WidgetType {
   constructor(readonly count: number) {
     super();
@@ -372,6 +397,26 @@ export function buildPreview(
         for (let number = first; number <= last; number += 1) {
           decorations.push(
             Decoration.line({ class: "cm-quote-line" }).range(state.doc.line(number).from),
+          );
+        }
+      }
+      // A bullet list's marker becomes a bullet. The parser decides what is
+      // a list, so a `-` in a code block or a `---` rule is left alone. A
+      // task's marker is the checkbox's business, drawn in `lineDecorations`.
+      // The bullet stays while the line is edited and gives way to the `-`
+      // only when the cursor touches the marker itself, as in Obsidian.
+      if (node.name === "ListMark" && node.node.parent?.parent?.name === "BulletList") {
+        const line = state.doc.lineAt(node.from);
+        const touched =
+          focused &&
+          state.selection.ranges.some((range) => range.from <= node.to + 1 && range.to >= node.from);
+        if (!TASK_LINE.test(line.text) && !touched) {
+          let depth = 0;
+          for (let parent = node.node.parent.parent.parent; parent; parent = parent.parent) {
+            if (parent.name === "BulletList" || parent.name === "OrderedList") depth += 1;
+          }
+          decorations.push(
+            Decoration.replace({ widget: new BulletWidget(depth) }).range(node.from, node.to),
           );
         }
       }

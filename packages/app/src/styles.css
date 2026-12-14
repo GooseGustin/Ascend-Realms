@@ -267,6 +267,16 @@ button, input, textarea { font: inherit; color: inherit; }
 /* A nested list's leading whitespace, widened so each level is a clear step.
    Letter-spacing widens every space or tab the same on and off the cursor. */
 .cm-list-indent { letter-spacing: 0.75em; }
+/* A list marker drawn as a bullet, in the Realm's accent so lists scan
+   down the left edge. Inline-block with a fixed width keeps the text after
+   it where the `-` left it, so nothing shifts when the `-` comes back. */
+.cm-bullet {
+  display: inline-block;
+  width: 0.6em;
+  text-align: center;
+  color: var(--realm-accent-text);
+  font-weight: 700;
+}
 
 /* Code: a fenced block is one shaded panel, inline code a small chip. */
 .cm-codeblock {
