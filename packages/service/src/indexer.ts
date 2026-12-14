@@ -721,6 +721,27 @@ export function queryDailyTasks(database: Database, date: string): Task[] {
 }
 
 /**
+ * The date of the most recent Daily Note before `today`, or `null` when there
+ * is none. A Daily Note is created the first time the app opens on a day, so
+ * this is the last day the user was here. Yesterday's Review reviews that day
+ * rather than the calendar's yesterday: opening on Monday after a Friday
+ * session must still offer Friday's leftovers, which a weekend with no notes
+ * would otherwise hide. Daily Notes are named `YYYY-MM-DD.md`, so the path
+ * order is the date order.
+ */
+export function queryPreviousDailyDate(database: Database, today: string): string | null {
+  const row = database
+    .query(
+      `SELECT path FROM notes
+        WHERE path GLOB 'Core/Daily/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md'
+          AND path < ?
+        ORDER BY path DESC LIMIT 1`,
+    )
+    .get(`Core/Daily/${today}.md`) as { path: string } | null;
+  return row ? row.path.slice("Core/Daily/".length, -".md".length) : null;
+}
+
+/**
  * Block ids that appear in one day's Daily Note, open or done. The pool uses
  * it to badge a line as committed today rather than hide it: "committed
  * today" is derived from the Daily Note and resets at local midnight with no

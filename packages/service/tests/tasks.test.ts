@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { migrateDatabase } from "../src/migrate.js";
-import { queryCommittedBlockIds, queryDailyTasks, queryTasks, rebuildIndex } from "../src/indexer.js";
+import {
+  queryCommittedBlockIds,
+  queryDailyTasks,
+  queryPreviousDailyDate,
+  queryTasks,
+  rebuildIndex,
+} from "../src/indexer.js";
 import { commitTask } from "../src/vault.js";
 import {
   applyCompletion,
@@ -415,5 +421,24 @@ describe("task parsing", () => {
     const tasks = queryTasks(database, "Core");
     expect(tasks.length).toBe(2);
     expect(tasks[1]?.parentId).toBe(tasks[0]?.id);
+  });
+});
+
+describe("Yesterday's Review reviews the last day there was a Daily Note", () => {
+  test("Monday reviews Friday when the weekend has no Daily Notes", async () => {
+    await write("Core/Daily/2026-09-17.md", "## Plan\n- [ ] Older\n");
+    await write("Core/Daily/2026-09-18.md", "## Plan\n- [ ] Friday leftover\n");
+    await write("Core/Daily/2026-09-21.md", "## Plan\n");
+    await rebuildIndex(database, vault);
+
+    expect(queryPreviousDailyDate(database, "2026-09-21")).toBe("2026-09-18");
+  });
+
+  test("is null before the first Daily Note, and ignores notes that are not dated", async () => {
+    await write("Core/Daily/Template.md", "## Plan\n");
+    await write("Core/Daily/2026-09-21.md", "## Plan\n");
+    await rebuildIndex(database, vault);
+
+    expect(queryPreviousDailyDate(database, "2026-09-21")).toBeNull();
   });
 });
