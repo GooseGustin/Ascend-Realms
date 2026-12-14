@@ -1,6 +1,11 @@
 /** A dated Daily Note's path: `Core/Daily/YYYY-MM-DD.md`. */
 const DAILY_NOTE = /^Core\/Daily\/\d{4}-\d{2}-\d{2}\.md$/;
 
+/** Whether `path` is a dated Daily Note. */
+export function isDailyNotePath(path: string): boolean {
+  return DAILY_NOTE.test(path);
+}
+
 /**
  * Moves a pinned Daily Note forward to today's. A pinned Daily Note means
  * "keep today's plan to hand", so when the day turns over the pin should

@@ -15,6 +15,12 @@ import type {
 } from "@ascend/shared";
 import { localDateString } from "@ascend/shared";
 
+/** The Realm in front and the last note open in each Realm, as the Service stores it. */
+export interface ViewState {
+  realm: string | null;
+  notes: Record<string, string>;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -302,6 +308,10 @@ export const api = {
         ...(task.blockId ? { blockId: task.blockId } : {}),
       }),
     }),
+  /** The Realm in front and the last note per Realm, so a reload lands back there. */
+  viewState: () => request<ViewState>("/api/view-state"),
+  setViewState: (state: ViewState) =>
+    request<ViewState>("/api/view-state", { method: "PUT", body: JSON.stringify(state) }),
   pins: () => request<{ pins: string[] }>("/api/pins"),
   setPins: (pins: string[]) =>
     request<{ pins: string[] }>("/api/pins", {

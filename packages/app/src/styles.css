@@ -264,6 +264,38 @@ button, input, textarea { font: inherit; color: inherit; }
   padding-right: 12px !important;
 }
 
+/* A nested list's leading whitespace, widened so each level is a clear step.
+   Letter-spacing widens every space or tab the same on and off the cursor. */
+.cm-list-indent { letter-spacing: 0.75em; }
+
+/* Code: a fenced block is one shaded panel, inline code a small chip. */
+.cm-codeblock {
+  background: color-mix(in oklab, var(--realm-bg-base) 70%, #000);
+  font-family: var(--mono);
+  font-size: 13px;
+  padding-left: 14px !important;
+  padding-right: 14px !important;
+}
+.cm-codeblock-first { border-radius: 8px 8px 0 0; padding-top: 6px !important; }
+.cm-codeblock-last { border-radius: 0 0 8px 8px; padding-bottom: 6px !important; }
+.cm-codeblock-first.cm-codeblock-last { border-radius: 8px; }
+.cm-code-info {
+  font-size: 11px; letter-spacing: .04em; text-transform: lowercase;
+  color: var(--text-dim);
+}
+.cm-inline-code {
+  font-family: var(--mono); font-size: .9em;
+  background: color-mix(in oklab, var(--realm-bg-base) 65%, #000);
+  border-radius: 4px; padding: 1px 4px;
+}
+
+/* Math rendered by KaTeX. Display math is its own centred block. */
+.cm-math .katex { font-size: 1.08em; color: var(--text); }
+.cm-math-display { display: block; text-align: center; padding: 4px 0; overflow-x: auto; }
+/* KaTeX's own 1em margins double up with the line's height in the editor. */
+.cm-math-display .katex-display { margin: 0; }
+.cm-math .katex-error { color: #f87171; }
+
 /* ── Shell ─────────────────────────────────────────────────────────────── */
 
 .app-shell {
