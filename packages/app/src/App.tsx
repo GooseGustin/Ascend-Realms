@@ -98,7 +98,7 @@ export function App() {
   const [selectedRealm, setSelectedRealm] = useState("Core");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   /** Where the user was, mirrored from the Service; see the mount effect. */
-  const viewState = useRef<ViewState>({ realm: null, notes: {} });
+  const viewState = useRef<ViewState>({ realm: null, notes: {}, tabs: {} });
   /** False until the stored view state is read, so the default Core is never saved over it. */
   const viewStateReady = useRef(false);
   /**
@@ -322,6 +322,17 @@ export function App() {
         ]);
         setFiles(bootstrap.files);
         setRealms(bootstrap.realms);
+        // A tab whose note was deleted or moved outside Ascend has nothing to show.
+        setOpenTabs((current) => {
+          const kept = Object.entries(current)
+            .map(([key, list]): [string, string[]] => [key, list.filter((path) => bootstrap.files.includes(path))])
+            .filter(([, list]) => list.length > 0);
+          // Unchanged keeps the same object, so the save effect does not re-run.
+          const changed =
+            kept.length !== Object.keys(current).length ||
+            kept.some(([key, list]) => list.length !== current[key]?.length);
+          return changed ? Object.fromEntries(kept) : current;
+        });
         setInboxCount(bootstrap.inboxCount ?? 0);
         setStatus({ ok: statusData.ok, port: statusData.port, gitState: statusData.gitState });
         setGitStatus(gitStatusData);
@@ -401,10 +412,13 @@ export function App() {
           viewStateReady.current = true;
           return state;
         },
-        (): ViewState => ({ realm: null, notes: {} }),
+        (): ViewState => ({ realm: null, notes: {}, tabs: {} }),
       )
       .then((state) => {
         viewState.current = state;
+        // The tabs come back before the load, which opens one more note and
+        // drops any whose file is gone.
+        setOpenTabs(state.tabs);
         return load(state.realm ?? "Core", null);
       });
     // Once, on mount; `load` is stable and re-running it here would loop.
@@ -532,7 +546,8 @@ export function App() {
     }, "Unable to resume");
 
   // Record where the user is, so a reload comes back here. Each Realm keeps
-  // its own last note, which a Realm switch also returns to.
+  // its own last note, which a Realm switch also returns to, and its tabs,
+  // which stay open until the user closes them.
   useEffect(() => {
     if (!viewStateReady.current) return;
     const current = viewState.current;
@@ -540,11 +555,11 @@ export function App() {
       selectedPath && selectedPath.startsWith(`${selectedRealm}/`)
         ? { ...current.notes, [selectedRealm]: selectedPath }
         : current.notes;
-    viewState.current = { realm: selectedRealm, notes };
+    viewState.current = { realm: selectedRealm, notes, tabs: openTabs };
     // Debounced: every run reschedules, so the last position is the one saved.
     const timer = window.setTimeout(() => void api.setViewState(viewState.current).catch(() => undefined), 300);
     return () => window.clearTimeout(timer);
-  }, [selectedRealm, selectedPath]);
+  }, [selectedRealm, selectedPath, openTabs]);
 
   const selectRealm = (next: string) =>
     void guard(() => load(next, null), "Unable to switch Realm");
