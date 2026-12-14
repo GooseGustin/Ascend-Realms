@@ -135,29 +135,19 @@ export function RealmTabs({
           const number = realmNumber(realm, index);
           const active = realm.path === selected;
           // Each tab wears its own Realm's accent, not the active one's, so the
-          // bar reads as a row of places rather than a row of buttons.
+          // bar reads as a row of places rather than a row of buttons. The
+          // wash and glow on the active tab derive from it in styles.css.
           return (
             <button
               key={realm.path}
               role="tab"
               aria-selected={active}
               className={`realm-tab ${active ? "active" : ""}`}
-              style={
-                active && accent
-                  ? {
-                      borderColor: accent,
-                      backgroundColor: `${accent}22`,
-                      ...({ "--accent": accent } as CSSProperties),
-                    }
-                  : accent
-                    ? ({ "--accent": accent } as CSSProperties)
-                    : undefined
-              }
+              style={accent ? ({ "--accent": accent } as CSSProperties) : undefined}
               onClick={() => onSelect(realm.path)}
               title={number <= 9 ? `${realm.name} (Ctrl/Cmd+${number})` : realm.name}
               type="button"
             >
-              <span className="realm-dot" aria-hidden="true" />
               <span>{realm.name}</span>
               <span className="realm-number">{String(number).padStart(2, "0")}</span>
             </button>

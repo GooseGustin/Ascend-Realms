@@ -110,7 +110,7 @@ const editorTheme = EditorView.theme({
   ".cm-content": { padding: "0", caretColor: "var(--text)" },
   ".cm-line": { padding: "1px 0" },
   ".cm-cursor": { borderLeftColor: "var(--text)" },
-  ".cm-activeLine": { background: "color-mix(in srgb, var(--surface-2) 55%, transparent)" },
+  ".cm-activeLine": { background: "var(--realm-wash)" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
     background: "color-mix(in srgb, var(--accent) 22%, transparent)",
   },

@@ -473,6 +473,19 @@ export function buildPreview(
       // Inside a collapsed block the strip already stands for everything; a
       // mark hidden under it would be a second decoration on hidden text.
       if (collapsed && node.from >= collapsed.from && node.to <= collapsed.to) return;
+      // A blockquote is drawn as one washed box, a line class on each of its
+      // lines. It stays boxed while you edit it, so the box does not jump in
+      // and out under the cursor. The parser, not a `>` regex, decides what
+      // is a quote, so a `>` inside a fenced code block is left alone.
+      if (node.name === "Blockquote") {
+        const first = state.doc.lineAt(node.from).number;
+        const last = state.doc.lineAt(node.to).number;
+        for (let number = first; number <= last; number += 1) {
+          decorations.push(
+            Decoration.line({ class: "cm-quote-line" }).range(state.doc.line(number).from),
+          );
+        }
+      }
       markNodeSyntax(node.node, state, decorations, focused);
     },
   });

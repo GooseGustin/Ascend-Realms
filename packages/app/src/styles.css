@@ -1,37 +1,58 @@
 @import "tailwindcss";
 
-/* Ascend Realms — the interface described in docs/stage1-ui-design.md.
-   Three surfaces, in order of depth:
-     chrome   near-black furniture: top bar, file explorer, right panel, rail
-     wash     the Realm's own dark hue, behind the widget canvas
-     paper    pale cards that hold the work: notes, the pool, the review
-   A Realm sets --accent and --wash from its .realm.md `view:` block; nothing
-   else changes between Realms, which is what makes the switch read as a room
-   rather than a filter (DESIGN.md §3). */
+/* Ascend Realms — one seamless, Realm-tinted dark room.
+   The top bar, the file explorer, the widget stream, the docked Right Panel
+   and the modals all stand on the same canvas, separated by hairlines rather
+   than boxes, so nothing reads as a card laid on top of something else.
+   Three steps of depth, all tinted by the Realm:
+     base      the canvas everything shares
+     surface   inputs, code, the editor, modals: things you work *in*
+     elevated  menus, dropdowns, hover controls: things that float
+   A Realm sets only --accent (and --wash) from its .realm.md `view:` block.
+   Every token below derives from the accent through color-mix, so switching
+   Realm re-tints the whole room at once (DESIGN.md §3). */
 
 :root {
-  /* Chrome. These names are what every furniture component already uses, so
-     redefining them here is what turns the whole shell dark. */
-  --page: #16171d;
-  --page-2: #20222a;
-  --ink: #e8eaf0;
-  --ink-dim: #94a3b8;
-  --ink-line: #262b38;
-  --chrome: #121318;
-
-  /* Paper. Widgets and everything inside them. */
-  --surface: #fbfaf8;
-  --surface-2: #f1efe9;
-  --line: #e3dfd7;
-  --text: #1c1b19;
-  --text-dim: #6f6b64;
-  --bg: #ffffff;
-
   /* Set per Realm by the app; these are the fallbacks before one loads. */
   --accent: #f59e0b;
   --wash: #4d2d14;
 
-  --accent-dim: color-mix(in srgb, var(--accent) 45%, var(--wash));
+  /* The Realm palette. The neutral each step mixes into is chosen for its
+     lightness (about 9.5%, 12.5% and 15.5%); the accent share is what makes
+     the canvas belong to this Realm rather than to every Realm. */
+  --realm-accent: var(--accent);
+  --realm-accent-text: color-mix(in oklab, var(--accent) 58%, #ffffff);
+  --realm-bg-base: color-mix(in oklab, var(--accent) 7%, #151619);
+  --realm-bg-surface: color-mix(in oklab, var(--accent) 8%, #1d1e22);
+  --realm-bg-elevated: color-mix(in oklab, var(--accent) 9%, #25262b);
+  --realm-hairline: color-mix(in srgb, var(--accent) 14%, transparent);
+  --realm-hairline-strong: color-mix(in srgb, var(--accent) 30%, transparent);
+  --realm-wash: color-mix(in srgb, var(--accent) 9%, transparent);
+  --realm-wash-hover: color-mix(in srgb, var(--accent) 14%, transparent);
+  --realm-glow: 0 0 20px -6px color-mix(in srgb, var(--accent) 42%, transparent);
+
+  /* The older names every component already uses, now pointing at the Realm
+     palette. Chrome (--page, --ink*) and paper (--surface, --text*) used to be
+     two different worlds; they are one now, which is the whole redesign. */
+  --chrome: var(--realm-bg-base);
+  --page: var(--realm-bg-base);
+  --page-2: var(--realm-bg-surface);
+  --ink: #e8eaf0;
+  --ink-dim: #9aa3b5;
+  --ink-line: var(--realm-hairline);
+
+  --surface: var(--realm-bg-base);
+  --surface-2: var(--realm-bg-surface);
+  --line: var(--realm-hairline);
+  --text: var(--ink);
+  --text-dim: var(--ink-dim);
+  --bg: var(--realm-bg-surface);
+
+  /* Status colours, light enough to read on the dark canvas. */
+  --ok: #4ade80;
+  --warn: #fbbf24;
+
+  --accent-dim: color-mix(in srgb, var(--accent) 45%, var(--realm-bg-base));
   --danger: #e8705f;
   --radius: 12px;
   /* Code leads with Consolas, the face the user picked; the rest cover machines
@@ -66,40 +87,27 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .app-shell { display: flex; flex-direction: column; height: 100%; }
 
-
-* { box-sizing: border-box; }
-
-html, body, #root { height: 100%; margin: 0; }
-
-body {
-  background: var(--page);
-  color: var(--text);
-  font-family: var(--sans);
-  font-size: 14px;
-  line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
+/* Scrollbars wear the Realm too: a faint accent thumb on no track at all, so a
+   scrolling region does not draw a grey gutter across the seamless canvas. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--accent) 28%, transparent) transparent;
 }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border: 3px solid transparent; background-clip: padding-box; border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 
-button, input, textarea { font: inherit; color: inherit; }
-
-.mono { font-family: var(--mono); font-size: 12px; }
-.muted { color: var(--text-dim); }
-.small { font-size: 12px; }
-
-/* One ring for everything focusable. The accent alone can sit too close to a
-   Realm's wash, or to pale paper, to read — so the ring is two-tone: the accent
-   with a halo that contrasts with the surface under it. Keyboard focus only
-   (`:focus-visible`); a mouse click draws nothing. */
+/* One ring for everything focusable. The accent alone can sit too close to the
+   Realm-tinted canvas to read, so the ring is two-tone: the accent with a soft
+   halo of itself. Keyboard focus only (`:focus-visible`); a click draws nothing. */
 :where(button, a, input, textarea, select, [tabindex], [role="treeitem"]):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--realm-accent-text);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ink) 30%, transparent);
-}
-/* On paper the ring darkens toward the paper's text colour instead. */
-:where(.widget, .note-paper, .overlay-card)
-  :where(button, a, input, textarea, select, [tabindex]):focus-visible {
-  outline-color: color-mix(in srgb, var(--accent) 75%, var(--text));
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 4px var(--realm-wash-hover);
 }
 
 /* CodeMirror note editor */
@@ -113,9 +121,8 @@ button, input, textarea { font: inherit; color: inherit; }
   min-height: 220px;
   max-height: min(62vh, 640px);
   overflow: hidden;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  /* The editor is part of the stream, not a box inside it. */
+  background: transparent;
 }
 .note-editor .cm-editor { flex: 1; min-height: 0; }
 .daily-editor { display: flex; flex-direction: column; min-height: 320px; }
@@ -168,10 +175,14 @@ button, input, textarea { font: inherit; color: inherit; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.note-tab:hover { background: var(--surface-2); }
-.note-tab.active { background: var(--surface); border-color: var(--line); border-bottom-color: transparent; }
+.note-tab:hover { background: var(--realm-wash); }
+/* The open tab is lit, not outlined: a wash and an accent underline. */
+.note-tab.active {
+  background: var(--realm-wash);
+  box-shadow: inset 0 -2px 0 var(--realm-accent);
+}
 .note-tab.active > button, button.note-tab.active { color: var(--text); }
-.note-tab.pinned { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.note-tab.pinned > button { color: var(--realm-accent-text); }
 .note-tab.pinned > svg { margin-right: 8px; }
 .pin-mark { color: var(--accent); margin-right: 4px; }
 .tab-close {
@@ -198,9 +209,9 @@ button, input, textarea { font: inherit; color: inherit; }
   margin-right: 8px;
   flex-shrink: 0;
   border-radius: 3px;
-  border: 1.5px solid var(--line);
+  border: 1.5px solid var(--realm-hairline-strong);
   background: transparent;
-  color: var(--bg);
+  color: var(--realm-bg-base);
   font-size: 10px;
   line-height: 1;
   cursor: pointer;
@@ -217,21 +228,23 @@ button, input, textarea { font: inherit; color: inherit; }
   background: transparent;
 }
 .cm-task-line-done { opacity: 0.55; text-decoration: line-through; }
+/* Carried counts and tags are plain text in the Realm's colours, not pills. */
 .cm-carried {
   display: inline-block;
   margin-left: 6px;
-  padding: 0 5px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
   font-size: 10px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-dim);
   vertical-align: middle;
 }
-.cm-tag {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border-radius: 4px;
-  padding: 1px 5px;
+.cm-tag { color: var(--realm-accent-text); }
+/* A blockquote is a washed box with a faint edge, not a thick left stripe.
+   The class is on every quote line, so consecutive lines join into one box. */
+.cm-quote-line {
+  background: var(--realm-wash);
+  box-shadow: inset 1px 0 0 var(--realm-hairline-strong), inset -1px 0 0 var(--realm-hairline);
+  padding-left: 12px !important;
+  padding-right: 12px !important;
 }
 
 /* ── Shell ─────────────────────────────────────────────────────────────── */
@@ -242,83 +255,87 @@ button, input, textarea { font: inherit; color: inherit; }
   transition: background .3s ease;
 }
 
+/* The top bar stands on the same canvas as the work below it; one hairline is
+   the whole seam. */
 .topbar {
   display: flex; align-items: center; gap: 14px; height: 48px; flex: none;
-  padding: 0 16px; background: color-mix(in srgb, var(--chrome) 95%, transparent);
-  border-bottom: 1px solid var(--ink-line);
-  backdrop-filter: blur(8px);
+  padding: 0 16px; background: var(--realm-bg-base);
+  border-bottom: 1px solid var(--realm-hairline);
 }
 .brand-mark {
   width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center;
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  color: var(--accent); font-weight: 700; font-size: 13px; flex: none;
+  background: var(--realm-wash-hover);
+  color: var(--realm-accent-text); font-weight: 700; font-size: 13px; flex: none;
 }
-.brand { display: flex; align-items: center; gap: 8px; padding-right: 12px; border-right: 1px solid var(--ink-line); }
-.brand-name { font-size: 12px; font-weight: 600; color: #fff; letter-spacing: -.01em; }
+.brand { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
+.brand-name { font-size: 12px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; }
 .realm-tabs { display: flex; align-items: center; gap: 2px; flex: 1; overflow-x: auto; }
 .realm-tab {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent;
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 28px; padding: 0 10px; border-radius: 7px; border: none;
   background: none; color: var(--ink-dim); cursor: pointer; font-size: 12px; white-space: nowrap;
+  transition: background .15s, color .15s, box-shadow .15s;
 }
-.realm-tab:hover { color: var(--ink); background: var(--page-2); }
-.realm-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--accent); }
+.realm-tab:hover { color: var(--ink); background: var(--realm-wash); }
+/* The number is a plain tabular figure in the tab's own Realm colour, so the
+   bar still reads as a row of places without a dot or a pill on each. */
 .realm-number {
-  padding: 1px 4px; border-radius: 4px; font-family: var(--mono);
-  font-size: 9px; line-height: 1.3; background: var(--page-2); color: var(--ink-dim);
+  font-family: var(--mono); font-variant-numeric: tabular-nums;
+  font-size: 10px; line-height: 1;
+  color: color-mix(in srgb, var(--accent) 55%, var(--ink-dim));
 }
-.realm-tab.active .realm-number { background: rgb(255 255 255 / .2); color: #fff; font-weight: 700; }
 .realm-tab.active {
-  color: #fff;
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  border-color: var(--accent);
+  color: var(--ink);
+  background: var(--realm-wash-hover);
+  box-shadow: var(--realm-glow);
   font-weight: 600;
 }
+.realm-tab.active .realm-number { color: var(--realm-accent-text); font-weight: 700; }
 .realm-add {
   width: 26px; height: 26px; margin-left: 6px; border-radius: 7px;
-  border: 1px dashed var(--ink-line); background: none; color: var(--ink-dim); cursor: pointer;
+  border: none; background: none; color: var(--ink-dim); cursor: pointer;
 }
-.realm-add:hover { border-color: var(--accent); color: var(--accent); }
+.realm-add:hover { background: var(--realm-wash); color: var(--realm-accent-text); }
 .topbar-right { display: flex; align-items: center; gap: 8px; }
 
 /* The git indicator reports the Service's answer, including "no git". Its dot
    is the whole signal; the word is there for anyone who does not read colour. */
 .git-indicator {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 3px 9px; border-radius: 999px;
+  padding: 3px 9px; border-radius: 7px;
   font-size: 11px; letter-spacing: .01em;
-  border: 1px solid var(--ink-line); background: var(--page-2); color: var(--ink-dim);
+  border: none; background: none; color: var(--ink-dim); cursor: pointer;
 }
+.git-indicator:hover { background: var(--realm-wash); }
 .git-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
-.git-indicator.clean { color: #4ade80; }
+.git-indicator.clean { color: var(--ok); }
 .git-indicator.dirty { color: var(--accent); }
 .git-indicator.off { opacity: .6; }
 
 /* Which browsers have the extension connected. Same pill as git, never louder. */
 .extension-indicator {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 3px 9px; border-radius: 999px;
+  padding: 3px 9px; border-radius: 7px;
   font-size: 11px; letter-spacing: .01em;
-  border: 1px solid var(--ink-line); background: var(--page-2); color: var(--ink-dim);
+  border: none; background: none; color: var(--ink-dim);
 }
-.extension-indicator.connected { color: color-mix(in srgb, var(--accent) 70%, var(--ink-dim)); }
+.extension-indicator.connected { color: var(--realm-accent-text); }
 .extension-indicator.off { opacity: .6; }
 
-/* Untriaged captures. Reads as a count, not a notification. */
+/* Untriaged captures. Reads as a count, not a notification: a bare tabular
+   figure in the accent's light tint. */
 .inbox-count {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 18px; padding: 0 5px; margin-right: 2px;
-  border-radius: 999px;
-  font-family: var(--mono); font-size: 10px; font-weight: 600;
-  background: var(--accent); color: #10131a;
+  display: inline-block; min-width: 18px; margin-right: 4px; text-align: right;
+  font-family: var(--mono); font-variant-numeric: tabular-nums;
+  font-size: 11px; font-weight: 600;
+  color: var(--realm-accent-text);
 }
 .icon-button {
   display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; border: none; background: none;
   color: var(--ink-dim); cursor: pointer; border-radius: 7px;
 }
-.icon-button:hover { background: var(--page-2); color: var(--ink); }
+.icon-button:hover { background: var(--realm-wash); color: var(--ink); }
 
 .workspace { display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; }
 .app-shell.with-panel .workspace { grid-template-columns: 236px minmax(0, 1fr) 340px; }
@@ -336,9 +353,10 @@ button, input, textarea { font: inherit; color: inherit; }
   display: flex; align-items: center; justify-content: flex-start;
 }
 .sidebar-edge:hover, .sidebar-edge:focus-visible {
-  box-shadow: inset 3px 0 0 var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 1px 0 0 var(--realm-hairline-strong), var(--realm-glow);
+  background: var(--realm-wash);
 }
+.sidebar-edge:hover .sidebar-edge-icon { opacity: 1; }
 .sidebar-edge-icon {
   width: 14px; height: 14px; margin-left: 4px; color: var(--accent);
   opacity: 0; transition: opacity .12s;
@@ -348,7 +366,7 @@ button, input, textarea { font: inherit; color: inherit; }
 /* ── File explorer ─────────────────────────────────────────────────────── */
 
 .sidebar {
-  border-right: 1px solid var(--ink-line); background: var(--page); color: var(--ink);
+  border-right: 1px solid var(--realm-hairline); background: var(--realm-bg-base); color: var(--ink);
   padding: 14px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px;
 }
 .tree { display: flex; flex-direction: column; gap: 1px; }
@@ -359,8 +377,13 @@ button, input, textarea { font: inherit; color: inherit; }
   color: var(--ink); font-size: 14px; cursor: pointer;
 }
 .tree-folder { cursor: default; color: var(--ink); }
-.tree-file:hover { background: var(--page-2); }
-.tree-file.active { background: var(--page-2); font-weight: 600; }
+.tree-file:hover { background: var(--realm-wash); }
+.tree-file.active { background: var(--realm-wash-hover); box-shadow: var(--realm-glow); font-weight: 600; }
+/* The explorer's own rows (FileExplorer.tsx TreeRow) mark the open file the
+   same way the Realm tabs mark the open Realm. */
+[data-tree-row] { transition: background .15s, box-shadow .15s; }
+[data-tree-row]:hover { background: var(--realm-wash); }
+[data-tree-row].tree-row-active { background: var(--realm-wash-hover); box-shadow: var(--realm-glow); }
 .file-dot, .folder-dot {
   width: 14px; height: 14px; border-radius: 4px; flex: none;
   background: color-mix(in srgb, var(--accent) 35%, #ffffff);
@@ -376,33 +399,36 @@ button, input, textarea { font: inherit; color: inherit; }
 
 /* ── The widget page ───────────────────────────────────────────────────── */
 
-/* The canvas carries the Realm's dark hue. Everything about which Realm you
-   are standing in is said here, before a word is read. */
+/* The canvas is the same Realm-tinted base as the chrome around it. Which
+   Realm you are standing in is said by that tint, before a word is read. */
 .page {
   overflow-y: auto;
   min-width: 0;
-  background: var(--wash);
+  background: var(--realm-bg-base);
   transition: background .3s ease;
 }
+/* One continuous, centred stream (max-w-4xl, space-y-10). Widgets follow one
+   another down the page, separated only by a hairline, so a widget's `span`
+   no longer places it in a column. */
 .page-inner {
-  max-width: none;
-  margin: 0 8px;
-  padding: 12px 0 32px 0;
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
-  align-content: start;
+  max-width: 56rem;
+  margin: 0 auto;
+  padding: 28px 24px 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
 }
 
 .widget {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--realm-hairline);
+  border-radius: 0;
   color: var(--text);
-  padding: 10px 12px;
+  padding: 10px 12px 40px;
   min-width: 0;
-  box-shadow: 0 1px 2px rgb(0 0 0 / .18), 0 8px 24px rgb(0 0 0 / .12);
 }
+.widget:last-child { border-bottom: none; }
 .widget-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .widget-head h2 {
   margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .09em;
@@ -436,11 +462,11 @@ button, input, textarea { font: inherit; color: inherit; }
 .note-status-right { display: flex; align-items: center; gap: 12px; flex: none; }
 .note-count { font-family: var(--mono); }
 .note-save { font-weight: 600; }
-.note-save.saved { color: #15803d; }
+.note-save.saved { color: var(--ok); }
 .note-save.saving { color: var(--text-dim); }
-.note-save.unsaved { color: #b45309; }
+.note-save.unsaved { color: var(--warn); }
 
-.note-paper { background: var(--bg); margin: 0 -12px -10px; padding: 0 12px 10px; }
+.note-paper { background: transparent; margin: 0 -12px -10px; padding: 0 12px 10px; }
 
 /* Created date at bottom of note widget */
 .note-created-date {
@@ -451,20 +477,17 @@ button, input, textarea { font: inherit; color: inherit; }
   color: var(--text-dim);
   text-align: right;
   border-top: 1px solid var(--line);
-  background: var(--surface-2);
 }
 
-/* Tag pills in Properties component */
+/* Tags in the Properties component: unboxed text with the tag icon. */
 .note-paper .tag-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
+  padding: 2px 0;
   font-size: 11px;
   font-family: var(--mono);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: 999px;
+  color: var(--realm-accent-text);
 }
 .note-paper .tag-pill .tag-icon {
   width: 12px;
@@ -484,24 +507,27 @@ button, input, textarea { font: inherit; color: inherit; }
 .text-button:hover { color: var(--accent); }
 .text-button.on { color: var(--accent); }
 
+/* The one filled control, lit by the Realm's glow. */
 .primary-button {
   border: none; border-radius: 8px; padding: 7px 14px; cursor: pointer;
-  background: var(--accent); color: #fff; font-weight: 600;
+  background: var(--realm-accent); color: #fff; font-weight: 600;
   display: inline-flex; align-items: center; gap: 5px;
+  box-shadow: var(--realm-glow);
 }
 .primary-button:hover { filter: brightness(1.08); }
 .primary-button.compact { padding: 5px 11px; }
 .ghost-button.compact { padding: 4px 10px; font-size: 11px; font-weight: 600; }
 .ghost-button {
-  border: 1px solid var(--ink-line); border-radius: 8px; padding: 7px 14px;
+  border: 1px solid var(--realm-hairline); border-radius: 8px; padding: 7px 14px;
   background: none; color: var(--ink); cursor: pointer;
 }
-.ghost-button:hover { border-color: var(--accent); color: var(--accent); }
+.ghost-button:hover { background: var(--realm-wash); border-color: var(--realm-hairline-strong); color: var(--realm-accent-text); }
 
 .error-banner {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   margin-bottom: 14px; padding: 9px 13px; border-radius: 10px;
-  border: 1px solid var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--page));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--realm-bg-base));
   color: var(--danger);
 }
 .error-banner button { border: none; background: none; cursor: pointer; font-size: 16px; color: inherit; }
@@ -511,8 +537,7 @@ button, input, textarea { font: inherit; color: inherit; }
 /* The Pool's own header, which replaces the generic widget title row. */
 .pool-head {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  margin: -14px -16px 0; padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
+  margin: -10px -12px 0; padding: 10px 12px;
 }
 .pool-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pool-title h2 {
@@ -520,17 +545,16 @@ button, input, textarea { font: inherit; color: inherit; }
   letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .pool-count {
-  flex: none; font-family: var(--mono); font-size: 10px; font-weight: 600;
-  padding: 2px 8px; border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  flex: none; font-family: var(--mono); font-variant-numeric: tabular-nums;
+  font-size: 11px; font-weight: 600;
+  color: var(--realm-accent-text);
 }
 .pool-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 
 .pool { display: flex; flex-direction: column; gap: 14px; }
 .pool-heading {
   font-family: var(--mono); font-size: 11px; letter-spacing: .08em;
-  text-transform: uppercase; color: var(--accent); margin-bottom: 6px;
+  text-transform: uppercase; color: var(--realm-accent-text); margin-bottom: 6px;
 }
 .pool-heading-count { color: var(--text-dim); }
 /* Another Realm's pool under Core's: a rule above it, so the sections read as separate pools. */
@@ -542,12 +566,14 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .pool-realm-heading .pool-heading-count { font-family: var(--mono); font-size: 10px; font-weight: 600; }
 .pool-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 14px; }
+/* A Task is a row in the stream, not a tile: it only lights on hover. */
 .pool-task {
   display: flex; align-items: center; gap: 10px;
-  padding: 7px 10px; border-radius: 9px;
-  border: 1px solid var(--line); background: var(--bg);
+  padding: 7px 10px; border-radius: 8px;
+  border: none; background: transparent;
+  transition: background .12s;
 }
-.pool-task:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.pool-task:hover { background: var(--realm-wash); }
 .pool-task.done .pool-text { text-decoration: line-through; color: var(--text-dim); }
 .pool-text {
   flex: 1; color: var(--text); font-size: 13px;
@@ -561,12 +587,12 @@ button, input, textarea { font: inherit; color: inherit; }
   opacity: 0; transition: opacity .12s;
 }
 .pool-task:hover .commit-button, .pool-task:focus-within .commit-button { opacity: 1; }
-.commit-button:hover { color: var(--accent); border-color: var(--accent); }
+.commit-button:hover { color: var(--realm-accent-text); background: var(--realm-wash-hover); }
 /* Committing writes to another file, so the row says so for a moment. */
 .commit-button.flashed {
-  opacity: 1; color: #15803d;
-  border-color: color-mix(in srgb, #15803d 40%, transparent);
-  background: color-mix(in srgb, #15803d 10%, transparent);
+  opacity: 1; color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
 }
 .pool-remove {
   border: none; background: none; color: var(--text-dim);
@@ -578,7 +604,7 @@ button, input, textarea { font: inherit; color: inherit; }
 /* A circle, as the screenshots have it: a checklist line, not a form field. */
 .check-button {
   flex: none; width: 15px; height: 15px; border-radius: 999px;
-  border: 1.5px solid var(--line); background: transparent;
+  border: 1.5px solid var(--realm-hairline-strong); background: transparent;
   cursor: pointer; padding: 0;
 }
 .check-button:hover { border-color: var(--accent); }
@@ -589,7 +615,7 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .task-form { display: flex; align-items: center; gap: 8px; }
 .task-form input {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 7px;
+  background: var(--realm-bg-surface); border: 1px solid var(--realm-hairline); border-radius: 7px;
   padding: 5px 10px; color: var(--text); width: 200px;
 }
 
@@ -598,14 +624,14 @@ button, input, textarea { font: inherit; color: inherit; }
 .review { display: flex; flex-direction: column; gap: 2px; }
 .review-bulk { display: flex; justify-content: flex-end; margin-bottom: 6px; }
 .review-row { display: flex; align-items: center; gap: 10px; padding: 4px 2px; border-radius: 6px; }
-.review-row:hover { background: var(--surface-2); }
+.review-row:hover { background: var(--realm-wash); }
 .review-text {
   flex: 1; text-align: left; border: none; background: none;
   color: var(--text); cursor: pointer; padding: 2px 0;
 }
 .badge {
   flex: none; font-size: 11px; color: var(--text-dim);
-  border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px;
+  font-variant-numeric: tabular-nums;
 }
 
 .project-list { display: flex; flex-direction: column; gap: 2px; }
@@ -614,7 +640,7 @@ button, input, textarea { font: inherit; color: inherit; }
   width: 100%; padding: 7px 8px; border-radius: 7px;
   border: none; background: none; color: var(--text); cursor: pointer; text-align: left;
 }
-.project-row:hover { background: var(--surface-2); }
+.project-row:hover { background: var(--realm-wash); }
 
 .crumb { font-family: var(--mono); font-size: 12px; color: var(--text-dim); margin: 8px 0 2px; }
 .crumb strong { color: var(--text); }
@@ -624,8 +650,10 @@ button, input, textarea { font: inherit; color: inherit; }
 
 /* ── Right panel ───────────────────────────────────────────────────────── */
 
+/* Docked beside the stream on the same canvas; a hairline is the seam. */
 .right-panel {
-  border-left: 1px solid var(--ink-line); background: var(--page);
+  border-left: 1px solid var(--realm-hairline); background: var(--realm-bg-base);
+  color: var(--ink);
   display: flex; flex-direction: column; min-height: 0;
 }
 .panel-head {
@@ -643,9 +671,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .panel-form { display: flex; flex-direction: column; gap: 8px; }
 .panel-form label { font-size: 12px; color: var(--ink-dim); }
 .panel-form input, .search-input {
-  border: 1px solid var(--ink-line); border-radius: 8px;
-  padding: 8px 10px; background: var(--page-2); color: var(--ink); width: 100%;
+  border: 1px solid var(--realm-hairline); border-radius: 8px;
+  padding: 8px 10px; background: var(--realm-bg-surface); color: var(--ink); width: 100%;
 }
+.panel-form input:focus, .search-input:focus { border-color: var(--realm-hairline-strong); outline: none; }
 .preview-text {
   margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere;
   font-family: var(--mono); font-size: 12px; color: var(--ink-dim);
@@ -655,7 +684,7 @@ button, input, textarea { font: inherit; color: inherit; }
   display: flex; flex-direction: column; gap: 2px; text-align: left;
   border: none; background: none; cursor: pointer; padding: 7px 8px; border-radius: 7px; color: var(--ink);
 }
-.search-row:hover { background: var(--page-2); }
+.search-row:hover { background: var(--realm-wash); }
 .search-row span { font-family: var(--mono); font-size: 11px; color: var(--ink-dim); }
 .backlink-list { display: flex; flex-direction: column; gap: 2px; }
 .backlink-row { font-family: var(--mono); font-size: 12px; color: var(--ink-dim); padding: 3px 0; }
@@ -688,25 +717,29 @@ button, input, textarea { font: inherit; color: inherit; }
 
 /* ── The new-Realm overlay ─────────────────────────────────────────────── */
 
+/* Modals dim the room toward black, never toward white, and sit on the
+   Realm's surface step with a hairline edge. */
 .overlay {
   position: fixed; inset: 0; z-index: 40;
   display: grid; place-items: center;
-  background: color-mix(in srgb, var(--ink) 45%, transparent);
-  backdrop-filter: blur(2px);
+  background: rgb(0 0 0 / .55);
+  backdrop-filter: blur(3px);
 }
 .overlay-card {
   width: min(460px, calc(100vw - 32px));
-  background: var(--page); border-radius: 16px; padding: 26px;
+  background: var(--realm-bg-surface); color: var(--ink);
+  border: 1px solid var(--realm-hairline); border-radius: 16px; padding: 26px;
   display: flex; flex-direction: column; gap: 9px;
-  box-shadow: 0 12px 40px rgb(0 0 0 / .25);
+  box-shadow: 0 24px 60px rgb(0 0 0 / .5), var(--realm-glow);
 }
 .overlay-card h2 { margin: 0; font-size: 20px; color: var(--ink); }
 .overlay-card p { margin: 0 0 6px; color: var(--ink-dim); font-size: 13px; line-height: 1.5; }
 .overlay-card label { font-size: 12px; color: var(--ink-dim); margin-top: 4px; }
 .overlay-card input {
-  border: 1px solid var(--ink-line); border-radius: 8px;
-  padding: 9px 11px; background: var(--page-2); color: var(--ink);
+  border: 1px solid var(--realm-hairline); border-radius: 8px;
+  padding: 9px 11px; background: var(--realm-bg-base); color: var(--ink);
 }
+.overlay-card input:focus { border-color: var(--realm-hairline-strong); outline: none; }
 .overlay-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
 /* ── Focus settings ────────────────────────────────────────────────────── */
@@ -717,8 +750,9 @@ button, input, textarea { font: inherit; color: inherit; }
   width: min(960px, calc(100vw - 32px));
   height: min(680px, calc(100vh - 48px));
   display: flex; flex-direction: column;
-  background: var(--page); border: 1px solid var(--ink-line); border-radius: 16px;
-  box-shadow: 0 12px 40px rgb(0 0 0 / .25);
+  background: var(--realm-bg-base); color: var(--ink);
+  border: 1px solid var(--realm-hairline); border-radius: 16px;
+  box-shadow: 0 24px 60px rgb(0 0 0 / .5), var(--realm-glow);
   overflow: hidden;
 }
 .focus-settings-body {
@@ -731,8 +765,8 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .focus-settings-always {
   padding: 18px 16px;
-  border-left: 1px solid var(--ink-line);
-  background: color-mix(in srgb, var(--accent) 4%, var(--page));
+  border-left: 1px solid var(--realm-hairline);
+  background: var(--realm-bg-surface);
 }
 /* Protection Gaps span the page under the Presets and the Always-Blocked List.
    An open gap is marked, not alarmed: danger only at the edge. */
@@ -749,22 +783,23 @@ button, input, textarea { font: inherit; color: inherit; }
 .gap-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .gap-row {
   padding: 8px 10px; border-radius: 8px;
-  border: 1px solid var(--ink-line);
-  background: color-mix(in srgb, var(--accent) 3%, var(--page-2));
+  border: 1px solid var(--realm-hairline);
+  background: var(--realm-bg-surface);
 }
+/* An open gap is washed with danger and edged faintly, not striped. */
 .gap-row.open {
-  border-left: 3px solid var(--danger);
-  background: color-mix(in srgb, var(--danger) 6%, var(--page-2));
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, var(--realm-bg-surface));
 }
 .focus-preset {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent;
   background: none; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer;
 }
-.focus-preset:hover { background: var(--page-2); }
+.focus-preset:hover { background: var(--realm-wash); }
 .focus-preset.active {
-  border-color: var(--accent-dim);
-  background: color-mix(in srgb, var(--accent) 12%, var(--page));
+  background: var(--realm-wash-hover);
+  box-shadow: var(--realm-glow);
 }
 @media (max-width: 760px) {
   .focus-settings-body { grid-template-columns: minmax(0, 1fr); }
@@ -777,8 +812,7 @@ button, input, textarea { font: inherit; color: inherit; }
 @media (max-width: 1180px) {
   .app-shell.with-panel .workspace { grid-template-columns: 236px minmax(0, 1fr); }
   .app-shell.with-panel .workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
-  .right-panel { position: fixed; inset: 56px 0 0 auto; width: min(360px, 100vw); z-index: 30; box-shadow: -8px 0 28px rgb(0 0 0 / .18); }
-  .widget[style] { grid-column: span 6 !important; }
+  .right-panel { position: fixed; inset: 56px 0 0 auto; width: min(360px, 100vw); z-index: 30; box-shadow: -8px 0 28px rgb(0 0 0 / .35); }
 }
 @media (max-width: 760px) {
   .workspace, .app-shell.with-panel .workspace { grid-template-columns: minmax(0, 1fr); }
@@ -791,7 +825,7 @@ button, input, textarea { font: inherit; color: inherit; }
   border: none; background: none; color: var(--text-dim);
   cursor: pointer; padding: 2px 7px; border-radius: 6px; font-size: 13px; line-height: 1;
 }
-.review-actions button:hover { background: var(--surface-2); color: var(--accent); }
+.review-actions button:hover { background: var(--realm-wash-hover); color: var(--realm-accent-text); }
 .review-actions button:last-child:hover { color: var(--danger); }
 .review-text { flex: 1; color: var(--text); }
 
@@ -801,7 +835,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .overflow-menu {
   position: absolute; top: 100%; right: 0; z-index: 40;
   min-width: 148px; padding: 4px;
-  background: var(--page-2); border: 1px solid var(--ink-line);
+  background: var(--realm-bg-elevated); border: 1px solid var(--realm-hairline);
   border-radius: 9px; box-shadow: 0 10px 30px rgb(0 0 0 / .45);
 }
 .overflow-menu button {
@@ -810,17 +844,17 @@ button, input, textarea { font: inherit; color: inherit; }
   color: var(--ink); padding: 6px 9px; border-radius: 6px;
   font-size: 12px; text-align: left;
 }
-.overflow-menu button:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.overflow-menu button:hover { background: var(--realm-wash-hover); color: var(--realm-accent-text); }
 
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 60;
-  background: rgb(0 0 0 / .5); backdrop-filter: blur(2px);
+  background: rgb(0 0 0 / .55); backdrop-filter: blur(3px);
   display: grid; place-items: center; padding: 24px;
 }
 .modal {
-  background: var(--page); color: var(--ink);
-  border: 1px solid var(--ink-line); border-radius: 14px;
-  box-shadow: 0 24px 60px rgb(0 0 0 / .5);
+  background: var(--realm-bg-surface); color: var(--ink);
+  border: 1px solid var(--realm-hairline); border-radius: 14px;
+  box-shadow: 0 24px 60px rgb(0 0 0 / .5), var(--realm-glow);
   width: min(520px, 100%); max-height: min(70vh, 640px);
   display: flex; flex-direction: column; overflow: hidden;
 }
@@ -829,7 +863,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .picker-head h2 strong { color: var(--accent); }
 .picker-head code, .picker-foot code {
   font-family: var(--mono); font-size: 11px;
-  background: var(--page-2); padding: 1px 5px; border-radius: 4px;
+  background: var(--realm-bg-base); padding: 1px 5px; border-radius: 4px;
 }
 .picker-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; }
 .picker-empty { padding: 18px 10px; }
@@ -839,10 +873,10 @@ button, input, textarea { font: inherit; color: inherit; }
   color: var(--ink); padding: 6px 10px; border-radius: 7px;
   font-size: 13px; text-align: left;
 }
-.picker-row:hover { background: var(--page-2); }
+.picker-row:hover { background: var(--realm-wash); }
 .picker-row.chosen {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--realm-wash-hover);
+  box-shadow: var(--realm-glow);
 }
 .picker-name { flex: none; }
 .picker-path {
@@ -852,7 +886,7 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .picker-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 12px 18px; border-top: 1px solid var(--ink-line); background: var(--page-2);
+  padding: 12px 18px; border-top: 1px solid var(--ink-line);
 }
 .picker-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .primary-button:disabled { opacity: .45; cursor: not-allowed; filter: none; }
@@ -880,10 +914,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .backlinks { display: flex; flex-direction: column; gap: 6px; }
 .backlink {
   display: flex; flex-direction: column; gap: 3px; width: 100%;
-  border: 1px solid var(--line); border-radius: 9px; background: var(--bg);
+  border: none; border-radius: 8px; background: transparent;
   padding: 8px 10px; cursor: pointer; text-align: left;
 }
-.backlink:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.backlink:hover { background: var(--realm-wash); }
 .backlink-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .backlink-title {
   font-size: 13px; font-weight: 600; color: var(--text);
@@ -891,12 +925,12 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .backlink-block {
   font-family: var(--mono); font-size: 10px; flex: none;
-  background: var(--surface-2); color: var(--text-dim);
-  padding: 1px 5px; border-radius: 4px;
+  color: var(--text-dim);
 }
 .backlink-quote {
   font-size: 12px; color: var(--text-dim); font-style: italic;
-  border-left: 2px solid var(--line); padding-left: 8px;
+  background: var(--realm-wash); border: 1px solid var(--realm-hairline);
+  border-radius: 6px; padding: 3px 8px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .backlink-path { font-family: var(--mono); font-size: 10px; color: var(--text-dim); }
@@ -908,12 +942,12 @@ button, input, textarea { font: inherit; color: inherit; }
 .cm-frontmatter {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px;
   margin: 0 0 8px; padding: 5px 10px;
-  border: 1px solid var(--line); border-radius: 8px;
-  background: var(--surface-2);
+  border: 1px solid var(--realm-hairline); border-radius: 8px;
+  background: var(--realm-wash);
   font-family: var(--mono); font-size: 11px; line-height: 1.5;
   color: var(--text-dim); cursor: text;
 }
-.cm-frontmatter:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.cm-frontmatter:hover { border-color: var(--realm-hairline-strong); }
 .cm-frontmatter-item { display: inline-flex; gap: 6px; min-width: 0; max-width: 100%; }
 .cm-frontmatter-value {
   color: var(--text); max-width: 28ch;
@@ -936,12 +970,12 @@ button, input, textarea { font: inherit; color: inherit; }
 .switcher {
   position: fixed; inset: 0; z-index: 45;
   display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh;
-  background: color-mix(in srgb, var(--ink) 30%, transparent);
+  background: rgb(0 0 0 / .45);
 }
 .switcher-card {
-  width: min(520px, calc(100vw - 32px)); background: var(--page); color: var(--ink);
-  border: 1px solid var(--ink-line); border-radius: 12px; overflow: hidden;
-  box-shadow: 0 12px 40px rgb(0 0 0 / .3);
+  width: min(520px, calc(100vw - 32px)); background: var(--realm-bg-surface); color: var(--ink);
+  border: 1px solid var(--realm-hairline); border-radius: 12px; overflow: hidden;
+  box-shadow: 0 24px 60px rgb(0 0 0 / .5), var(--realm-glow);
 }
 .switcher-card input {
   width: 100%; border: none; border-bottom: 1px solid var(--ink-line);
@@ -955,7 +989,7 @@ button, input, textarea { font: inherit; color: inherit; }
   display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
   padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 13px;
 }
-.switcher-item[aria-selected="true"] { background: var(--page-2); box-shadow: inset 2px 0 0 var(--accent); }
+.switcher-item[aria-selected="true"] { background: var(--realm-wash-hover); box-shadow: var(--realm-glow); }
 .switcher-path {
   font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -988,8 +1022,8 @@ button, input, textarea { font: inherit; color: inherit; }
   pointer-events: auto;
   display: flex; align-items: flex-start; gap: 10px;
   padding: 10px 12px; border-radius: 10px;
-  background: var(--page-2); color: var(--ink);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--ink-line));
+  background: var(--realm-bg-elevated); color: var(--ink);
+  border: 1px solid var(--realm-hairline-strong);
   box-shadow: 0 10px 30px rgb(0 0 0 / .35);
 }
 .toast-missed { border-color: color-mix(in srgb, var(--danger) 55%, var(--ink-line)); }

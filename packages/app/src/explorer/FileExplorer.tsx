@@ -253,10 +253,8 @@ function Row({
     <div
       data-tree-row
       style={{ paddingLeft: `${depth * 12}px` }}
-      className={`group flex items-center justify-between pr-1 rounded transition-colors ${
-        active
-          ? "bg-[var(--page-2)] font-semibold text-[var(--ink)]"
-          : "text-[var(--ink)] hover:bg-[var(--page-2)]"
+      className={`group flex items-center justify-between pr-1 rounded text-[var(--ink)] ${
+        active ? "tree-row-active font-semibold" : ""
       }`}
     >
       <button
@@ -507,14 +505,13 @@ function WorkspaceHeader({
   onCollapse: () => void;
 }) {
   return (
-    <div className="px-3 py-3 border-b border-[var(--ink-line)] shrink-0">
+    <div className="px-3 py-3 border-b border-[var(--realm-hairline)] shrink-0">
       <div className="flex items-center gap-2">
-        <span className="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0" aria-hidden="true" />
-        <h2 className="text-sm font-semibold text-[var(--ink)] truncate">{realm} Realm</h2>
+        <h2 className="text-sm font-semibold text-[var(--realm-accent-text)] truncate">{realm} Realm</h2>
         <button
           type="button"
           onClick={onCollapse}
-          className="ml-auto shrink-0 p-1 rounded text-[var(--ink-dim)] hover:text-[var(--ink)] hover:bg-[var(--page-2)]"
+          className="ml-auto -mr-1 shrink-0 p-1 rounded text-[var(--ink-dim)] hover:text-[var(--ink)] hover:bg-[var(--realm-wash)]"
           aria-label="Collapse sidebar"
           title="Collapse sidebar"
         >
@@ -770,7 +767,7 @@ export function FileExplorer({
         <button
           onClick={() => onNewNote(realm)}
           type="button"
-          className="flex-1 px-3 py-2 rounded-lg border border-dashed border-[var(--ink-line)] text-[var(--ink-dim)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer flex items-center gap-2 text-xs"
+          className="flex-1 px-3 py-2 rounded-lg text-[var(--ink-dim)] hover:text-[var(--realm-accent-text)] hover:bg-[var(--realm-wash)] cursor-pointer flex items-center gap-2 text-xs"
         >
           <Plus className="w-3.5 h-3.5" />
           New note
@@ -780,7 +777,7 @@ export function FileExplorer({
           type="button"
           title={`New folder in ${realm}/`}
           aria-label={`New folder in ${realm}`}
-          className="px-3 py-2 rounded-lg border border-dashed border-[var(--ink-line)] text-[var(--ink-dim)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer grid place-items-center"
+          className="px-3 py-2 rounded-lg text-[var(--ink-dim)] hover:text-[var(--realm-accent-text)] hover:bg-[var(--realm-wash)] cursor-pointer grid place-items-center"
         >
           <FolderPlus className="w-3.5 h-3.5" />
         </button>
