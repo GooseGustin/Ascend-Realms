@@ -8,23 +8,32 @@
      base      the canvas everything shares
      surface   inputs, code, the editor, modals: things you work *in*
      elevated  menus, dropdowns, hover controls: things that float
-   A Realm sets only --accent (and --wash) from its .realm.md `view:` block.
-   Every token below derives from the accent through color-mix, so switching
-   Realm re-tints the whole room at once (DESIGN.md §3). */
+   A Realm sets only --wash (its dark hue) and --accent from its .realm.md
+   `view:` block. Every token below derives from those two through color-mix,
+   so switching Realm re-tints the whole room at once (DESIGN.md §3). */
 
 :root {
   /* Set per Realm by the app; these are the fallbacks before one loads. */
   --accent: #f59e0b;
   --wash: #4d2d14;
+}
 
-  /* The Realm palette. The neutral each step mixes into is chosen for its
-     lightness (about 9.5%, 12.5% and 15.5%); the accent share is what makes
-     the canvas belong to this Realm rather than to every Realm. */
+/* A custom property that uses var() is computed where it is declared, and
+   descendants inherit the result, not the formula. The app sets the Realm's
+   --wash and --accent on .app-shell, and each Realm tab sets its own --accent,
+   so the palette is declared again on those elements to be recomputed from
+   their values. Declared on :root alone, every Realm got Core's colours. */
+:root, .app-shell, .realm-tab {
+  /* The Realm palette. The canvas is the Realm's own dark hue, its `view:
+     background`, darkened a little so text reads on it; that hue is what
+     tells Realms apart at a glance, so it must dominate the mix. A tint of
+     the accent alone left every Realm the same near-black. The surface and
+     elevated steps lift the same hue toward a lighter neutral. */
   --realm-accent: var(--accent);
   --realm-accent-text: color-mix(in oklab, var(--accent) 58%, #ffffff);
-  --realm-bg-base: color-mix(in oklab, var(--accent) 7%, #151619);
-  --realm-bg-surface: color-mix(in oklab, var(--accent) 8%, #1d1e22);
-  --realm-bg-elevated: color-mix(in oklab, var(--accent) 9%, #25262b);
+  --realm-bg-base: color-mix(in oklab, var(--wash) 72%, #0b0b0e);
+  --realm-bg-surface: color-mix(in oklab, var(--wash) 80%, #26262c);
+  --realm-bg-elevated: color-mix(in oklab, var(--wash) 82%, #34343c);
   --realm-hairline: color-mix(in srgb, var(--accent) 14%, transparent);
   --realm-hairline-strong: color-mix(in srgb, var(--accent) 30%, transparent);
   --realm-wash: color-mix(in srgb, var(--accent) 9%, transparent);
@@ -86,6 +95,14 @@ button, input, textarea { font: inherit; color: inherit; }
 .small { font-size: 12px; }
 
 .app-shell { display: flex; flex-direction: column; height: 100%; }
+
+/* Selected text, anywhere in the app: an accent wash under the text's own
+   colour. The browser default is a pale block that turns light text white
+   on white. The editor draws its own selection; NoteEditor.tsx matches it. */
+::selection {
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  color: inherit;
+}
 
 /* Scrollbars wear the Realm too: a faint accent thumb on no track at all, so a
    scrolling region does not draw a grey gutter across the seamless canvas. */
@@ -337,6 +354,32 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .icon-button:hover { background: var(--realm-wash); color: var(--ink); }
 
+/* The theme picker: a popover of swatches under its top-bar button. Each
+   swatch is a palette's canvas with a bar of its accent, so the choice is
+   seen, not read. */
+.theme-picker { position: relative; display: inline-flex; }
+.theme-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 45;
+  width: 292px; padding: 12px;
+  background: var(--realm-bg-elevated); color: var(--ink);
+  border: 1px solid var(--realm-hairline); border-radius: 12px;
+  box-shadow: 0 18px 40px rgb(0 0 0 / .5);
+}
+.theme-menu-title { margin: 0 0 10px; font-size: 11px; color: var(--ink-dim); }
+.theme-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.theme-swatch {
+  position: relative; aspect-ratio: 1; padding: 0; cursor: pointer;
+  border: 1px solid rgb(255 255 255 / .12); border-radius: 7px; overflow: hidden;
+  transition: transform .1s, box-shadow .1s;
+}
+.theme-swatch:hover { transform: scale(1.08); }
+.theme-swatch.chosen { box-shadow: 0 0 0 2px var(--ink); }
+.theme-swatch-accent { position: absolute; left: 0; right: 0; bottom: 0; height: 30%; }
+.theme-swatch-check {
+  position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; color: #fff;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / .6));
+}
+
 .workspace { display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; }
 .app-shell.with-panel .workspace { grid-template-columns: 236px minmax(0, 1fr) 340px; }
 /* Collapsed, the sidebar's column goes entirely; the edge strip below sits
@@ -479,21 +522,28 @@ button, input, textarea { font: inherit; color: inherit; }
   border-top: 1px solid var(--line);
 }
 
-/* Tags in the Properties component: unboxed text with the tag icon. */
-.note-paper .tag-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 0;
-  font-size: 11px;
-  font-family: var(--mono);
-  color: var(--realm-accent-text);
+/* The tags field above the editor: a borderless line of text a shade lighter
+   than the note, lined up with the editor's text column. A faint hairline
+   appears only while it is being typed in. */
+.note-tags {
+  display: block; width: 100%;
+  margin: 10px 0 0; padding: 4px 22px;
+  border: none; border-bottom: 1px solid transparent; border-radius: 0;
+  background: transparent;
+  font-size: 13px; color: var(--text-dim);
 }
-.note-paper .tag-pill .tag-icon {
-  width: 12px;
-  height: 12px;
-  color: var(--accent);
+.note-tags::placeholder { color: color-mix(in srgb, var(--text-dim) 60%, transparent); }
+.note-tags:hover { color: color-mix(in srgb, var(--text-dim) 70%, var(--text)); }
+.note-tags:focus { outline: none; border-bottom-color: var(--realm-hairline-strong); }
+.note-tags:focus-visible { box-shadow: none; }
+/* The note's other frontmatter properties: read-only, dimmer still, and
+   outside the editor so they never ride along with a copy of the note. */
+.note-properties {
+  display: flex; flex-wrap: wrap; gap: 2px 16px;
+  padding: 2px 22px 0;
+  font-size: 11px; color: color-mix(in srgb, var(--text-dim) 80%, transparent);
 }
+.note-property-key { font-family: var(--mono); opacity: .75; }
 
 .collapse {
   border: none; background: none; color: var(--text-dim);
@@ -934,25 +984,6 @@ button, input, textarea { font: inherit; color: inherit; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .backlink-path { font-family: var(--mono); font-size: 10px; color: var(--text-dim); }
-
-/* ── Frontmatter strip (decorations.ts) ───────────────────────────────── */
-
-/* The collapsed `---` block: one quiet row of properties. Pressing it puts the
-   cursor inside the block, and the raw YAML returns. */
-.cm-frontmatter {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px;
-  margin: 0 0 8px; padding: 5px 10px;
-  border: 1px solid var(--realm-hairline); border-radius: 8px;
-  background: var(--realm-wash);
-  font-family: var(--mono); font-size: 11px; line-height: 1.5;
-  color: var(--text-dim); cursor: text;
-}
-.cm-frontmatter:hover { border-color: var(--realm-hairline-strong); }
-.cm-frontmatter-item { display: inline-flex; gap: 6px; min-width: 0; max-width: 100%; }
-.cm-frontmatter-value {
-  color: var(--text); max-width: 28ch;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 
 /* ── Right Panel landmark ──────────────────────────────────────────────── */
 

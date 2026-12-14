@@ -1,7 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { ChevronDown, ChevronRight, GitBranch, Settings } from "lucide-react";
-import type { Realm as SharedRealm } from "@ascend/shared";
+import type { Palette, Realm as SharedRealm } from "@ascend/shared";
 import { ExtensionIndicator } from "./ExtensionIndicator";
+import { ThemePicker } from "./ThemePicker";
 
 /**
  * The frame: Realm tab bar, file explorer, widget frame, floating rail and the
@@ -110,6 +111,7 @@ export function RealmTabs({
   onCreate,
   onGitIndicatorClick,
   onOpenSettings,
+  onPickTheme,
 }: {
   realms: SharedRealm[];
   selected: string;
@@ -119,7 +121,11 @@ export function RealmTabs({
   onGitIndicatorClick: () => void;
   /** The gear. Settings is Focus settings for now; it is the only settings page there is. */
   onOpenSettings?: (() => void) | undefined;
+  /** The theme picker's choice for the selected Realm. */
+  onPickTheme?: ((palette: Palette) => void) | undefined;
 }) {
+  const current = realms.find((realm) => realm.path === selected);
+  const currentView = (current?.config.view ?? {}) as { background?: string; accent?: string };
   return (
     <header className="topbar">
       <div className="brand">
@@ -166,6 +172,16 @@ export function RealmTabs({
       <div className="topbar-right">
         <ExtensionIndicator />
         <GitIndicator state={gitState} onClick={onGitIndicatorClick} />
+        {current && onPickTheme && (
+          <ThemePicker
+            realmName={current.name}
+            current={{
+              background: typeof currentView.background === "string" ? currentView.background : undefined,
+              accent: typeof currentView.accent === "string" ? currentView.accent : undefined,
+            }}
+            onPick={onPickTheme}
+          />
+        )}
         <button
           className="icon-button"
           title="Settings"

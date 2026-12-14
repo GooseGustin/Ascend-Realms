@@ -162,6 +162,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, purpose }),
     }),
+  /** Sets a Realm's theme in its `.realm.md` and returns the Realm as reindexed. */
+  setRealmView: (realm: string, view: { background: string; accent: string; typography?: string }) =>
+    request<Realm>("/api/realm/view", {
+      method: "PUT",
+      body: JSON.stringify({ realm, view }),
+    }),
   notes: (path: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`),
   createNote: (realm: string, title: string, path?: string, content = "") =>
     request<Note>("/api/notes", {

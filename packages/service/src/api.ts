@@ -56,6 +56,7 @@ import {
   OperationError,
   removeTaskAndIndex,
   saveNoteAndIndex,
+  setRealmViewAndIndex,
   serviceStatus,
   tailLogs,
 } from "./operations.js";
@@ -586,6 +587,11 @@ export async function handleRequest(request: Request, context: RequestContext): 
         forgetNote(context.database, trashed.originalPath);
         return sendJson({ ok: true }, {}, request, port);
       }
+    }
+    // The theme picker: a Realm's background and accent.
+    if (url.pathname === "/api/realm/view" && request.method === "PUT") {
+      const body = await readBody<{ realm?: unknown; view?: unknown }>(request);
+      return sendJson(await setRealmViewAndIndex(context, body.realm, body.view), {}, request, port);
     }
     if (url.pathname === "/api/realm" && request.method === "POST") {
       const body = await readBody<{ name: string; purpose?: string }>(request);

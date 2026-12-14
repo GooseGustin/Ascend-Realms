@@ -1,7 +1,6 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState, Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { frontmatterRange } from "./decorations";
 
 /**
  * The open note's outline, read from the editor rather than from the text.
@@ -49,20 +48,18 @@ const HEADING_NODES: Record<string, 1 | 2 | 3> = {
  * Only ATX headings count, as the issue scoped it. Setext headings are left out
  * on purpose: an unclosed frontmatter block's `---` reads as one, and listing a
  * property line as a heading is worse than omitting a style nobody here writes.
- * Headings inside the frontmatter block are skipped for the same reason — a
- * YAML comment begins with `#` too.
+ * The editor never holds the frontmatter block (the Notes widget keeps it
+ * outside), so a YAML comment cannot be read as a heading here.
  */
 export function readHeadings(state: EditorState): OutlineHeading[] {
   // The tree is parsed lazily; asking for the whole document keeps a long
   // note's later headings from going missing until the user scrolls to them.
   const tree = ensureSyntaxTree(state, state.doc.length, 50) ?? syntaxTree(state);
-  const frontmatter = frontmatterRange(state);
   const headings: OutlineHeading[] = [];
   tree.iterate({
     enter: (node) => {
       const level = HEADING_NODES[node.name];
       if (level === undefined) return;
-      if (frontmatter && node.from <= frontmatter.to) return false;
       const text = state.doc
         .sliceString(node.from, node.to)
         .replace(/^\s*#{1,3}\s*/, "")

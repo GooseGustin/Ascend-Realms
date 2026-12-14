@@ -18,6 +18,14 @@ export interface Palette {
   typography: Typography;
 }
 
+/**
+ * The themes a Realm can wear: `background` is the Realm's dark hue (the
+ * canvas), `accent` its highlight. Every hue comes twice, as itself and as a
+ * deeper night version with a darker canvas and a deeper accent, so two
+ * Realms can share a colour family and still be told apart. New Realms draw
+ * from this list by a hash of their name; the theme picker offers all of it.
+ * Appending is safe; reordering moves which default a given name gets.
+ */
 export const PALETTES: Palette[] = [
   { id: "sapphire-blue", name: "Sapphire Blue", accent: "#3b82f6", background: "#1d4475", typography: "sans" },
   { id: "emerald-pine", name: "Emerald Pine", accent: "#10b981", background: "#185c44", typography: "sans" },
@@ -31,6 +39,28 @@ export const PALETTES: Palette[] = [
   { id: "fuchsia-orchid", name: "Fuchsia Orchid", accent: "#d946ef", background: "#591d63", typography: "serif" },
   { id: "lime-citrus", name: "Lime Citrus", accent: "#84cc16", background: "#3e5114", typography: "mono" },
   { id: "ruby-wine", name: "Ruby Wine", accent: "#e11d48", background: "#5a1728", typography: "serif" },
+  // New hues.
+  { id: "graphite-slate", name: "Graphite Slate", accent: "#94a3b8", background: "#2b3442", typography: "sans" },
+  { id: "copper-clay", name: "Copper Clay", accent: "#d97745", background: "#4b2a1b", typography: "serif" },
+  { id: "olive-sage", name: "Olive Sage", accent: "#a3b86c", background: "#384225", typography: "sans" },
+  { id: "saffron-gold", name: "Saffron Gold", accent: "#eab308", background: "#4a3d0c", typography: "sans" },
+  // The deeper night version of every hue above, in the same order.
+  { id: "midnight-sapphire", name: "Midnight Sapphire", accent: "#2563eb", background: "#0f2747", typography: "sans" },
+  { id: "deep-pine", name: "Deep Pine", accent: "#059669", background: "#0c3527", typography: "sans" },
+  { id: "night-plum", name: "Night Plum", accent: "#9333ea", background: "#2a1238", typography: "serif" },
+  { id: "dark-bronze", name: "Dark Bronze", accent: "#d97706", background: "#2c1a0b", typography: "serif" },
+  { id: "deep-crimson", name: "Deep Crimson", accent: "#e11d48", background: "#36101c", typography: "sans" },
+  { id: "ember", name: "Ember", accent: "#ea580c", background: "#33170a", typography: "sans" },
+  { id: "deep-lagoon", name: "Deep Lagoon", accent: "#0d9488", background: "#0b2e2c", typography: "mono" },
+  { id: "midnight-indigo", name: "Midnight Indigo", accent: "#4f46e5", background: "#181a44", typography: "sans" },
+  { id: "deep-sea", name: "Deep Sea", accent: "#0891b2", background: "#0a2d37", typography: "sans" },
+  { id: "night-orchid", name: "Night Orchid", accent: "#c026d3", background: "#33103a", typography: "serif" },
+  { id: "dark-moss", name: "Dark Moss", accent: "#65a30d", background: "#222e0a", typography: "mono" },
+  { id: "black-cherry", name: "Black Cherry", accent: "#be123c", background: "#340c17", typography: "serif" },
+  { id: "deep-graphite", name: "Deep Graphite", accent: "#64748b", background: "#171c25", typography: "sans" },
+  { id: "dark-copper", name: "Dark Copper", accent: "#b45f34", background: "#2b170e", typography: "serif" },
+  { id: "deep-olive", name: "Deep Olive", accent: "#7c8f45", background: "#1f2614", typography: "sans" },
+  { id: "dark-saffron", name: "Dark Saffron", accent: "#ca8a04", background: "#2a2207", typography: "sans" },
 ];
 
 export function paletteForName(name: string): Palette {
