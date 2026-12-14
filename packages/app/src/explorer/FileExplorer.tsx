@@ -249,16 +249,35 @@ function Row({
   badge?: React.ReactNode;
   mono?: boolean;
 }) {
+  const name = useRef<HTMLSpanElement>(null);
+  /** Where the full name floats, while a truncated name is hovered. */
+  const [floating, setFloating] = useState<{ left: number; top: number; height: number } | null>(null);
+  // Only a name the sidebar cut short gets the floating label: over a name
+  // already shown whole it would be a flicker that says nothing new.
+  const showFull = () => {
+    const span = name.current;
+    if (!span || span.scrollWidth <= span.clientWidth) return;
+    const rect = span.getBoundingClientRect();
+    setFloating({ left: rect.left, top: rect.top, height: rect.height });
+  };
+  const hideFull = () => setFloating(null);
   return (
     <div
       data-tree-row
-      style={{ paddingLeft: `${depth * 12}px` }}
+      // 22px a level: at 12px a folder's contents barely stepped in from
+      // the folder, so the tree's shape was hard to read.
+      style={{ paddingLeft: `${depth * 22}px` }}
       className={`group flex items-center justify-between pr-1 rounded text-[var(--ink)] ${
         active ? "tree-row-active font-semibold" : ""
       }`}
     >
       <button
-        onClick={onClick}
+        onClick={() => {
+          hideFull();
+          onClick();
+        }}
+        onMouseEnter={showFull}
+        onMouseLeave={hideFull}
         type="button"
         role="treeitem"
         aria-level={level}
@@ -268,8 +287,22 @@ function Row({
         className={`flex-1 flex items-center gap-1.5 text-left truncate py-1 px-1.5 cursor-pointer ${mono ? "font-mono" : ""}`}
       >
         {icon}
-        <span className="truncate">{text}</span>
+        <span ref={name} className="truncate">
+          {text}
+        </span>
       </button>
+      {floating && (
+        // Fixed, so the sidebar's own scrolling and clipping cannot cut the
+        // label short; it sits exactly over the truncated name and lets the
+        // pointer through to the row beneath.
+        <span
+          className={`tree-full-name ${mono ? "font-mono" : ""}`}
+          aria-hidden="true"
+          style={{ left: floating.left, top: floating.top, minHeight: floating.height }}
+        >
+          {text}
+        </span>
+      )}
       {badge && <span className="shrink-0">{badge}</span>}
       {action && (
         <span
