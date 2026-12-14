@@ -14,8 +14,8 @@ function note(path: string, content: string): Note {
   return { path, id: undefined, title: "Note", content, realm: "Core", updated_at: "" };
 }
 
-function renderWidget(path: string, content: string) {
-  return render(
+function widget(path: string, content: string) {
+  return (
     <NotesWidget
       selectedPath={path}
       note={note(path, content)}
@@ -28,8 +28,12 @@ function renderWidget(path: string, content: string) {
       highlightLine={undefined}
       onPin={() => undefined}
       emptyAction={() => undefined}
-    />,
+    />
   );
+}
+
+function renderWidget(path: string, content: string) {
+  return render(widget(path, content));
 }
 
 // #53: the Preview view is gone, so every note opens in the editor.
@@ -51,6 +55,24 @@ describe("the Notes widget", () => {
     expect(screen.queryByRole("button", { name: "Raw" })).toBeNull();
     expect(screen.queryByRole("group", { name: "View" })).toBeNull();
   });
+
+  // The tags field and the editor once shared a key. Switching notes then
+  // left the old editor on screen and stacked up tags fields.
+  test("switching notes shows only the new note, with one tags field", () => {
+    const { container, rerender } = renderWidget("Core/A.md", '---\ntags: ["alpha"]\n---\nFirst note');
+    for (const [path, body] of [
+      ["Studying/B.md", "Second note"],
+      ["Coding/C.md", "Third note"],
+    ] as const) {
+      rerender(widget(path, body));
+    }
+
+    expect(container.querySelectorAll(".note-tags")).toHaveLength(1);
+    expect(container.querySelectorAll(".cm-editor")).toHaveLength(1);
+    expect(container.textContent).toContain("Third note");
+    expect(container.textContent).not.toContain("First note");
+    expect((screen.getByLabelText("Tags") as HTMLInputElement).value).toBe("");
+  });
 });
 
 describe("editor fonts", () => {
@@ -65,5 +87,21 @@ describe("editor fonts", () => {
   test("only code is monospace; paragraph text keeps the body font", () => {
     expect(ruleFor(tags.monospace)).toContain("var(--mono)");
     expect(ruleFor(tags.content)).not.toContain("var(--mono)");
+  });
+});
+
+// Select-all in the editor must copy the note's text only, so the frontmatter
+// block, tags included, never enters the editor document.
+describe("the note editor holds the body only", () => {
+  test("tags and properties are outside the editor", () => {
+    const { container } = renderWidget(
+      "Coding/A.md",
+      '---\nid: 1\ntags: ["alpha"]\nstatus: draft\ncreated: 2026-10-03T18:46:34.095Z\n---\n\nThe body.',
+    );
+    const editor = container.querySelector(".cm-content");
+    expect(editor?.textContent).toBe("The body.");
+    expect((screen.getByLabelText("Tags") as HTMLInputElement).value).toBe("#alpha");
+    expect(container.querySelector(".note-properties")?.textContent).toContain("status draft");
+    expect(container.querySelector(".note-created-date")?.textContent).toContain("2026");
   });
 });

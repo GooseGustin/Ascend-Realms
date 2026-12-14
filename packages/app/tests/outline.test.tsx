@@ -8,11 +8,13 @@ import { api } from "../src/api";
 import { createOutlineLink, currentHeading, readHeadings, type OutlineLink } from "../src/outline";
 import { OutlinePanel } from "../src/panels/OutlinePanel";
 
+// The editor holds the note's body only; the frontmatter block is kept
+// outside it, so the document here has none.
 const DOC = [
-  "---",
-  "# a YAML comment, not a heading",
-  "tags: [plan]",
-  "---",
+  "Preface.",
+  "",
+  "More preface.",
+  "",
   "Intro paragraph.",
   "",
   "# Plan",
@@ -89,7 +91,7 @@ afterEach(() => {
 });
 
 describe("readHeadings", () => {
-  test("lists # to ### in document order, skipping code, frontmatter and deeper levels", () => {
+  test("lists # to ### in document order, skipping code and deeper levels", () => {
     const headings = readHeadings(stateOf(DOC));
     expect(headings.map(({ level, text, line }) => ({ level, text, line }))).toEqual([
       { level: 1, text: "Plan", line: 7 },
@@ -154,7 +156,7 @@ describe("OutlinePanel", () => {
     views.push(view);
     await renderPanel(link);
 
-    // The cursor starts in the frontmatter, above every heading.
+    // The cursor starts in the preface, above every heading.
     expect(rows().filter((row) => row.getAttribute("aria-current"))).toHaveLength(0);
 
     act(() => view.dispatch({ selection: { anchor: view.state.doc.line(15).from } }));

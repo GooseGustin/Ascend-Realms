@@ -7,7 +7,7 @@ import type {
 import { dailyNotePath, localDateString } from "@ascend/shared";
 import { Check, Clock, CornerDownRight, Link as LinkIcon, Trash2 } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
-import { Properties, parseProperties } from "./notes/Properties";
+import { TagsField, parseProperties, splitNote } from "./notes/Properties";
 import { NoteStatus } from "./notes/NoteTabs";
 import type { LinkTarget, TaskToggle } from "./decorations";
 import type { Extension } from "@codemirror/state";
@@ -81,31 +81,6 @@ function formatCreatedDate(isoString: string): string {
   }
 }
 
-/** Update the tags in frontmatter while preserving other frontmatter content */
-function updateFrontmatterTags(content: string, tags: string[], onChange: (value: string) => void) {
-  const frontmatterMatch = content.match(/^(---\r?\n[\s\S]*?\r?\n---)/);
-  if (!frontmatterMatch || !frontmatterMatch[1]) return;
-
-  const frontmatter = frontmatterMatch[1];
-  const rest = content.slice(frontmatter.length);
-
-  // Replace or add tags line
-  const tagsLine = `tags: [${tags.map(t => `"${t}"`).join(", ")}]`;
-  let newFrontmatter = frontmatter;
-
-  if (/^\s*tags:/m.test(frontmatter)) {
-    // Replace existing tags line
-    newFrontmatter = frontmatter.replace(/^\s*tags:.*$/m, tagsLine);
-  } else {
-    // Add tags line before the closing ---
-    newFrontmatter = frontmatter.replace(/^---\r?\n([\s\S]*?)\r?\n---/, (match, inner) => {
-      return `---\n${inner.trimEnd()}\n${tagsLine}\n---`;
-    });
-  }
-
-  onChange(newFrontmatter + rest);
-}
-
 // ---------------------------------------------------------------- the note
 
 export function NotesWidget({
@@ -158,6 +133,15 @@ export function NotesWidget({
   // Extract created date for display at bottom of note widget
   const createdDate = getCreatedDate(draft);
 
+  // The editor holds the body only; the frontmatter block stays out here and
+  // is joined back on every change, so select-all in the note copies the
+  // note's text and never its tags or properties. Line numbers cross the
+  // boundary in both directions: a ticked line reports an editor line, and
+  // the Service counts file lines.
+  const { head, body, headLines } = splitNote(draft);
+  const properties = parseProperties(draft).other;
+  const editorLine = highlightLine === undefined ? undefined : Math.max(1, highlightLine - headLines);
+
   return (
     <>
       <NoteStatus
@@ -171,16 +155,32 @@ export function NotesWidget({
         {/* Every note, Daily included, opens in the editor (#53). Its live
             preview is the only rendering, so there is no second Markdown
             renderer to keep in step with it. */}
-        <Properties content={draft} onTagsChange={(tags) => updateFrontmatterTags(draft, tags, onChange)} />
+        {/* Outside the editor, so select-all in the note never takes the tags.
+            Keyed per note, with a key of its own: it is a sibling of the
+            editor below, and two siblings sharing a key make React keep stale
+            copies of both, leaving the old note on screen. */}
+        <TagsField key={`tags:${selectedPath}`} content={draft} onChange={onChange} />
+        {/* The rest of the frontmatter, read-only and outside the editor. */}
+        {properties.length > 0 && (
+          <div className="note-properties">
+            {properties.map((property) => (
+              <span key={property.key}>
+                <span className="note-property-key">{property.key}</span> {property.value || "—"}
+              </span>
+            ))}
+          </div>
+        )}
         {/* Keyed by path: each note gets its own editor state, so undo can
             never reach back into the note open before it (#39). */}
         <NoteEditor
           key={selectedPath}
-          content={draft}
-          onChange={onChange}
-          onAction={onAction}
+          content={body}
+          onChange={(next) => onChange(head + next)}
+          onAction={(change) =>
+            onAction({ ...change, content: head + change.content, line: change.line + headLines })
+          }
           onFollow={onFollow}
-          highlightLine={highlightLine}
+          highlightLine={editorLine}
           {...(editorExtensions ? { decorations: editorExtensions } : {})}
           readOnly={false}
           maxHeight={maxHeight}

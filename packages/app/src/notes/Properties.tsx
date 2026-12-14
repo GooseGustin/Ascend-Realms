@@ -1,17 +1,41 @@
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Hash, Plus, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 /**
- * A note's frontmatter, shown as properties rather than as a `---` block in the
- * text. Ported from the AI Studio prototype's property panel (ADR-0027), which
- * is the part of its notes widget worth having: the raw block is machine
- * configuration, and reading it as prose is what made it render as a heading.
+ * A note's frontmatter, read as properties, and the tags field that edits its
+ * `tags:` line.
  *
- * The raw block stays editable in the note: the editor collapses it into a
- * strip of its own (`FrontmatterWidget` in decorations.ts, built from
- * `parseProperties` below), and pressing that strip puts the cursor in the
- * YAML.
+ * The frontmatter block never enters the editor. `splitNote` cuts it off the
+ * front of the note and the Notes widget joins it back on every change, so
+ * the editor holds only what the user wrote: select-all copies the note's
+ * text and nothing else. The file on disk is unchanged, block and all, so the
+ * vault still reads the same in Obsidian.
  */
+
+/** A note cut into its frontmatter block and the text the editor shows. */
+export interface SplitNote {
+  /**
+   * The block exactly as written: a BOM if there is one, both `---` lines,
+   * and the blank lines after it. Empty when the note has no frontmatter.
+   * `head + body` is always the note, byte for byte.
+   */
+  head: string;
+  /** Everything after the block. */
+  body: string;
+  /** How many lines `head` takes, so editor line numbers map to file lines. */
+  headLines: number;
+}
+
+/**
+ * Cuts a note's frontmatter block off its front. A block counts only when
+ * `---` is the first line, after an optional BOM, and a closing `---`
+ * follows; this is the rule Obsidian applies. It is matched as written,
+ * CRLF included, never assumed to start with `"---\n"` (HANDOFF §8, trap 15).
+ */
+export function splitNote(content: string): SplitNote {
+  const block = content.match(/^﻿?---[^\S\r\n]*\r?\n(?:[\s\S]*?\r?\n)?---[^\S\r\n]*(?:\r?\n|$)(?:[^\S\r\n]*\r?\n)*/);
+  const head = block?.[0] ?? "";
+  return { head, body: content.slice(head.length), headLines: head.split("\n").length - 1 };
+}
 
 interface Property {
   key: string;
@@ -95,154 +119,121 @@ export function parseProperties(content: string): ParsedProperties {
   return parsed;
 }
 
-/** An id is 36 characters of no interest; it is shown, but last and quietly. */
-const DIM = new Set(["created"]); // id is now skipped entirely
-
-interface PropertiesProps {
-  content: string;
-  onTagsChange?: (tags: string[]) => void;
+/**
+ * Reads what the user typed into the tags field: tags separated by commas or
+ * spaces, each with or without a leading `#`. Duplicates and empties are
+ * dropped, and the order typed is kept.
+ */
+export function parseTagInput(input: string): string[] {
+  const tags: string[] = [];
+  for (const raw of input.split(/[,\s]+/)) {
+    const tag = raw.replace(/^#+/, "").trim();
+    if (tag && !tags.includes(tag)) tags.push(tag);
+  }
+  return tags;
 }
 
-/** A single tag pill, editable in place: the note is always open in the editor. */
-function TagPill({
-  tag,
-  onRemove,
-  onEdit,
-}: {
-  tag: string;
-  onRemove: () => void;
-  onEdit: (tag: string) => void;
-}) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [editValue, setEditValue] = useState(tag);
+/**
+ * The note with its frontmatter `tags:` line set to `tags`, and every other
+ * line of the note left exactly as it was.
+ *
+ * A note without frontmatter gains a block holding only the tags, so a tag
+ * can be added to any note, a Daily Note included. Clearing the tags removes
+ * the line, and removes the block too when the tags were all it held, so the
+ * file is no different from one that never had a tag.
+ */
+export function withTags(content: string, tags: readonly string[]): string {
+  const tagsLine = tags.length > 0 ? `tags: [${tags.map((tag) => `"${tag}"`).join(", ")}]` : null;
+  const block = content.match(/^---\r?\n([\s\S]*?)\r?\n---[^\S\r\n]*(\r?\n|$)/);
 
-  const handleBlur = () => {
-    if (isEditing) {
-      onEdit(editValue.trim());
-      setIsEditing(false);
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
-      handleBlur();
-    } else if (e.key === "Escape") {
-      setEditValue(tag);
-      setIsEditing(false);
-    }
-  };
-
-  if (isEditing) {
-    return (
-      <input
-        type="text"
-        value={editValue}
-        onChange={(e) => setEditValue(e.target.value)}
-        onBlur={handleBlur}
-        onKeyDown={handleKeyDown}
-        autoFocus
-        className="px-2 py-0.5 text-[11px] font-mono bg-[var(--bg)] border border-[var(--accent)] rounded focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
-      />
-    );
+  if (!block) {
+    return tagsLine ? `---\n${tagsLine}\n---\n${content}` : content;
   }
 
-  return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono bg-[var(--surface-2)] border border-[var(--line)] rounded">
-      <span onClick={() => setIsEditing(true)} className="cursor-pointer">{tag}</span>
-      <button
-        type="button"
-        onClick={onRemove}
-        className="p-0.5 text-[var(--text-dim)] hover:text-red-500"
-        aria-label={`Remove tag ${tag}`}
-      >
-        <X className="w-3 h-3" />
-      </button>
-    </span>
-  );
+  const newline = block[0].includes("\r\n") ? "\r\n" : "\n";
+  const lines = (block[1] ?? "").split(/\r?\n/);
+  const at = lines.findIndex((line) => /^tags\s*:/.test(line));
+  if (at >= 0) {
+    // A YAML list form (`tags:` then `  - a` lines) is replaced whole.
+    let end = at + 1;
+    while (end < lines.length && /^\s+-|^\s*-\s/.test(lines[end] ?? "")) end += 1;
+    lines.splice(at, end - at, ...(tagsLine ? [tagsLine] : []));
+  } else if (tagsLine) {
+    lines.push(tagsLine);
+  }
+
+  const rest = content.slice(block[0].length);
+  if (lines.every((line) => line.trim() === "")) return rest;
+  return `---${newline}${lines.join(newline)}${newline}---${block[2] ? newline : ""}${rest}`;
 }
 
-/** The properties strip above the editor, with its tags editable in place. */
-export function Properties({ content, onTagsChange }: PropertiesProps) {
-  const [open, setOpen] = useState(false);
-  const parsed = useMemo(() => parseProperties(content), [content]);
-  const { other, created, tags } = parsed;
+/**
+ * The tags field above the editor. It is a plain input rather than text in
+ * the note, so select-all in the editor never picks the tags up, and it is
+ * set a shade lighter than the note so it reads as a label, not as prose.
+ *
+ * The field edits a draft of its own and writes the note on Enter or when it
+ * loses focus; Escape puts back what the note says. Writing on every key would
+ * rewrite the frontmatter, and save the note, once per letter typed.
+ */
+export function TagsField({
+  content,
+  onChange,
+}: {
+  content: string;
+  onChange: (content: string) => void;
+}) {
+  const tags = useMemo(() => parseProperties(content).tags, [content]);
+  const shown = tags.map((tag) => `#${tag}`).join(" ");
+  const [draft, setDraft] = useState(shown);
+  const [editing, setEditing] = useState(false);
+  // A blur that arrives while the field is being torn down, because another
+  // note opened, must not write: `content` here is still the old note's, and
+  // `onChange` now writes to the new one.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  if (other.length === 0 && tags.length === 0 && !created) return null;
+  // Follow the note while the field is not being typed in: another note
+  // opening, or the frontmatter edited by hand in the editor.
+  useEffect(() => {
+    if (!editing) setDraft(shown);
+  }, [shown, editing]);
 
-  const handleTagRemove = (tag: string) => {
-    const newTags = tags.filter(t => t !== tag);
-    onTagsChange?.(newTags);
-  };
-
-  const handleAddTag = () => {
-    const newTags = [...tags, "new-tag"];
-    onTagsChange?.(newTags);
+  const commit = () => {
+    if (!mounted.current) return;
+    setEditing(false);
+    const next = parseTagInput(draft);
+    if (next.join("\n") === tags.join("\n")) {
+      setDraft(shown);
+      return;
+    }
+    onChange(withTags(content, next));
   };
 
   return (
-    <div className="mb-2 rounded-lg border border-[var(--line)] bg-[var(--surface-2)]">
-      <button
-        onClick={() => setOpen((value) => !value)}
-        type="button"
-        aria-expanded={open}
-        className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer"
-      >
-        {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-        <Hash className="w-3 h-3" />
-        <span className="font-mono">
-          {open
-            ? `${other.length + tags.length} ${other.length + tags.length === 1 ? "property" : "properties"}`
-            : other.length > 0
-              ? other.map((p) => p.key).join(" · ")
-              : tags.length > 0
-                ? tags.map(t => `#${t}`).join(" ")
-                : "No properties"}
-        </span>
-      </button>
-
-      {open && (
-        <dl className="px-2.5 pb-2 flex flex-col gap-1">
-          {other.map((property) => (
-            <div key={property.key} className="flex items-baseline gap-2 text-[11px]">
-              <dt className="font-mono shrink-0 w-28 truncate text-[var(--text-dim)]">
-                {property.key}
-              </dt>
-              <dd className="m-0 font-mono truncate text-[var(--text)]">
-                {property.value || "—"}
-              </dd>
-            </div>
-          ))}
-
-          {tags.length > 0 && (
-            <div className="flex items-baseline gap-2 text-[11px]">
-              <dt className="font-mono shrink-0 w-28 truncate text-[var(--text-dim)]">
-                tags
-              </dt>
-              <dd className="m-0 flex flex-wrap gap-1">
-                {tags.map((tag) => (
-                  <TagPill
-                    key={tag}
-                    tag={tag}
-                    onRemove={() => handleTagRemove(tag)}
-                    onEdit={(newVal: string) => {
-                      const newTags = tags.map(t => t === tag ? newVal : t);
-                      onTagsChange?.(newTags);
-                    }}
-                  />
-                ))}
-                <button
-                  type="button"
-                  onClick={handleAddTag}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono text-[var(--accent)] hover:bg-[var(--surface-2)] rounded cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Add tag</span>
-                </button>
-              </dd>
-            </div>
-          )}
-        </dl>
-      )}
-    </div>
+    <input
+      type="text"
+      className="note-tags"
+      aria-label="Tags"
+      placeholder="Add tags…"
+      spellCheck={false}
+      value={draft}
+      onFocus={() => setEditing(true)}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Escape") {
+          setDraft(shown);
+          setEditing(false);
+          event.currentTarget.blur();
+        }
+      }}
+    />
   );
 }

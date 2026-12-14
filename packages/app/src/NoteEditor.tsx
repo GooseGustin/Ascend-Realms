@@ -111,9 +111,11 @@ const editorTheme = EditorView.theme({
   ".cm-line": { padding: "1px 0" },
   ".cm-cursor": { borderLeftColor: "var(--text)" },
   ".cm-activeLine": { background: "var(--realm-wash)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
-    background: "color-mix(in srgb, var(--accent) 22%, transparent)",
-  },
+  // The selection layer's selectors match CodeMirror's own base-theme rule in
+  // shape, so this colour wins over its pale default; with the looser
+  // selector the default showed, and light text turned white on white.
+  "& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground":
+    { background: "color-mix(in srgb, var(--accent) 38%, transparent)" },
   ".cm-panels": {
     background: "var(--surface-2)",
     color: "var(--text)",
@@ -133,7 +135,8 @@ const editorTheme = EditorView.theme({
     border: "1px solid var(--line)",
     color: "var(--text)",
   },
-});
+  // `dark` makes CodeMirror pick its dark defaults for anything not set here.
+}, { dark: true });
 
 function baseExtensions(
   onChange: (value: string) => void,

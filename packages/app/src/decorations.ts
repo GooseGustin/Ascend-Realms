@@ -11,7 +11,6 @@ import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemir
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
 import { parseReminderTime } from "@ascend/shared";
-import { parseProperties } from "./notes/Properties";
 
 /**
  * Live-preview decorations, Obsidian's model rather than Notion's.
@@ -58,8 +57,8 @@ function stateOf(box: string): TaskState {
 /**
  * True when any cursor or selection touches this range's line — and only while
  * the editor has focus. Without the focus test the cursor sits at position 0 on
- * load, which is inside the frontmatter, so a note opened and not yet clicked
- * would show its raw `---` block. An unfocused editor is a rendered document.
+ * load, so a note opened and not yet clicked would show its first line raw.
+ * An unfocused editor is a rendered document.
  */
 function nearCursor(state: EditorState, from: number, to: number, focused: boolean): boolean {
   if (!focused) return false;
@@ -200,139 +199,6 @@ class LinkWidget extends WidgetType {
   }
 }
 
-/**
- * The line items of the collapsed properties strip, as `[key, value]` pairs.
- *
- * It reads frontmatter through `parseProperties`, the same reader the
- * Properties panel uses, so the strip and the panel cannot disagree about what
- * a note's properties are. The note `id` is left out there too: 36 characters
- * of no interest to the person reading.
- */
-export function frontmatterSummary(content: string): Array<[string, string]> {
-  const parsed = parseProperties(content);
-  const items: Array<[string, string]> = parsed.other.map((property) => [
-    property.key,
-    property.value,
-  ]);
-  if (parsed.tags.length > 0) {
-    items.push(["tags", parsed.tags.map((tag) => `#${tag}`).join(" ")]);
-  }
-  if (parsed.created) items.push(["created", parsed.created.slice(0, 10)]);
-  return items;
-}
-
-/**
- * The frontmatter block, collapsed into one strip of properties while the
- * cursor is elsewhere.
- *
- * Pressing it puts the cursor on the first line of the block and focuses the
- * editor, which is exactly the condition that releases the collapse — so the
- * raw YAML comes back by the same rule as every other decoration, rather than
- * through a second editing surface. The handler is bound to the widget on
- * `mousedown` for the reason the checkbox's is (HANDOFF §8, trap 6).
- */
-class FrontmatterWidget extends WidgetType {
-  constructor(readonly items: Array<[string, string]>) {
-    super();
-  }
-
-  override eq(other: WidgetType): boolean {
-    return (
-      other instanceof FrontmatterWidget &&
-      other.items.length === this.items.length &&
-      other.items.every(([key, value], index) => {
-        const mine = this.items[index];
-        return mine !== undefined && mine[0] === key && mine[1] === value;
-      })
-    );
-  }
-
-  override toDOM(view: EditorView): HTMLElement {
-    const strip = document.createElement("div");
-    strip.className = "cm-frontmatter";
-    strip.setAttribute("role", "button");
-    strip.tabIndex = 0;
-    const described = this.items.map(([key, value]) => `${key} ${value}`).join(", ");
-    strip.setAttribute(
-      "aria-label",
-      `Properties${described ? `: ${described}` : ""}. Press Enter to edit the frontmatter.`,
-    );
-    strip.title = "Edit the frontmatter";
-
-    if (this.items.length === 0) {
-      const empty = document.createElement("span");
-      empty.className = "cm-frontmatter-empty";
-      empty.textContent = "Properties";
-      strip.append(empty);
-    }
-    for (const [key, value] of this.items) {
-      const item = document.createElement("span");
-      item.className = "cm-frontmatter-item";
-      const keyNode = document.createElement("span");
-      keyNode.className = "cm-frontmatter-key";
-      keyNode.textContent = key;
-      const valueNode = document.createElement("span");
-      valueNode.className = "cm-frontmatter-value";
-      valueNode.textContent = value || "—";
-      item.append(keyNode, valueNode);
-      strip.append(item);
-    }
-
-    const open = (event: Event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const { doc } = view.state;
-      view.dispatch({ selection: { anchor: doc.line(Math.min(2, doc.lines)).from } });
-      view.focus();
-    };
-    strip.addEventListener("mousedown", open);
-    strip.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") open(event);
-    });
-    return strip;
-  }
-
-  override ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-/**
- * The frontmatter block, when the note has one.
- *
- * Frontmatter is configuration, not prose, and Markdown reads `---` as a rule —
- * which is why an unhidden block renders as a setext heading. A block counts
- * only when `---` is the very first line and a closing `---` follows; a `---`
- * anywhere further down the note is a horizontal rule and nothing more, which
- * is the same rule Obsidian and every static-site tool apply.
- */
-export function frontmatterRange(state: EditorState): { from: number; to: number } | null {
-  if (state.doc.lines < 2 || state.doc.line(1).text.trim() !== "---") return null;
-  for (let number = 2; number <= state.doc.lines; number += 1) {
-    const line = state.doc.line(number);
-    if (line.text.trim() === "---") return { from: state.doc.line(1).from, to: line.to };
-  }
-  return null;
-}
-
-/**
- * The range the collapsed strip replaces, or `null` when the block is shown
- * raw — because there is none, or because the cursor is inside it.
- *
- * One blank line after the block is swallowed with it; otherwise every note
- * would open on an empty line under the strip.
- */
-export function collapsedFrontmatter(
-  state: EditorState,
-  focused: boolean,
-): { from: number; to: number } | null {
-  const block = frontmatterRange(state);
-  if (!block || nearCursor(state, block.from, block.to, focused)) return null;
-  const closing = state.doc.lineAt(block.to).number;
-  const next = closing < state.doc.lines ? state.doc.line(closing + 1) : null;
-  return { from: block.from, to: next && next.text.trim() === "" ? next.to : block.to };
-}
-
 function markNodeSyntax(
   node: SyntaxNode,
   state: EditorState,
@@ -355,12 +221,10 @@ function lineDecorations(
   decorations: Range<Decoration>[],
   handlers: PreviewHandlers,
   focused: boolean,
-  collapsed: { from: number; to: number } | null,
 ): void {
   const reminders = state.facet(reminderHighlights);
   for (let number = 1; number <= state.doc.lines; number += 1) {
     const line = state.doc.line(number);
-    if (collapsed && line.from >= collapsed.from && line.to <= collapsed.to) continue;
     const text = line.text;
     const onCursor = nearCursor(state, line.from, line.to, focused);
 
@@ -447,8 +311,7 @@ function lineDecorations(
  * Every live-preview decoration for one state of the editor.
  *
  * A pure function of the state and whether the editor has focus, so it runs
- * inside a `StateField` — which is what lets the frontmatter strip replace
- * line breaks, something CodeMirror refuses from a view plugin.
+ * inside a `StateField` (see `livePreview`).
  */
 export function buildPreview(
   state: EditorState,
@@ -456,23 +319,8 @@ export function buildPreview(
   handlers: PreviewHandlers,
 ): DecorationSet {
   const decorations: Range<Decoration>[] = [];
-  const collapsed = collapsedFrontmatter(state, focused);
-
-  if (collapsed) {
-    const text = state.doc.sliceString(collapsed.from, collapsed.to);
-    decorations.push(
-      Decoration.replace({ widget: new FrontmatterWidget(frontmatterSummary(text)), block: true }).range(
-        collapsed.from,
-        collapsed.to,
-      ),
-    );
-  }
-
   syntaxTree(state).iterate({
     enter: (node) => {
-      // Inside a collapsed block the strip already stands for everything; a
-      // mark hidden under it would be a second decoration on hidden text.
-      if (collapsed && node.from >= collapsed.from && node.to <= collapsed.to) return;
       // A blockquote is drawn as one washed box, a line class on each of its
       // lines. It stays boxed while you edit it, so the box does not jump in
       // and out under the cursor. The parser, not a `>` regex, decides what
@@ -489,7 +337,7 @@ export function buildPreview(
       markNodeSyntax(node.node, state, decorations, focused);
     },
   });
-  lineDecorations(state, decorations, handlers, focused, collapsed);
+  lineDecorations(state, decorations, handlers, focused);
 
   // `Decoration.set` with `sort` orders by position *and* by each
   // decoration's start side, which a hand-written comparator gets wrong as
@@ -542,9 +390,8 @@ const focusChanged = StateEffect.define<boolean>();
 /**
  * The live-preview extension.
  *
- * The decorations live in a `StateField` rather than a view plugin, because
- * the frontmatter strip replaces line breaks and CodeMirror only accepts that
- * from a field. Focus is the one input that is not already state, so
+ * The decorations live in a `StateField`: they are a pure function of the
+ * state and the focus. Focus is the one input that is not already state, so
  * `focusChangeEffect` turns each focus change into an effect the field sees.
  *
  * A previous version kept a view plugin that *returned* an effect from
