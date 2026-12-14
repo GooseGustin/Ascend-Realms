@@ -567,6 +567,15 @@ button, input, textarea { font: inherit; color: inherit; }
 [data-tree-row] { transition: background .15s, box-shadow .15s; }
 [data-tree-row]:hover { background: var(--realm-wash); }
 [data-tree-row].tree-row-active { background: var(--realm-wash-hover); box-shadow: var(--realm-glow); }
+/* A truncated file or folder name, shown whole while hovered. */
+.tree-full-name {
+  position: fixed; z-index: 60; pointer-events: none; white-space: nowrap;
+  display: flex; align-items: center;
+  margin: -1px 0 0 -6px; padding: 1px 6px; border-radius: 6px;
+  background: var(--realm-bg-base); color: var(--ink);
+  border: 1px solid var(--realm-hairline-strong);
+  box-shadow: 0 6px 18px rgb(0 0 0 / .35);
+}
 .file-dot, .folder-dot {
   width: 14px; height: 14px; border-radius: 4px; flex: none;
   background: color-mix(in srgb, var(--accent) 35%, #ffffff);

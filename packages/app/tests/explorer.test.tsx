@@ -57,6 +57,23 @@ describe("newItemPath", () => {
 });
 
 describe("FileExplorer", () => {
+  test("a truncated name floats in full on hover, and a whole one does not", () => {
+    renderExplorer();
+    const row = screen.getByRole("treeitem", { name: /readme/ });
+    const name = row.querySelector("span.truncate");
+    if (!(name instanceof HTMLElement)) throw new Error("no name span");
+    fireEvent.mouseEnter(row);
+    expect(document.querySelector(".tree-full-name")).toBeNull();
+
+    // happy-dom lays nothing out, so the cut-short width is stated here.
+    Object.defineProperty(name, "scrollWidth", { configurable: true, value: 200 });
+    Object.defineProperty(name, "clientWidth", { configurable: true, value: 80 });
+    fireEvent.mouseEnter(row);
+    expect(document.querySelector(".tree-full-name")?.textContent).toBe("readme");
+    fireEvent.mouseLeave(row);
+    expect(document.querySelector(".tree-full-name")).toBeNull();
+  });
+
   test("is a tree of treeitems, folders carrying aria-expanded", () => {
     renderExplorer();
     expect(screen.getByRole("tree", { name: "Coding notes" })).toBeDefined();
