@@ -354,6 +354,32 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .icon-button:hover { background: var(--realm-wash); color: var(--ink); }
 
+/* The theme picker: a popover of swatches under its top-bar button. Each
+   swatch is a palette's canvas with a bar of its accent, so the choice is
+   seen, not read. */
+.theme-picker { position: relative; display: inline-flex; }
+.theme-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 45;
+  width: 292px; padding: 12px;
+  background: var(--realm-bg-elevated); color: var(--ink);
+  border: 1px solid var(--realm-hairline); border-radius: 12px;
+  box-shadow: 0 18px 40px rgb(0 0 0 / .5);
+}
+.theme-menu-title { margin: 0 0 10px; font-size: 11px; color: var(--ink-dim); }
+.theme-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.theme-swatch {
+  position: relative; aspect-ratio: 1; padding: 0; cursor: pointer;
+  border: 1px solid rgb(255 255 255 / .12); border-radius: 7px; overflow: hidden;
+  transition: transform .1s, box-shadow .1s;
+}
+.theme-swatch:hover { transform: scale(1.08); }
+.theme-swatch.chosen { box-shadow: 0 0 0 2px var(--ink); }
+.theme-swatch-accent { position: absolute; left: 0; right: 0; bottom: 0; height: 30%; }
+.theme-swatch-check {
+  position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; color: #fff;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / .6));
+}
+
 .workspace { display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; }
 .app-shell.with-panel .workspace { grid-template-columns: 236px minmax(0, 1fr) 340px; }
 /* Collapsed, the sidebar's column goes entirely; the edge strip below sits

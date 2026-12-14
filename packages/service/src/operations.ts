@@ -19,7 +19,12 @@ import {
   removeTask,
   saveNote,
   StaleNoteError,
+  writeFileAtomic,
 } from "./vault.js";
+import { readFile } from "node:fs/promises";
+import { validateView } from "@ascend/shared";
+import { parseFrontmatter, replaceFrontmatterEntry } from "./frontmatter.js";
+import { withFileLock } from "./write-lock.js";
 import { resolveVaultNote } from "./vault-path.js";
 import { completeTask, hasOpenChildren } from "./tasks.js";
 import {
@@ -302,6 +307,62 @@ export async function createRealmAndIndex(
   await scanVault(context.database, context.vault);
   reportChange(context, [realm.path]);
   return realm;
+}
+
+/**
+ * Sets a Realm's theme: the `background` and `accent` of its `.realm.md`
+ * `view:` block, and `typography` when given. Every other key in `view:`, and
+ * every other line of the file, is left as it was. The file is read and
+ * written under its lock, then reindexed so the Realm list carries the new
+ * colours.
+ */
+export async function setRealmViewAndIndex(
+  context: OperationContext,
+  realm: unknown,
+  view: unknown,
+): Promise<Realm> {
+  if (typeof realm !== "string" || realm.trim() === "") {
+    throw new OperationError("invalid_payload", "A Realm name is required");
+  }
+  const input = (typeof view === "object" && view !== null ? view : {}) as Record<string, unknown>;
+  const next = {
+    background: input.background,
+    accent: input.accent,
+    ...(input.typography === undefined ? {} : { typography: input.typography }),
+  };
+  try {
+    validateView(next as { background: string; accent: string; typography?: string });
+  } catch (error) {
+    throw new OperationError("invalid_view", error instanceof Error ? error.message : "Invalid theme");
+  }
+
+  const relative = `${realm}/.realm.md`;
+  // The path guard refuses a Realm name that walks out of the vault or into
+  // a hidden folder, before anything is read.
+  const { absolute } = await resolveVaultNote(context.vault, relative).catch(() => {
+    throw new OperationError("unknown_realm", `No Realm called "${realm}"`, 404);
+  });
+  await withFileLock(absolute, async () => {
+    const content = await readFile(absolute, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        throw new OperationError("unknown_realm", `No Realm called "${realm}"`, 404);
+      }
+      throw error;
+    });
+    const current = parseFrontmatter(content).frontmatter.view;
+    const merged = {
+      ...(typeof current === "object" && current !== null && !Array.isArray(current)
+        ? (current as Record<string, unknown>)
+        : {}),
+      ...next,
+    };
+    await writeFileAtomic(absolute, replaceFrontmatterEntry(content, "view", merged));
+  });
+  await reindexNote(context.database, context.vault, relative);
+  reportChange(context, [relative]);
+  const updated = queryRealms(context.database).find((item) => item.path === realm);
+  if (!updated) throw new OperationError("unknown_realm", `No Realm called "${realm}"`, 404);
+  return updated;
 }
 
 /** Creates `<Realm>/Projects/<name>/index.md`, then indexes it. */

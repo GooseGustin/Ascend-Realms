@@ -896,6 +896,17 @@ export function App() {
         onCreate={() => setCreatingRealm(true)}
         onGitIndicatorClick={() => setShowGitConsent(true)}
         onOpenSettings={() => setFocusSettings({ choose: undefined })}
+        onPickTheme={(palette) =>
+          void guard(async () => {
+            await api.setRealmView(selectedRealm, {
+              background: palette.background,
+              accent: palette.accent,
+            });
+            // Reload in place: the Realm list carries the new colours, and
+            // the open note stays open.
+            await load(selectedRealm, selectedPath);
+          }, "Unable to change the theme")
+        }
       />
 
       {focusSettings && (
