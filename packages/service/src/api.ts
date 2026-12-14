@@ -11,6 +11,7 @@ import {
   saveNote,
 } from "./vault.js";
 import { resolveVaultNote } from "./vault-path.js";
+import { readViewState, writeViewState } from "./view-state.js";
 import { withFileLock } from "./write-lock.js";
 import { carryTask, deferTask } from "./tasks.js";
 import { copyEntry, moveEntry } from "./relocate.js";
@@ -472,6 +473,13 @@ export async function handleRequest(request: Request, context: RequestContext): 
         JSON.stringify(pins),
       ]);
       return sendJson({ pins }, {}, request, port);
+    }
+    // The Realm and note the user was in, so a reload lands back there.
+    if (url.pathname === "/api/view-state" && request.method === "GET") {
+      return sendJson(readViewState(context.database), {}, request, port);
+    }
+    if (url.pathname === "/api/view-state" && request.method === "PUT") {
+      return sendJson(writeViewState(context.database, await readBody<unknown>(request)), {}, request, port);
     }
     if (url.pathname === "/api/logs.tail") {
       const lines = url.searchParams.get("lines");

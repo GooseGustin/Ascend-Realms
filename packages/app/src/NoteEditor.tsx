@@ -21,6 +21,7 @@ import { search, searchKeymap } from "@codemirror/search";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
+import { languages } from "@codemirror/language-data";
 import { tags } from "@lezer/highlight";
 import { livePreview, reminderHighlights, type LinkTarget, type TaskToggle } from "./decorations";
 
@@ -32,9 +33,8 @@ import { livePreview, reminderHighlights, type LinkTarget, type TaskToggle } fro
  * syntax marks, rendered tags. The props match the ported component's exactly,
  * and `decorations` takes any further extensions a caller wants to add.
  *
- * Code blocks render as plain monospace for now. Per-language highlighting
- * means pulling in @codemirror/lang-* for each language, which the ported file
- * does and which is worth doing when someone misses it.
+ * Fenced code is coloured by its language (`@codemirror/language-data`), and
+ * TeX math renders with KaTeX off the cursor (`math.ts`).
  */
 
 /** Marks a doc change the app made, so it can be told apart from a user edit. */
@@ -95,6 +95,19 @@ export const markdownHighlighting = HighlightStyle.define([
   { tag: tags.list, color: "var(--text)" },
   { tag: tags.processingInstruction, color: "var(--text-dim)", opacity: "0.55" },
   { tag: tags.comment, color: "var(--text-dim)", opacity: "0.7" },
+  // Code tokens, from whichever language parser a fenced block nests. One
+  // fixed syntax palette, readable on every Realm's dark canvas; keywords
+  // take the Realm's accent so code still belongs to the room.
+  { tag: [tags.keyword, tags.controlKeyword, tags.modifier, tags.operatorKeyword], color: "var(--realm-accent-text)" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "#a5d6a7" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "#f6c177" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "#82aaff" },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: "#7fdbca" },
+  { tag: [tags.propertyName, tags.attributeName], color: "#c3cee3" },
+  { tag: [tags.definition(tags.variableName)], color: "#e6e6e6" },
+  { tag: [tags.tagName], color: "#f07178" },
+  { tag: [tags.operator, tags.punctuation], color: "color-mix(in oklab, var(--text) 70%, transparent)" },
+  { tag: [tags.meta, tags.annotation], color: "#c792ea" },
 ]);
 
 const editorTheme = EditorView.theme({
@@ -152,7 +165,10 @@ function baseExtensions(
     drawSelection(),
     highlightActiveLine(),
     EditorView.lineWrapping,
-    markdown({ base: markdownLanguage, extensions: [GFM] }),
+    // A fenced block's language name picks its parser, loaded on first use,
+    // so ```ts or ```python is coloured as that language.
+    markdown({ base: markdownLanguage, extensions: [GFM], codeLanguages: languages }),
+    EditorState.tabSize.of(4),
     syntaxHighlighting(markdownHighlighting),
     editorTheme,
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),

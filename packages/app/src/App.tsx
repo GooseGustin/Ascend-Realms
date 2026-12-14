@@ -14,12 +14,12 @@ import type {
   Task as SharedTask,
 } from "@ascend/shared";
 import { PRESETS_PATH } from "@ascend/shared";
-import { api, ApiError, describeError, type ErrorReport } from "./api";
+import { api, ApiError, describeError, type ErrorReport, type ViewState } from "./api";
 import { FocusSettings } from "./focus/FocusSettings";
 import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
-import { rollDailyPin } from "./notes/dailyPin";
+import { isDailyNotePath, rollDailyPin } from "./notes/dailyPin";
 import { NewItemDialog, type NewItemKind } from "./explorer/NewItemDialog";
 import { RenameDialog } from "./explorer/RenameDialog";
 import { shortcutFor } from "./shortcuts";
@@ -96,6 +96,16 @@ export function App() {
   const [files, setFiles] = useState<string[]>([]);
   const [selectedRealm, setSelectedRealm] = useState("Core");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  /** Where the user was, mirrored from the Service; see the mount effect. */
+  const viewState = useRef<ViewState>({ realm: null, notes: {} });
+  /** False until the stored view state is read, so the default Core is never saved over it. */
+  const viewStateReady = useRef(false);
+  /**
+   * False until the first load lands. Before then the shell would draw Core,
+   * empty, which then jumped to where the user really was; a bare canvas
+   * stands in instead.
+   */
+  const [ready, setReady] = useState(false);
   const [note, setNote] = useState<SharedNote>(EMPTY_NOTE);
   const [draft, setDraft] = useState("");
   const [tasks, setTasks] = useState<SharedTask[]>([]);
@@ -347,7 +357,13 @@ export function App() {
 
         // Keep whatever is open. This also runs on the focus rescan, where
         // re-picking a file would throw the user out of the note they are in.
-        const keep = keepPath && bootstrap.files.includes(keepPath) ? keepPath : null;
+        // With nothing asked for, the note last open in this Realm comes back,
+        // so a reload or a Realm switch returns to where the user was. An old
+        // Daily Note gives way to today's: the plan comes first each day.
+        const remembered = viewState.current.notes[realmPath] ?? null;
+        const stale = remembered !== null && daily !== null && isDailyNotePath(remembered) && remembered !== daily;
+        const wanted = keepPath ?? (stale ? null : remembered);
+        const keep = wanted && bootstrap.files.includes(wanted) ? wanted : null;
         // Never land the user in `.realm.md`: it is configuration, not a note.
         const fallback =
           bootstrap.files.find(
@@ -364,13 +380,32 @@ export function App() {
         reportError(caught, "Unable to load the workspace");
       } finally {
         setLoading(false);
+        setReady(true);
       }
     },
     [openNote, openTab, setError, reportError],
   );
 
   useEffect(() => {
-    void load("Core", null);
+    // Land where the user left off: the Realm and note survive a reload, or
+    // the browser discarding the tab, because the Service keeps them.
+    // The handshake comes first: without its session cookie the read is
+    // refused. A read that fails still loads the workspace, but nothing is
+    // saved this session, so an empty state never overwrites the stored one.
+    void api
+      .handshake()
+      .then(() => api.viewState())
+      .then(
+        (state): ViewState => {
+          viewStateReady.current = true;
+          return state;
+        },
+        (): ViewState => ({ realm: null, notes: {} }),
+      )
+      .then((state) => {
+        viewState.current = state;
+        return load(state.realm ?? "Core", null);
+      });
     // Once, on mount; `load` is stable and re-running it here would loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -494,6 +529,21 @@ export function App() {
       await api.git.resume();
       await load(selectedRealm, selectedPath);
     }, "Unable to resume");
+
+  // Record where the user is, so a reload comes back here. Each Realm keeps
+  // its own last note, which a Realm switch also returns to.
+  useEffect(() => {
+    if (!viewStateReady.current) return;
+    const current = viewState.current;
+    const notes =
+      selectedPath && selectedPath.startsWith(`${selectedRealm}/`)
+        ? { ...current.notes, [selectedRealm]: selectedPath }
+        : current.notes;
+    viewState.current = { realm: selectedRealm, notes };
+    // Debounced: every run reschedules, so the last position is the one saved.
+    const timer = window.setTimeout(() => void api.setViewState(viewState.current).catch(() => undefined), 300);
+    return () => window.clearTimeout(timer);
+  }, [selectedRealm, selectedPath]);
 
   const selectRealm = (next: string) =>
     void guard(() => load(next, null), "Unable to switch Realm");
@@ -885,6 +935,8 @@ export function App() {
         return null;
     }
   };
+
+  if (!ready) return <div className="app-shell app-shell-loading" aria-busy="true" />;
 
   return (
     <div className={`app-shell ${panel ? "with-panel" : ""}`} style={realmStyle}>

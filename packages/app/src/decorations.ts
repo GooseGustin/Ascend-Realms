@@ -9,6 +9,7 @@ import {
 } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
+import { findMath, MathWidget } from "./math";
 import type { SyntaxNode } from "@lezer/common";
 import { parseReminderTime } from "@ascend/shared";
 
@@ -27,6 +28,7 @@ import { parseReminderTime } from "@ascend/shared";
  */
 
 const TASK_LINE = /^(\s*)([-*+]|\d+[.)])\s+\[([ xX>])\]\s/;
+const LIST_INDENT = /^([ \t]+)(?:[-*+]|\d+[.)])\s/;
 const BLOCK_ID = /\s+\^[A-Za-z0-9]{6}(?=\s|$)/g;
 const CARRIED = /\s+%%carried:(\d+)%%(?=\s|$)/g;
 const TAG = /(^|\s)(#[A-Za-z][\w/-]*)/g;
@@ -228,6 +230,17 @@ function lineDecorations(
     const text = line.text;
     const onCursor = nearCursor(state, line.from, line.to, focused);
 
+    // A nested list item's indentation is drawn wider than its few spaces,
+    // so levels read at a glance. Only the drawing changes: the file keeps
+    // the spaces or tabs it has, and the width is the same on and off the
+    // cursor, so nothing shifts as you type.
+    const nested = text.match(LIST_INDENT);
+    if (nested?.[1]) {
+      decorations.push(
+        Decoration.mark({ class: "cm-list-indent" }).range(line.from, line.from + nested[1].length),
+      );
+    }
+
     const task = text.match(TASK_LINE);
     if (task) {
       const taskState = stateOf(task[3] ?? " ");
@@ -319,8 +332,32 @@ export function buildPreview(
   handlers: PreviewHandlers,
 ): DecorationSet {
   const decorations: Range<Decoration>[] = [];
+  // Code, where nothing is math and the text is shown as written.
+  const code: { from: number; to: number }[] = [];
   syntaxTree(state).iterate({
     enter: (node) => {
+      // A fenced or indented code block is one shaded panel, a line class on
+      // each of its lines; the fence's language name is a small label. The
+      // code inside is coloured by its own language's parser, which
+      // `codeLanguages` in the editor setup nests into the Markdown tree.
+      if (node.name === "FencedCode" || node.name === "CodeBlock") {
+        code.push({ from: node.from, to: node.to });
+        const first = state.doc.lineAt(node.from).number;
+        const last = state.doc.lineAt(node.to).number;
+        for (let number = first; number <= last; number += 1) {
+          const edge = number === first ? " cm-codeblock-first" : number === last ? " cm-codeblock-last" : "";
+          decorations.push(
+            Decoration.line({ class: `cm-codeblock${edge}` }).range(state.doc.line(number).from),
+          );
+        }
+      }
+      if (node.name === "CodeInfo" && node.to > node.from) {
+        decorations.push(Decoration.mark({ class: "cm-code-info" }).range(node.from, node.to));
+      }
+      if (node.name === "InlineCode") {
+        code.push({ from: node.from, to: node.to });
+        decorations.push(Decoration.mark({ class: "cm-inline-code" }).range(node.from, node.to));
+      }
       // A blockquote is drawn as one washed box, a line class on each of its
       // lines. It stays boxed while you edit it, so the box does not jump in
       // and out under the cursor. The parser, not a `>` regex, decides what
@@ -339,10 +376,30 @@ export function buildPreview(
   });
   lineDecorations(state, decorations, handlers, focused);
 
+  // Math off the cursor becomes its rendering. Anything else drawn inside a
+  // rendered formula would fight the widget for the same text (the parser
+  // reads `a*b*c` in TeX as emphasis), so it is dropped.
+  const rendered = findMath(state.doc.toString(), code).filter(
+    (span) => !nearCursor(state, span.from, span.to, focused),
+  );
+  const kept = decorations.filter(
+    (decoration) =>
+      !rendered.some((span) =>
+        decoration.from === decoration.to
+          ? decoration.from > span.from && decoration.from <= span.to
+          : decoration.from < span.to && decoration.to > span.from,
+      ),
+  );
+  for (const span of rendered) {
+    kept.push(
+      Decoration.replace({ widget: new MathWidget(span.tex, span.display) }).range(span.from, span.to),
+    );
+  }
+
   // `Decoration.set` with `sort` orders by position *and* by each
   // decoration's start side, which a hand-written comparator gets wrong as
   // soon as a line decoration and a replacement share a position.
-  return Decoration.set(decorations, true);
+  return Decoration.set(kept, true);
 }
 
 /**
