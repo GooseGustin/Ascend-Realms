@@ -296,6 +296,104 @@ button, input, textarea { font: inherit; color: inherit; }
 .cm-math-display .katex-display { margin: 0; }
 .cm-math .katex-error { color: #f87171; }
 
+/* Images: as wide as the note at most; a width from `|300` wins. */
+.cm-image-wrap { display: block; padding: 4px 0; }
+.cm-image { display: block; max-width: 100%; height: auto; border-radius: 6px; }
+.cm-image-missing {
+  display: inline-block; padding: 4px 8px; border-radius: 6px; font-size: 12px;
+  color: var(--text-dim); background: var(--realm-wash); border: 1px dashed var(--realm-hairline-strong);
+}
+
+/* Tables: edited in place. A "+" strip on the right adds a column, one
+   underneath adds a row; the small tools above appear while you are in it. */
+.cm-table-wrap { position: relative; padding: 24px 0 6px; }
+.cm-table-grid { display: flex; align-items: stretch; gap: 4px; overflow-x: auto; }
+.cm-table-tools {
+  position: absolute; top: 0; right: 0; display: flex; gap: 4px;
+  opacity: 0; transition: opacity .12s; pointer-events: none;
+}
+.cm-table-wrap:focus-within .cm-table-tools,
+.cm-table-wrap:hover .cm-table-tools { opacity: 1; pointer-events: auto; }
+.cm-table-tool {
+  height: 20px; padding: 0 8px; border-radius: 5px; border: 0; cursor: pointer;
+  font-size: 11px; color: var(--text-dim); background: var(--realm-wash);
+}
+.cm-table-tool:hover { color: var(--ink); background: var(--realm-wash-hover); }
+.cm-table-add {
+  border: 1px dashed var(--realm-hairline-strong); border-radius: 5px; cursor: pointer;
+  color: var(--text-dim); background: transparent; font-size: 13px; line-height: 1;
+  opacity: .35; transition: opacity .12s, background .12s;
+}
+.cm-table-wrap:hover .cm-table-add, .cm-table-wrap:focus-within .cm-table-add { opacity: 1; }
+.cm-table-add:hover { background: var(--realm-wash-hover); color: var(--ink); }
+.cm-table-add-column { width: 18px; flex: none; }
+.cm-table-body { display: flex; flex-direction: column; gap: 4px; flex: none; }
+.cm-table-add-row { height: 18px; width: 100%; }
+.cm-table th[contenteditable], .cm-table td[contenteditable] { outline: none; cursor: text; min-width: 3em; }
+.cm-table th:focus, .cm-table td:focus {
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--accent) 70%, transparent);
+  background: var(--realm-bg-elevated);
+}
+.cm-table { border-collapse: collapse; font-size: 13.5px; min-width: 40%; }
+.cm-table th, .cm-table td {
+  border: 1px solid var(--realm-hairline-strong);
+  padding: 6px 12px; vertical-align: top; text-align: left;
+}
+.cm-table th { background: var(--realm-wash-hover); font-weight: 600; color: var(--ink); }
+.cm-table tbody tr:nth-child(even) td { background: color-mix(in oklab, var(--realm-wash) 50%, transparent); }
+.cm-table a { color: var(--realm-accent-text); }
+.cm-table .cm-image { max-height: 160px; width: auto; }
+
+/* The insert bar above the editor: tables and images, plus row and column
+   buttons while the cursor is in a table. */
+.insert-bar {
+  display: flex; justify-content: flex-end; align-items: center; gap: 6px;
+  padding: 2px 22px 0;
+}
+.insert-group {
+  display: inline-flex; gap: 2px; padding-right: 6px; margin-right: 2px;
+  border-right: 1px solid var(--realm-hairline);
+}
+.insert-anchor { position: relative; display: inline-flex; }
+.insert-button {
+  display: inline-flex; align-items: center; gap: 1px;
+  height: 24px; padding: 0 7px; border-radius: 6px; font-size: 12px;
+  color: var(--text-dim); background: transparent; border: 0; cursor: pointer;
+}
+.insert-button:hover:not(:disabled) { background: var(--realm-wash-hover); color: var(--ink); }
+.insert-button:disabled { opacity: .4; cursor: default; }
+.insert-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 45;
+  padding: 10px; border-radius: 10px;
+  background: var(--realm-bg-elevated); color: var(--ink);
+  border: 1px solid var(--realm-hairline); box-shadow: 0 18px 40px rgb(0 0 0 / .5);
+}
+.insert-menu-wide { width: 300px; }
+.insert-menu-note { margin: 8px 0 0; font-size: 11px; color: var(--text-dim); }
+.insert-menu-row {
+  display: flex; width: 100%; align-items: center; gap: 8px; padding: 7px 8px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--ink);
+  font-size: 13px; cursor: pointer; text-align: left;
+}
+.insert-menu-row:hover { background: var(--realm-wash-hover); }
+.insert-url {
+  display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 10px;
+  border-top: 1px solid var(--realm-hairline); color: var(--text-dim);
+}
+.insert-url input {
+  flex: 1; min-width: 0; height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12px;
+  background: var(--realm-bg-base); color: var(--ink); border: 1px solid var(--realm-hairline);
+}
+.table-grid { display: grid; gap: 3px; }
+.table-grid-cell {
+  width: 16px; height: 16px; padding: 0; border-radius: 3px; cursor: pointer;
+  background: var(--realm-bg-base); border: 1px solid var(--realm-hairline);
+}
+.table-grid-cell.on {
+  background: color-mix(in oklab, var(--accent) 45%, transparent);
+  border-color: var(--accent);
+}
+
 /* ── Shell ─────────────────────────────────────────────────────────────── */
 
 .app-shell {

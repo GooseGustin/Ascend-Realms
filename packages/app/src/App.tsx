@@ -15,6 +15,7 @@ import type {
 } from "@ascend/shared";
 import { PRESETS_PATH } from "@ascend/shared";
 import { api, ApiError, describeError, type ErrorReport, type ViewState } from "./api";
+import { toWebp } from "./media";
 import { FocusSettings } from "./focus/FocusSettings";
 import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs } from "./notes/NoteTabs";
@@ -814,6 +815,18 @@ export function App() {
               onFollow={followLink}
               highlightLine={highlightLine}
               editorExtensions={[outline.extension]}
+              onStoreImage={async (notePath, image) => {
+                try {
+                  // An image belongs to the Realm of the note it is pasted into.
+                  const realm = notePath.split("/")[0] ?? selectedRealm;
+                  // Re-encoded here, so only a small WebP crosses to the
+                  // Service and into git history (ADR-0007).
+                  return (await api.uploadAttachment(realm, await toWebp(image))).path;
+                } catch (caught) {
+                  reportError(caught, "Unable to add the image");
+                  throw caught;
+                }
+              }}
               onPin={togglePin}
               emptyAction={() => startNote()}
             />

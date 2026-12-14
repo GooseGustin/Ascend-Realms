@@ -168,6 +168,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, purpose }),
     }),
+  /** Stores a WebP image in `<realm>/attachments/` and returns its vault-relative path. */
+  uploadAttachment: (realm: string, image: Blob) =>
+    request<{ path: string }>(`/api/attachments?realm=${encodeURIComponent(realm)}`, {
+      method: "POST",
+      headers: { "content-type": "image/webp" },
+      body: image,
+    }),
   /** Sets a Realm's theme in its `.realm.md` and returns the Realm as reindexed. */
   setRealmView: (realm: string, view: { background: string; accent: string; typography?: string }) =>
     request<Realm>("/api/realm/view", {

@@ -10,6 +10,8 @@ import {
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { findMath, MathWidget } from "./math";
+import { findImages, ImageWidget, imageResolver } from "./media";
+import { TableWidget } from "./tables";
 import type { SyntaxNode } from "@lezer/common";
 import { parseReminderTime } from "@ascend/shared";
 
@@ -334,6 +336,7 @@ export function buildPreview(
   const decorations: Range<Decoration>[] = [];
   // Code, where nothing is math and the text is shown as written.
   const code: { from: number; to: number }[] = [];
+  const tables: { from: number; to: number }[] = [];
   syntaxTree(state).iterate({
     enter: (node) => {
       // A fenced or indented code block is one shaded panel, a line class on
@@ -354,6 +357,7 @@ export function buildPreview(
       if (node.name === "CodeInfo" && node.to > node.from) {
         decorations.push(Decoration.mark({ class: "cm-code-info" }).range(node.from, node.to));
       }
+      if (node.name === "Table") tables.push({ from: node.from, to: node.to });
       if (node.name === "InlineCode") {
         code.push({ from: node.from, to: node.to });
         decorations.push(Decoration.mark({ class: "cm-inline-code" }).range(node.from, node.to));
@@ -376,25 +380,61 @@ export function buildPreview(
   });
   lineDecorations(state, decorations, handlers, focused);
 
-  // Math off the cursor becomes its rendering. Anything else drawn inside a
-  // rendered formula would fight the widget for the same text (the parser
-  // reads `a*b*c` in TeX as emphasis), so it is dropped.
-  const rendered = findMath(state.doc.toString(), code).filter(
-    (span) => !nearCursor(state, span.from, span.to, focused),
-  );
+  // Tables, math and images off the cursor become their rendering. Anything
+  // else drawn inside one would fight the widget for the same text (the
+  // parser reads `a*b*c` in TeX as emphasis), so it is dropped.
+  const text = state.doc.toString();
+  const resolve = state.facet(imageResolver);
+  const replaced: { from: number; to: number; decoration: Range<Decoration> }[] = [];
+  for (const table of tables) {
+    const from = state.doc.lineAt(table.from).from;
+    const to = state.doc.lineAt(table.to).to;
+    if (nearCursor(state, from, to, focused)) continue;
+    replaced.push({
+      from,
+      to,
+      decoration: Decoration.replace({
+        widget: new TableWidget(text.slice(from, to), resolve),
+        block: true,
+      }).range(from, to),
+    });
+  }
+  const covered = () => [...code, ...replaced];
+  for (const span of findMath(text, covered())) {
+    if (nearCursor(state, span.from, span.to, focused)) continue;
+    replaced.push({
+      from: span.from,
+      to: span.to,
+      decoration: Decoration.replace({ widget: new MathWidget(span.tex, span.display) }).range(
+        span.from,
+        span.to,
+      ),
+    });
+  }
+  // An image stays visible while its source is being edited, drawn just
+  // after it, so changing a width or a path shows the result at once.
+  const images: Range<Decoration>[] = [];
+  for (const image of findImages(text, covered())) {
+    const widget = new ImageWidget(resolve(image.target), image.target, image.alt, image.width);
+    if (nearCursor(state, image.from, image.to, focused)) {
+      images.push(Decoration.widget({ widget, side: 1 }).range(image.to));
+    } else {
+      replaced.push({
+        from: image.from,
+        to: image.to,
+        decoration: Decoration.replace({ widget }).range(image.from, image.to),
+      });
+    }
+  }
   const kept = decorations.filter(
     (decoration) =>
-      !rendered.some((span) =>
+      !replaced.some((span) =>
         decoration.from === decoration.to
           ? decoration.from > span.from && decoration.from <= span.to
           : decoration.from < span.to && decoration.to > span.from,
       ),
   );
-  for (const span of rendered) {
-    kept.push(
-      Decoration.replace({ widget: new MathWidget(span.tex, span.display) }).range(span.from, span.to),
-    );
-  }
+  kept.push(...images, ...replaced.map((span) => span.decoration));
 
   // `Decoration.set` with `sort` orders by position *and* by each
   // decoration's start side, which a hand-written comparator gets wrong as

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Compartment,
   EditorState,
+  Prec,
   StateEffect,
   StateField,
   Transaction,
@@ -24,6 +25,9 @@ import { GFM } from "@lezer/markdown";
 import { languages } from "@codemirror/language-data";
 import { tags } from "@lezer/highlight";
 import { livePreview, reminderHighlights, type LinkTarget, type TaskToggle } from "./decorations";
+import { imageDropAndPaste, imageResolver, imageUploader, resolverFor } from "./media";
+import { inTable, insertTable, nextCell, previousCell, tableEnter } from "./tables";
+import { InsertBar } from "./InsertBar";
 
 /**
  * The note editor.
@@ -33,7 +37,8 @@ import { livePreview, reminderHighlights, type LinkTarget, type TaskToggle } fro
  * syntax marks, rendered tags. The props match the ported component's exactly,
  * and `decorations` takes any further extensions a caller wants to add.
  *
- * Fenced code is coloured by its language (`@codemirror/language-data`), and
+ * Tables and images render off the cursor (`tables.ts`, `media.ts`), and the
+ * insert bar above the editor adds them. Fenced code is coloured by its language (`@codemirror/language-data`), and
  * TeX math renders with KaTeX off the cursor (`math.ts`).
  */
 
@@ -171,7 +176,17 @@ function baseExtensions(
     EditorState.tabSize.of(4),
     syntaxHighlighting(markdownHighlighting),
     editorTheme,
+    // In a table, Tab, Shift-Tab and Enter move between cells and add rows;
+    // everywhere else they fall through to the usual indent and newline.
+    Prec.high(
+      keymap.of([
+        { key: "Tab", run: nextCell, shift: previousCell },
+        { key: "Enter", run: tableEnter },
+        { key: "Mod-Alt-t", run: (view) => (insertTable(view, 2, 3), true) },
+      ]),
+    ),
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+    imageDropAndPaste,
     search({ top: true }),
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
@@ -226,6 +241,10 @@ interface Props {
   containerRef?: React.RefObject<HTMLDivElement | null> | React.RefCallback<HTMLDivElement | null>;
   /** True for today's Daily Note, the one note whose leading task times are Reminders. */
   reminders?: boolean;
+  /** The note's vault path, so its relative image paths are read from beside it. */
+  notePath?: string | undefined;
+  /** Stores a pasted, dropped or picked image and returns the Markdown that embeds it. */
+  onUploadImage?: ((file: Blob) => Promise<string>) | undefined;
 }
 
 export function NoteEditor({
@@ -240,7 +259,12 @@ export function NoteEditor({
   maxHeight,
   containerRef: forwardedRef,
   reminders,
+  notePath,
+  onUploadImage,
 }: Props) {
+  const [cursorInTable, setCursorInTable] = useState(false);
+  const uploadRef = useRef(onUploadImage);
+  uploadRef.current = onUploadImage;
   // One compartment per editor, so switching the Reminder highlight is a
   // reconfigure rather than a rebuild that would drop history and selection.
   const remindersCompartment = useRef(new Compartment()).current;
@@ -275,7 +299,19 @@ export function NoteEditor({
           (change) => onActionRef.current?.(change),
           (link) => onFollowRef.current?.(link),
           remindersCompartment.of(reminderHighlights.of(remindersRef.current)),
-        ),
+        ).concat([
+          // The editor is keyed by note, so the note's path is fixed for
+          // its lifetime and can be read once here.
+          ...(notePath ? [imageResolver.of(resolverFor(notePath))] : []),
+          imageUploader.of(
+            uploadRef.current
+              ? (file: Blob) => uploadRef.current?.(file) ?? Promise.reject(new Error("Uploads are off"))
+              : null,
+          ),
+          EditorView.updateListener.of((update) => {
+            if (update.selectionSet || update.docChanged) setCursorInTable(inTable(update.state));
+          }),
+        ]),
       }),
       parent: containerRef.current,
     });
@@ -355,10 +391,15 @@ export function NoteEditor({
   }, [forwardedRef]);
 
   return (
-    <div
-      className="note-editor"
-      ref={combinedRef}
-      style={maxHeight ? { maxHeight: `${maxHeight}px` } : undefined}
-    />
+    <>
+      {!readOnly && (
+        <InsertBar viewRef={viewRef} inTable={cursorInTable} canUpload={Boolean(onUploadImage)} />
+      )}
+      <div
+        className="note-editor"
+        ref={combinedRef}
+        style={maxHeight ? { maxHeight: `${maxHeight}px` } : undefined}
+      />
+    </>
   );
 }
