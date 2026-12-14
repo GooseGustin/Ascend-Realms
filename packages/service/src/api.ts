@@ -12,6 +12,7 @@ import {
 } from "./vault.js";
 import { resolveVaultNote } from "./vault-path.js";
 import { readViewState, writeViewState } from "./view-state.js";
+import { readVaultImage, saveAttachment } from "./attachments.js";
 import { withFileLock } from "./write-lock.js";
 import { carryTask, deferTask } from "./tasks.js";
 import { copyEntry, moveEntry } from "./relocate.js";
@@ -475,6 +476,35 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson({ pins }, {}, request, port);
     }
     // The Realm and note the user was in, so a reload lands back there.
+    // An image a note embeds, found the way Obsidian finds it. Only image
+    // types are served. An SVG may carry script, so it is sandboxed: it
+    // still draws in an <img>, but opened on its own it runs nothing.
+    if (url.pathname === "/api/file" && request.method === "GET") {
+      const image = await readVaultImage(
+        context.vault,
+        url.searchParams.get("ref"),
+        url.searchParams.get("from") ?? undefined,
+      );
+      return new Response(new Blob([image.bytes as Uint8Array<ArrayBuffer>]), {
+        headers: {
+          "content-type": image.type,
+          "cache-control": "private, max-age=300",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          ...corsHeaders(request, port),
+        },
+      });
+    }
+    // A pasted, dropped or picked image, already re-encoded to WebP by the app.
+    if (url.pathname === "/api/attachments" && request.method === "POST") {
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      return sendJson(
+        await saveAttachment(context, url.searchParams.get("realm"), bytes),
+        {},
+        request,
+        port,
+      );
+    }
     if (url.pathname === "/api/view-state" && request.method === "GET") {
       return sendJson(readViewState(context.database), {}, request, port);
     }

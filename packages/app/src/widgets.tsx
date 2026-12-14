@@ -7,6 +7,7 @@ import type {
 import { dailyNotePath, localDateString } from "@ascend/shared";
 import { Check, Clock, CornerDownRight, Link as LinkIcon, Trash2 } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
+import { relativeLink } from "./media";
 import { TagsField, parseProperties, splitNote } from "./notes/Properties";
 import { NoteStatus } from "./notes/NoteTabs";
 import type { LinkTarget, TaskToggle } from "./decorations";
@@ -94,6 +95,7 @@ export function NotesWidget({
   onFollow,
   highlightLine,
   editorExtensions,
+  onStoreImage,
   onPin,
   emptyAction,
 }: {
@@ -108,6 +110,8 @@ export function NotesWidget({
   highlightLine: number | undefined;
   /** Extensions for the editor, such as the Outline panel's tracker. Read once per editor. */
   editorExtensions?: Extension[] | undefined;
+  /** Stores an image (any type) for the open note; returns the stored file's vault path. */
+  onStoreImage?: ((notePath: string, image: Blob) => Promise<string>) | undefined;
   onPin: () => void;
   emptyAction: () => void;
 }) {
@@ -186,6 +190,16 @@ export function NotesWidget({
           maxHeight={maxHeight}
           containerRef={editorRef}
           reminders={reminders}
+          notePath={selectedPath}
+          onUploadImage={
+            onStoreImage
+              ? async (file) => {
+                  // Linked relative to the note, so Obsidian finds it too.
+                  const stored = await onStoreImage(selectedPath, file);
+                  return `![](${relativeLink(selectedPath, stored)})`;
+                }
+              : undefined
+          }
         />
       </div>
       {/* Created date at bottom of note widget, outside the note area border */}
