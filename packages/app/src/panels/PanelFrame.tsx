@@ -21,9 +21,9 @@ export function PanelFrame({
 }) {
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="px-3 py-2.5 border-b border-[var(--ink-line)] flex items-center justify-between gap-2 shrink-0">
+      <header className="px-3 py-2.5 border-b border-[var(--realm-hairline)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="w-6 h-6 rounded grid place-items-center shrink-0 text-[var(--accent)] border border-[var(--ink-line)] bg-[var(--page-2)]">
+          <span className="w-6 h-6 rounded grid place-items-center shrink-0 text-[var(--realm-accent-text)] bg-[var(--realm-wash)]">
             {icon}
           </span>
           <span className="min-w-0">

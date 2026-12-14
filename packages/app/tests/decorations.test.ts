@@ -81,6 +81,27 @@ describe("buildPreview", () => {
   });
 });
 
+describe("blockquote box", () => {
+  /** The 1-based numbers of every line carrying the quote-box class. */
+  function quoteLines(state: EditorState): number[] {
+    const found: number[] = [];
+    buildPreview(state, false, handlers).between(0, state.doc.length, (from, _to, value) => {
+      if (value.spec.class === "cm-quote-line") found.push(state.doc.lineAt(from).number);
+    });
+    return found;
+  }
+
+  test("marks every line of a blockquote, so consecutive lines form one box", () => {
+    const doc = ["Intro", "> first", "> second", "", "After"].join("\n");
+    expect(quoteLines(stateAt(doc))).toEqual([2, 3]);
+  });
+
+  test("leaves a > inside a fenced code block alone", () => {
+    const doc = ["```sh", "> not a quote", "```"].join("\n");
+    expect(quoteLines(stateAt(doc))).toEqual([]);
+  });
+});
+
 describe("frontmatterSummary", () => {
   test("lists properties, then tags, and leaves the id out", () => {
     expect(frontmatterSummary(NOTE)).toEqual([

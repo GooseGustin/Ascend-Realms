@@ -83,10 +83,10 @@ function Outline({ outline, hasNote }: { outline: OutlineLink; hasNote: boolean 
                   data-level={heading.level}
                   title={`Line ${heading.line}`}
                   style={{ paddingLeft: `${8 + (heading.level - 1) * INDENT}px` }}
-                  className={`w-full text-left text-xs pr-2 py-1 rounded truncate cursor-pointer border-l-2 ${
+                  className={`w-full text-left text-xs pr-2 py-1 rounded truncate cursor-pointer ${
                     active
-                      ? "border-[var(--accent)] text-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] font-semibold"
-                      : "border-transparent text-[var(--ink-dim)] hover:text-[var(--ink)] hover:bg-[var(--page-2)]"
+                      ? "text-[var(--realm-accent-text)] bg-[var(--realm-wash-hover)] shadow-[var(--realm-glow)] font-semibold"
+                      : "text-[var(--ink-dim)] hover:text-[var(--ink)] hover:bg-[var(--realm-wash)]"
                   } ${heading.level === 1 ? "font-semibold" : ""}`}
                 >
                   {heading.text}

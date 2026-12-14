@@ -64,7 +64,7 @@ export function Rail({
           title="Workspace tools"
           aria-label="Open workspace tools"
           type="button"
-          className="h-10 pl-2 pr-2.5 rounded-l-xl border-y border-l border-[var(--ink-line)] bg-[var(--page)] shadow-lg flex items-center gap-1 cursor-pointer text-[var(--ink-dim)] hover:text-[var(--ink)] hover:pr-3.5 transition-all"
+          className="h-10 pl-2 pr-2.5 rounded-l-xl border-y border-l border-[var(--realm-hairline)] bg-[var(--realm-bg-base)] flex items-center gap-1 cursor-pointer text-[var(--ink-dim)] hover:text-[var(--ink)] hover:pr-3.5 transition-all"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
@@ -77,7 +77,7 @@ export function Rail({
       onMouseLeave={() => setExpanded(false)}
       role="toolbar"
       aria-label="Workspace tools"
-      className={`fixed ${offset} bottom-6 z-40 flex flex-col items-center gap-1.5 p-1.5 rounded-2xl border border-[var(--ink-line)] bg-[var(--page)] shadow-2xl`}
+      className={`fixed ${offset} bottom-6 z-40 flex flex-col items-center gap-1.5 p-1.5 rounded-2xl border border-[var(--realm-hairline)] bg-[var(--realm-bg-base)] shadow-[0_18px_40px_rgb(0_0_0_/_.45)]`}
     >
       <button
         onClick={() => setExpanded(false)}
@@ -101,13 +101,13 @@ export function Rail({
             type="button"
             className={`relative w-9 h-9 rounded-full grid place-items-center cursor-pointer transition-colors ${
               open === id
-                ? "bg-[var(--accent)] text-white shadow"
-                : "text-[var(--ink-dim)] hover:text-[var(--accent)] hover:bg-[var(--page-2)]"
+                ? "bg-[var(--realm-wash-hover)] text-[var(--realm-accent-text)] shadow-[var(--realm-glow)]"
+                : "text-[var(--ink-dim)] hover:text-[var(--realm-accent-text)] hover:bg-[var(--realm-wash)]"
             } ${stage ? "opacity-60" : ""}`}
           >
             <Icon className="w-4 h-4" />
             {count > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-[var(--accent)] text-white font-mono text-[9px] font-bold grid place-items-center">
+              <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 text-[var(--realm-accent-text)] font-mono tabular-nums text-[9px] font-bold grid place-items-center">
                 {count}
               </span>
             )}
@@ -121,7 +121,7 @@ export function Rail({
           title="Capture task"
           aria-label="Capture task"
           type="button"
-          className="relative w-9 h-9 rounded-full grid place-items-center cursor-pointer transition-colors text-[var(--ink-dim)] hover:text-[var(--accent)] hover:bg-[var(--page-2)]"
+          className="relative w-9 h-9 rounded-full grid place-items-center cursor-pointer transition-colors text-[var(--ink-dim)] hover:text-[var(--realm-accent-text)] hover:bg-[var(--realm-wash)]"
         >
           <Plus className="w-4 h-4" />
         </button>
