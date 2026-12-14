@@ -19,6 +19,7 @@ import { FocusSettings } from "./focus/FocusSettings";
 import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
+import { rollDailyPin } from "./notes/dailyPin";
 import { NewItemDialog, type NewItemKind } from "./explorer/NewItemDialog";
 import { RenameDialog } from "./explorer/RenameDialog";
 import { shortcutFor } from "./shortcuts";
@@ -331,7 +332,17 @@ export function App() {
         const daily = realmPath === "Core" ? (dailyNote?.path ?? null) : null;
         setTasks(taskData);
         setProjects(projectData.projects);
-        setPins(pinData.pins);
+        // A pin on an older Daily Note moves to today's. The old note stays
+        // open as an ordinary tab, so nothing the user had in front of them
+        // disappears.
+        const rolled = dailyNote
+          ? rollDailyPin(pinData.pins, dailyNote.path)
+          : { pins: pinData.pins, unpinned: [] };
+        setPins(rolled.pins);
+        if (rolled.unpinned.length > 0) {
+          for (const path of rolled.unpinned) openTab(path, "Core");
+          void api.setPins(rolled.pins).catch(() => setError("Unable to save pins"));
+        }
         setYesterday(yesterdayData.tasks);
 
         // Keep whatever is open. This also runs on the focus rescan, where
@@ -355,7 +366,7 @@ export function App() {
         setLoading(false);
       }
     },
-    [openNote, setError, reportError],
+    [openNote, openTab, setError, reportError],
   );
 
   useEffect(() => {

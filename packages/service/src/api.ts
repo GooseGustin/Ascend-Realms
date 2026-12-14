@@ -2,7 +2,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { ServiceConfig } from "@ascend/shared";
-import { EXTENSION_ORIGIN, localDateString, shiftDate } from "@ascend/shared";
+import { EXTENSION_ORIGIN, localDateString } from "@ascend/shared";
 import { connectedExtensions, type ExtensionRegistry } from "./extensions.js";
 import {
   createDailyNote,
@@ -19,6 +19,7 @@ import {
   queryBacklinks,
   queryCommittedBlockIds,
   queryDailyTasks,
+  queryPreviousDailyDate,
   queryProjects,
   queryRealms,
   queryTasks,
@@ -689,9 +690,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(result, {}, request, port);
     }
     if (url.pathname === "/api/yesterday" && request.method === "GET") {
-      const yesterday = shiftDate(localDateString(), -1);
-      const date = url.searchParams.get("date") ?? yesterday;
-      return sendJson({ date, tasks: queryDailyTasks(context.database, date) }, {}, request, port);
+      // "Yesterday" is the last day there is a Daily Note for, not the
+      // calendar's: Monday reviews Friday when the weekend went unopened.
+      const date =
+        url.searchParams.get("date") ?? queryPreviousDailyDate(context.database, localDateString());
+      const tasks = date ? queryDailyTasks(context.database, date) : [];
+      return sendJson({ date, tasks }, {}, request, port);
     }
     if (url.pathname === "/api/daily/commit" && request.method === "POST") {
       const body = await readBody<{ path: string; line?: number; blockId?: string; date?: string }>(
