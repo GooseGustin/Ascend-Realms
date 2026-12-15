@@ -3,7 +3,8 @@ import { WidgetType } from "@codemirror/view";
 
 /**
  * Math in a note: `$…$` and `\(…\)` inline, `$$…$$` and `\[…\]` as display
- * math, on one line or across several. The file keeps the TeX source, as
+ * math, on one line or across several, plus the escaped `\\(…\\)` and
+ * `\\[…\\]` that copied notes carry. The file keeps the TeX source, as
  * Obsidian and every Markdown renderer with math support expect; the editor
  * draws it with KaTeX while the cursor is elsewhere.
  *
@@ -19,11 +20,34 @@ export interface MathSpan {
 }
 
 // Display math first, so `$$` is never read as two inline `$`.
-const DISPLAY = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g;
+//
+// `\\[…\\]` and `\\(…\\)` are the same math with its Markdown escaped once
+// more, which is what notes copied out of a chat tool or a Markdown exporter
+// hold: the backslash before each bracket is doubled, and every `_` or `*`
+// inside carries a backslash. A doubled opener pairs only with a doubled
+// closer (the `\2` backreference), and its TeX is unescaped before KaTeX
+// sees it; see `unescapeMarkdown`.
+const DISPLAY = /\$\$([\s\S]+?)\$\$|(\\?)\\\[([\s\S]+?)\2\\\]/g;
 // Inline `$…$` follows Pandoc's rule, which keeps prices out: no space just
 // inside either dollar, and no digit right after the closing one. A `\$` is
 // a literal dollar.
-const INLINE = /(?<![\\$])\$(?![\s$])((?:\\.|[^$\\\n])+?)(?<!\s)\$(?![\d$])|\\\(([\s\S]+?)\\\)/g;
+const INLINE = /(?<![\\$])\$(?![\s$])((?:\\.|[^$\\\n])+?)(?<!\s)\$(?![\d$])|(\\?)\\\(([\s\S]+?)\2\\\)/g;
+
+/**
+ * Undoes one level of Markdown escaping, by CommonMark's rule: a backslash
+ * before ASCII punctuation stands for that character. So `\_` is `_` and
+ * `\\{` is TeX's `\{`, while `\log` (a letter follows) stays TeX.
+ */
+export function unescapeMarkdown(text: string): string {
+  return text.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+}
+
+/** The TeX a match holds, unescaped when its delimiters were escaped. */
+function texOf(match: RegExpMatchArray): string {
+  if (match[1] !== undefined) return match[1].trim();
+  const tex = (match[3] ?? "").trim();
+  return match[2] ? unescapeMarkdown(tex) : tex;
+}
 
 /**
  * Every math span in `text`, in order and never overlapping. `excluded` are
@@ -38,13 +62,13 @@ export function findMath(text: string, excluded: readonly { from: number; to: nu
   for (const match of text.matchAll(DISPLAY)) {
     const from = match.index;
     const to = from + match[0].length;
-    const tex = (match[1] ?? match[2] ?? "").trim();
+    const tex = texOf(match);
     if (tex && !blocked(from, to)) spans.push({ from, to, tex, display: true });
   }
   for (const match of text.matchAll(INLINE)) {
     const from = match.index;
     const to = from + match[0].length;
-    const tex = (match[1] ?? match[2] ?? "").trim();
+    const tex = texOf(match);
     if (tex && !blocked(from, to)) spans.push({ from, to, tex, display: false });
   }
   return spans.sort((a, b) => a.from - b.from);
