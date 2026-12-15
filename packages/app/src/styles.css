@@ -63,6 +63,20 @@
 
   --accent-dim: color-mix(in srgb, var(--accent) 45%, var(--realm-bg-base));
   --danger: #e8705f;
+  /* Text on an accent fill. The app sets it dark for a pale accent. */
+  --on-accent: #ffffff;
+  /* Code blocks and inline code sit a step darker than the canvas. */
+  --code-bg: color-mix(in oklab, var(--realm-bg-base) 70%, #000);
+  --code-chip: color-mix(in oklab, var(--realm-bg-base) 65%, #000);
+  /* The fixed syntax palette (NoteEditor.tsx), readable on a dark canvas. */
+  --code-string: #a5d6a7;
+  --code-number: #f6c177;
+  --code-function: #82aaff;
+  --code-type: #7fdbca;
+  --code-property: #c3cee3;
+  --code-definition: #e6e6e6;
+  --code-tag: #f07178;
+  --code-meta: #c792ea;
   --radius: 12px;
   /* Code leads with Consolas, the face the user picked; the rest cover machines
      without it. Body text is the system UI stack ChatGPT's web interface uses,
@@ -74,6 +88,40 @@
 }
 
 
+
+/* A light Realm: the same derivations turned over. The canvas is the
+   Realm's own pale hue, barely shaded; surfaces lift toward white instead of
+   toward grey; ink, status and code colours go dark so they read on it. The
+   app sets data-tone from the canvas's lightness (isLightColour). Realm tabs
+   redeclare the palette for their own accent, so they get the light
+   version too while they sit in a light room. */
+.app-shell[data-tone="light"],
+.app-shell[data-tone="light"] .realm-tab {
+  --realm-accent-text: color-mix(in oklab, var(--accent) 78%, #000000);
+  --realm-bg-base: color-mix(in oklab, var(--wash) 96%, #000000);
+  --realm-bg-surface: color-mix(in oklab, var(--wash) 50%, #ffffff);
+  --realm-bg-elevated: color-mix(in oklab, var(--wash) 30%, #ffffff);
+  --realm-hairline: color-mix(in srgb, var(--accent) 18%, transparent);
+  --realm-hairline-strong: color-mix(in srgb, var(--accent) 34%, transparent);
+  --realm-wash: color-mix(in srgb, var(--accent) 8%, transparent);
+  --realm-wash-hover: color-mix(in srgb, var(--accent) 13%, transparent);
+  --realm-glow: 0 0 16px -6px color-mix(in srgb, var(--accent) 30%, transparent);
+  --ink: #1b1c21;
+  --ink-dim: #5b6170;
+  --ok: #15803d;
+  --warn: #b45309;
+  --danger: #c2410c;
+  --code-bg: color-mix(in oklab, var(--realm-bg-base) 93%, #000);
+  --code-chip: color-mix(in oklab, var(--realm-bg-base) 90%, #000);
+  --code-string: #2e7d32;
+  --code-number: #b45309;
+  --code-function: #1d4ed8;
+  --code-type: #0f766e;
+  --code-property: #374151;
+  --code-definition: #111827;
+  --code-tag: #b91c1c;
+  --code-meta: #7c3aed;
+}
 
 * { box-sizing: border-box; }
 
@@ -280,7 +328,7 @@ button, input, textarea { font: inherit; color: inherit; }
 
 /* Code: a fenced block is one shaded panel, inline code a small chip. */
 .cm-codeblock {
-  background: color-mix(in oklab, var(--realm-bg-base) 70%, #000);
+  background: var(--code-bg);
   font-family: var(--mono);
   font-size: 13px;
   padding-left: 14px !important;
@@ -295,7 +343,7 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .cm-inline-code {
   font-family: var(--mono); font-size: .9em;
-  background: color-mix(in oklab, var(--realm-bg-base) 65%, #000);
+  background: var(--code-chip);
   border-radius: 4px; padding: 1px 4px;
 }
 
@@ -709,7 +757,7 @@ button, input, textarea { font: inherit; color: inherit; }
 /* The one filled control, lit by the Realm's glow. */
 .primary-button {
   border: none; border-radius: 8px; padding: 7px 14px; cursor: pointer;
-  background: var(--realm-accent); color: #fff; font-weight: 600;
+  background: var(--realm-accent); color: var(--on-accent); font-weight: 600;
   display: inline-flex; align-items: center; gap: 5px;
   box-shadow: var(--realm-glow);
 }

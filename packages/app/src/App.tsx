@@ -13,7 +13,7 @@ import type {
   Realm as SharedRealm,
   Task as SharedTask,
 } from "@ascend/shared";
-import { PRESETS_PATH } from "@ascend/shared";
+import { isLightColour, PRESETS_PATH } from "@ascend/shared";
 import { api, ApiError, describeError, type ErrorReport, type ViewState } from "./api";
 import { toWebp } from "./media";
 import { FocusSettings } from "./focus/FocusSettings";
@@ -245,8 +245,15 @@ export function App() {
     return {
       ...(typeof background === "string" ? { "--wash": background } : {}),
       ...(typeof accent === "string" ? { "--accent": accent } : {}),
+      // Text on an accent fill: white on most accents, dark on a pale one
+      // such as Black & White's, where white text would vanish.
+      ...(typeof accent === "string" && isLightColour(accent) ? { "--on-accent": "#111111" } : {}),
     } as CSSProperties;
   }, [realm]);
+  // A light canvas needs dark ink, and CSS cannot measure a colour's
+  // lightness, so the app reads it here and styles.css switches on the mark.
+  const realmBackground = (realm?.config.view as Record<string, unknown> | undefined)?.background;
+  const realmTone = typeof realmBackground === "string" && isLightColour(realmBackground) ? "light" : "dark";
 
   const openTab = useCallback((path: string, forRealm: string) => {
     setOpenTabs((current) => {
@@ -967,7 +974,7 @@ export function App() {
   if (!ready) return <div className="app-shell app-shell-loading" aria-busy="true" />;
 
   return (
-    <div className={`app-shell ${panel ? "with-panel" : ""}`} style={realmStyle}>
+    <div className={`app-shell ${panel ? "with-panel" : ""}`} style={realmStyle} data-tone={realmTone}>
       <RealmTabs
         realms={realms}
         selected={selectedRealm}

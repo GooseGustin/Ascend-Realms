@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
-import { PALETTES } from "@ascend/shared";
+import { isLightColour, PALETTES } from "@ascend/shared";
 import { migrateDatabase } from "../src/migrate.js";
 import { queryRealms, rebuildIndex } from "../src/indexer.js";
 import { bootstrapVault } from "../src/vault.js";
@@ -91,5 +91,16 @@ describe("PALETTES", () => {
       expect(palette.background).toMatch(/^#[0-9a-f]{6}$/);
       expect(palette.accent).toMatch(/^#[0-9a-f]{6}$/);
     }
+  });
+
+  test("includes light canvases and black and white, told apart by lightness", () => {
+    const light = PALETTES.filter((palette) => isLightColour(palette.background)).map((palette) => palette.id);
+    expect(light).toEqual(expect.arrayContaining(["white-black", "grey-black", "ivory-sapphire", "mist-pine"]));
+    expect(PALETTES.find((palette) => palette.id === "black-white")).toMatchObject({ background: "#000000" });
+    expect(isLightColour("#000000")).toBe(false);
+    expect(isLightColour("#1d4475")).toBe(false);
+    expect(isLightColour("#ffffff")).toBe(true);
+    expect(isLightColour("#d4d4d8")).toBe(true);
+    expect(isLightColour("not a colour")).toBe(false);
   });
 });
