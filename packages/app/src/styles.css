@@ -1010,8 +1010,11 @@ button, input, textarea { font: inherit; color: inherit; }
 
 /* Modals dim the room toward black, never toward white, and sit on the
    Realm's surface step with a hairline edge. */
+/* Dialogs sit above everything the workspace floats: the rail (z 40), the
+   note switcher and menus (45). At 40 the rail, later in the page, drew over
+   Settings. */
 .overlay {
-  position: fixed; inset: 0; z-index: 40;
+  position: fixed; inset: 0; z-index: 50;
   display: grid; place-items: center;
   background: rgb(0 0 0 / .55);
   backdrop-filter: blur(3px);
