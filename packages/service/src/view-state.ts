@@ -67,3 +67,29 @@ export function writeViewState(database: Database, input: unknown): ViewState {
   database.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", [KEY, JSON.stringify(state)]);
   return state;
 }
+
+/**
+ * The pinned notes, global and capped at three (DESIGN.md §5). Kept in the
+ * same `meta` table as the view state, and for the same reason.
+ */
+export function readPins(database: Database): string[] {
+  const row = database.query("SELECT value FROM meta WHERE key = 'pins'").get() as {
+    value?: string;
+  } | null;
+  if (!row?.value) return [];
+  try {
+    const parsed = JSON.parse(row.value) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((pin): pin is string => typeof pin === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Replaces the pins, keeping at most three paths. */
+export function writePins(database: Database, pins: readonly string[]): string[] {
+  const kept = pins.filter((pin) => typeof pin === "string").slice(0, 3);
+  database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('pins', ?)", [JSON.stringify(kept)]);
+  return kept;
+}

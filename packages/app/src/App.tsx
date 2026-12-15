@@ -17,6 +17,7 @@ import { isLightColour, PRESETS_PATH } from "@ascend/shared";
 import { api, ApiError, describeError, type ErrorReport, type ViewState } from "./api";
 import { toWebp } from "./media";
 import { FocusSettings } from "./focus/FocusSettings";
+import { RealmSettings } from "./settings/RealmSettings";
 import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } from "./layout";
 import { NoteTabs } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
@@ -69,6 +70,7 @@ const SAVE_ANNOUNCEMENT: Record<SaveState, string> = {
 /** The Right Panel's accessible name, per panel. */
 const PANEL_NAMES: Record<PanelId, string> = {
   outline: "Outline and backlinks",
+  highlights: "Highlights and footnotes",
   search: "Search",
   project: "New project",
   triage: "Triage",
@@ -124,6 +126,8 @@ export function App() {
   const [focusSettings, setFocusSettings] = useState<{
     choose: ((name: string) => void) | undefined;
   } | null>(null);
+  /** Settings → Realms, when open. The gear opens it; its tab switches to Focus settings. */
+  const [realmSettings, setRealmSettings] = useState(false);
   /** Moves when Core/Presets.md may have changed, so every view of the Presets reads them again. */
   const [presetRevision, setPresetRevision] = useState(0);
   /** Moves on each `protection.gap` event, so an open Focus settings page re-reads its gaps. */
@@ -769,6 +773,54 @@ export function App() {
     }, "Unable to add task");
   };
 
+  /**
+   * Everything the app remembers by path, moved from one Realm folder to
+   * another (`to` set) or forgotten (`to` null), after a Realm rename or
+   * delete. The Service already updated its own copies (pins, view state);
+   * these are the tab's, which would otherwise write the old paths back.
+   */
+  const followRealm = (from: string, to: string | null) => {
+    const inside = (path: string) => path === from || path.startsWith(`${from}/`);
+    const move = (path: string) => (to !== null && inside(path) ? `${to}${path.slice(from.length)}` : path);
+    const keep = (path: string) => to !== null || !inside(path);
+    const rekey = <T,>(record: Record<string, T>, map: (value: T) => T): Record<string, T> =>
+      Object.fromEntries(
+        Object.entries(record)
+          .filter(([key]) => keep(key))
+          .map(([key, value]) => [move(key), map(value)]),
+      );
+    setOpenTabs((current) => rekey(current, (list) => list.filter(keep).map(move)));
+    setRecent((current) => current.filter(keep).map(move));
+    const view = viewState.current;
+    viewState.current = {
+      realm: view.realm === null || !keep(view.realm) ? null : move(view.realm),
+      notes: rekey(view.notes, move),
+      tabs: rekey(view.tabs, (list) => list.filter(keep).map(move)),
+    };
+  };
+
+  /** Settings → Realms → Rename. Errors reach the settings page, which shows them. */
+  const renameRealm = async (realm: string, name: string) => {
+    await flushDraft();
+    const result = await api.renameRealm(realm, name);
+    followRealm(result.from, result.to);
+    const move = (path: string) =>
+      path === result.from || path.startsWith(`${result.from}/`) ? `${result.to}${path.slice(result.from.length)}` : path;
+    await load(move(selectedRealm), selectedPath === null ? null : move(selectedPath));
+  };
+
+  /** Settings → Realms → Delete: the Realm goes to the trash; standing in it returns you to Core. */
+  const deleteRealm = async (realm: string) => {
+    await flushDraft();
+    await api.deleteRealm(realm);
+    followRealm(realm, null);
+    const gone = (path: string) => path === realm || path.startsWith(`${realm}/`);
+    await load(
+      gone(selectedRealm) ? "Core" : selectedRealm,
+      selectedPath === null || gone(selectedPath) ? null : selectedPath,
+    );
+  };
+
   const closeTab = (path: string) => {
     setOpenTabs((current) => ({
       ...current,
@@ -982,7 +1034,7 @@ export function App() {
         onSelect={selectRealm}
         onCreate={() => setCreatingRealm(true)}
         onGitIndicatorClick={() => setShowGitConsent(true)}
-        onOpenSettings={() => setFocusSettings({ choose: undefined })}
+        onOpenSettings={() => setRealmSettings(true)}
         onPickTheme={(palette) =>
           void guard(async () => {
             await api.setRealmView(selectedRealm, {
@@ -1010,6 +1062,28 @@ export function App() {
               : undefined
           }
           onChanged={() => setPresetRevision((count) => count + 1)}
+          onShowRealms={
+            focusSettings.choose
+              ? undefined
+              : () => {
+                  setFocusSettings(null);
+                  setRealmSettings(true);
+                }
+          }
+        />
+      )}
+
+      {realmSettings && (
+        <RealmSettings
+          realms={realms}
+          files={files}
+          onRename={renameRealm}
+          onDelete={deleteRealm}
+          onShowFocus={() => {
+            setRealmSettings(false);
+            setFocusSettings({ choose: undefined });
+          }}
+          onClose={() => setRealmSettings(false)}
         />
       )}
 

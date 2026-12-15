@@ -1,6 +1,7 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState, Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { codeRanges, findFootnoteParts, findHighlights, listFootnotes, type Footnote } from "./annotations";
 
 /**
  * The open note's outline, read from the editor rather than from the text.
@@ -27,11 +28,46 @@ export interface OutlineHeading {
   readonly line: number;
 }
 
+/** One highlight, as the Highlights panel lists it. */
+export interface HighlightEntry {
+  readonly text: string;
+  /** Where the highlight starts, for jumping to it. */
+  readonly from: number;
+  readonly line: number;
+}
+
+/**
+ * The note's highlights and footnotes, read from the editor like the headings.
+ * The Highlights panel renders them; they ride on the outline's link because
+ * it already follows the one open editor and can jump in it.
+ */
+export interface Annotations {
+  readonly highlights: readonly HighlightEntry[];
+  readonly footnotes: readonly Footnote[];
+}
+
+/** Every highlight and footnote in the note, outside code. */
+export function readAnnotations(state: EditorState): Annotations {
+  const text = state.doc.toString();
+  const code = codeRanges(state);
+  return {
+    highlights: findHighlights(text, code).map((highlight) => ({
+      text: highlight.text,
+      from: highlight.from,
+      line: state.doc.lineAt(highlight.from).number,
+    })),
+    footnotes: listFootnotes(findFootnoteParts(text, code)),
+  };
+}
+
+const NO_ANNOTATIONS: Annotations = { highlights: [], footnotes: [] };
+
 /** What the outline panel renders. */
 export interface OutlineSnapshot {
   /** Whether an editor is open to read from and jump in. */
   readonly attached: boolean;
   readonly headings: readonly OutlineHeading[];
+  readonly annotations: Annotations;
   /** The index into `headings` of the heading the reader is in, if any. */
   readonly current: number | null;
 }
@@ -101,7 +137,12 @@ export interface OutlineLink {
   jump(from: number): void;
 }
 
-const DETACHED: OutlineSnapshot = { attached: false, headings: [], current: null };
+const DETACHED: OutlineSnapshot = { attached: false, headings: [], current: null, annotations: NO_ANNOTATIONS };
+
+/** Compared by value: these are small, and a new array on every keystroke would re-render the panel. */
+function sameAnnotations(a: Annotations, b: Annotations): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 
 function sameHeadings(a: readonly OutlineHeading[], b: readonly OutlineHeading[]): boolean {
   return (
@@ -143,30 +184,32 @@ export function createOutlineLink(): OutlineLink {
   const listeners = new Set<() => void>();
 
   const publish = (next: OutlineSnapshot) => {
-    if (
-      next.attached === current.attached &&
-      next.current === current.current &&
-      sameHeadings(next.headings, current.headings)
-    ) {
+    const headingsSame = sameHeadings(next.headings, current.headings);
+    const annotationsSame = sameAnnotations(next.annotations, current.annotations);
+    if (next.attached === current.attached && next.current === current.current && headingsSame && annotationsSame) {
       return;
     }
-    // Keep the old headings array when it is unchanged, so a row list keyed on
-    // it does not re-render on every cursor move.
-    current = sameHeadings(next.headings, current.headings)
-      ? { ...next, headings: current.headings }
-      : next;
+    // Keep the old arrays when they are unchanged, so a row list keyed on
+    // them does not re-render on every cursor move.
+    current = {
+      ...next,
+      headings: headingsSame ? current.headings : next.headings,
+      annotations: annotationsSame ? current.annotations : next.annotations,
+    };
     for (const listener of listeners) listener();
   };
 
   const tracker = ViewPlugin.fromClass(
     class {
       headings: OutlineHeading[];
+      annotations: Annotations;
       position: number;
       readonly onWindowScroll = () => this.followScroll();
 
       constructor(readonly view: EditorView) {
         attachedView = view;
         this.headings = readHeadings(view.state);
+        this.annotations = readAnnotations(view.state);
         this.position = view.state.selection.main.head;
         this.report();
         window.addEventListener("scroll", this.onWindowScroll, { passive: true });
@@ -175,6 +218,7 @@ export function createOutlineLink(): OutlineLink {
       update(update: ViewUpdate) {
         if (update.docChanged || syntaxTree(update.state) !== syntaxTree(update.startState)) {
           this.headings = readHeadings(update.state);
+          this.annotations = readAnnotations(update.state);
         }
         if (update.selectionSet) this.position = update.state.selection.main.head;
         else if (update.docChanged) this.position = update.changes.mapPos(this.position);
@@ -197,6 +241,7 @@ export function createOutlineLink(): OutlineLink {
         publish({
           attached: true,
           headings: this.headings,
+          annotations: this.annotations,
           current: currentHeading(this.headings, this.position),
         });
       }

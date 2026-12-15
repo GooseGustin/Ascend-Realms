@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ListTree,
   FolderPlus,
+  Highlighter,
   Inbox,
   Plus,
   Search,
@@ -18,7 +19,7 @@ import {
  * and better than the always-on cluster it replaces.
  */
 
-export type PanelId = "outline" | "search" | "project" | "triage" | "chat" | "dungeon";
+export type PanelId = "outline" | "highlights" | "search" | "project" | "triage" | "chat" | "dungeon";
 
 interface RailItem {
   id: PanelId;
@@ -30,6 +31,7 @@ interface RailItem {
 
 const ITEMS: RailItem[] = [
   { id: "outline", label: "Outline and backlinks", icon: ListTree },
+  { id: "highlights", label: "Highlights and footnotes", icon: Highlighter },
   { id: "search", label: "Search the vault", icon: Search },
   { id: "project", label: "New project", icon: FolderPlus },
   { id: "triage", label: "Triage the inbox", icon: Inbox },

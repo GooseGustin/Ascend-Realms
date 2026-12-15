@@ -44,6 +44,9 @@ export const SHORTCUTS: readonly ShortcutRow[] = [
   { keys: "Escape", description: "Close the Right Panel" },
   { keys: "Mod+1 … Mod+9", description: "Switch to the Realm with that number" },
   { keys: "Arrow keys", description: "Move through the file tree; Left and Right fold folders" },
+  { keys: "Mod+Shift+H", description: "Highlight the selection, or remove the highlight it is in" },
+  { keys: "Mod+Alt+F", description: "Add a footnote at the cursor and type its note at the end" },
+  { keys: "Mod+Alt+T", description: "Insert a table" },
 ];
 
 /**

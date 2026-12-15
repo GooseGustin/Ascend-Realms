@@ -194,7 +194,7 @@ async function isSameEntry(a: string, b: string): Promise<boolean> {
  * memory first, then written atomically; if any write fails, the ones already
  * written are restored and the error is rethrown, so no note is left half-moved.
  */
-async function rewriteInboundLinks(
+export async function rewriteInboundLinks(
   vault: string,
   from: string,
   to: string,
