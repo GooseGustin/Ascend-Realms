@@ -315,6 +315,50 @@ button, input, textarea { font: inherit; color: inherit; }
 /* A nested list's leading whitespace, widened so each level is a clear step.
    Letter-spacing widens every space or tab the same on and off the cursor. */
 .cm-list-indent { letter-spacing: 0.75em; }
+
+/* Highlights and footnotes (annotations.ts). A highlight is a marker-pen
+   wash in the Realm's accent, strong enough to find on a scroll; it stays
+   while the line is edited. */
+.cm-highlight {
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  border-radius: 3px; padding: 1px 0;
+}
+.cm-footnote-ref {
+  color: var(--realm-accent-text); font-weight: 700; font-size: .72em;
+  padding: 0 1px; cursor: help;
+}
+.cm-footnote-def { font-size: 13px; color: var(--ink-dim); }
+.cm-footnote-label { color: var(--realm-accent-text); font-weight: 700; margin-right: 6px; }
+/* CodeMirror adds .cm-tooltip to this element itself, so its border and
+   background are set here, over the tooltip defaults. */
+.cm-tooltip.cm-selection-tools {
+  display: flex; gap: 2px; padding: 3px; border-radius: 8px;
+  background: var(--realm-bg-elevated); border: 1px solid var(--realm-hairline-strong);
+  box-shadow: 0 6px 18px rgb(0 0 0 / .3);
+}
+
+/* Only while the editor has focus: a selection left behind when focus moves
+   to a dialog or a panel is not something to act on, and the bar would float
+   over whatever took focus. */
+.cm-editor:not(.cm-focused) .cm-selection-tools { display: none; }
+.cm-selection-tools button {
+  border: none; background: none; cursor: pointer; color: var(--ink);
+  font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 6px;
+}
+.cm-selection-tools button:hover { background: var(--realm-wash-hover); color: var(--realm-accent-text); }
+/* The Highlights panel's rows. */
+.annotation-row {
+  display: flex; gap: 8px; width: 100%; text-align: left; cursor: pointer;
+  font-size: 12px; line-height: 1.45; color: var(--ink); background: none;
+  border: 1px solid transparent; border-radius: 7px; padding: 6px 8px;
+}
+.annotation-row:hover:not(:disabled) { background: var(--realm-wash); border-color: var(--realm-hairline); }
+.annotation-row:disabled { cursor: default; }
+.annotation-highlight {
+  background: color-mix(in srgb, var(--accent) 26%, transparent); border-radius: 3px;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 0 2px;
+}
+.annotation-number { color: var(--realm-accent-text); font-weight: 700; font-family: var(--mono); flex: none; }
 /* A list marker drawn as a bullet, in the Realm's accent so lists scan
    down the left edge. Inline-block with a fixed width keeps the text after
    it where the `-` left it, so nothing shifts when the `-` comes back. */
@@ -1002,6 +1046,35 @@ button, input, textarea { font: inherit; color: inherit; }
   box-shadow: 0 24px 60px rgb(0 0 0 / .5), var(--realm-glow);
   overflow: hidden;
 }
+/* Settings → Realms, and the tabs both Settings pages share. */
+.settings-tabs { display: flex; gap: 4px; }
+.settings-tabs button {
+  border: none; background: none; cursor: pointer; padding: 5px 12px; border-radius: 7px;
+  font-size: 14px; font-weight: 600; color: var(--ink-dim);
+}
+.settings-tabs button:hover { color: var(--ink); background: var(--realm-wash); }
+.settings-tabs button.active { color: var(--realm-accent-text); background: var(--realm-wash-hover); }
+.realm-settings { padding: 16px 20px; overflow-y: auto; }
+.realm-settings-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--realm-hairline);
+}
+.realm-settings-row:hover { background: var(--realm-wash); }
+.realm-settings-swatch {
+  width: 16px; height: 16px; border-radius: 5px; flex: none; border: 3px solid transparent;
+}
+.realm-settings-input {
+  flex: 1; min-width: 0; padding: 5px 8px; border-radius: 6px; font-size: 13px;
+  background: var(--realm-bg-surface); border: 1px solid var(--realm-hairline-strong); color: var(--ink);
+}
+.realm-settings-delete:hover { color: var(--danger); border-color: var(--danger); }
+.danger-button {
+  border: none; border-radius: 8px; cursor: pointer; font-weight: 600;
+  background: var(--danger); color: #ffffff;
+}
+.danger-button.compact { padding: 4px 10px; font-size: 11px; }
+.danger-button:disabled, .ghost-button:disabled { opacity: .5; cursor: not-allowed; }
+
 .focus-settings-body {
   flex: 1; min-height: 0; overflow-y: auto;
   display: grid; grid-template-columns: minmax(0, 1fr) 15rem;

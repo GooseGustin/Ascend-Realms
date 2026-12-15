@@ -1,0 +1,289 @@
+import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
+import { EditorSelection, type EditorState, type Extension } from "@codemirror/state";
+import { EditorView, showTooltip, WidgetType, type Tooltip } from "@codemirror/view";
+
+/**
+ * Highlights and footnotes: the two ways of marking up a note while studying.
+ *
+ * Both are plain Markdown that Obsidian reads too. A highlight is `==text==`.
+ * A footnote is a `[^1]` marker in the text and a `[^1]: note` definition
+ * line, kept together at the end of the note. Nothing is stored anywhere but
+ * the note, so the Highlights panel reads them back from the editor, the way
+ * the outline reads headings.
+ *
+ * The Markdown grammar parses neither, so both are found by scanning the
+ * text. Code is excluded by the caller, so `a == b` in a snippet stays code.
+ */
+
+type Range = { from: number; to: number };
+
+/** One `==highlight==`. `from`/`to` include the markers; the text sits between them. */
+export interface Highlight {
+  from: number;
+  to: number;
+  text: string;
+}
+
+/** A `[^id]` marker in the text. */
+export interface FootnoteRef {
+  from: number;
+  to: number;
+  id: string;
+}
+
+/** A `[^id]: text` definition, with any indented lines that continue it. */
+export interface FootnoteDef {
+  from: number;
+  to: number;
+  /** Where the `[^id]:` marker and the space after it end. */
+  markerTo: number;
+  id: string;
+  text: string;
+}
+
+/** One footnote as the panel lists it: numbered by first reference, then unreferenced definitions. */
+export interface Footnote {
+  id: string;
+  number: number;
+  text: string;
+  /** The first marker in the text, if any. */
+  refFrom: number | null;
+  /** The definition line, if any. */
+  defFrom: number | null;
+}
+
+// No space just inside either pair of `=`, and not part of a longer `===` run,
+// so `a == b` and a `====` rule are not highlights.
+const HIGHLIGHT = /(?<!=)==(?![\s=])([^\n]*?[^\s=])==(?!=)/g;
+const DEFINITION = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/gm;
+const REFERENCE = /\[\^([^\]\s]+)\]/g;
+
+const overlaps = (ranges: readonly Range[], from: number, to: number) =>
+  ranges.some((range) => from < range.to && to > range.from);
+
+/** Fenced code, indented code and inline code: where nothing is markup. */
+export function codeRanges(state: EditorState): Range[] {
+  const tree = ensureSyntaxTree(state, state.doc.length, 50) ?? syntaxTree(state);
+  const ranges: Range[] = [];
+  tree.iterate({
+    enter: (node) => {
+      if (node.name === "FencedCode" || node.name === "CodeBlock" || node.name === "InlineCode") {
+        ranges.push({ from: node.from, to: node.to });
+        return false;
+      }
+      return undefined;
+    },
+  });
+  return ranges;
+}
+
+/** Every highlight in `text`, outside `excluded`. */
+export function findHighlights(text: string, excluded: readonly Range[] = []): Highlight[] {
+  const found: Highlight[] = [];
+  for (const match of text.matchAll(HIGHLIGHT)) {
+    const from = match.index;
+    const to = from + match[0].length;
+    if (!overlaps(excluded, from, to)) found.push({ from, to, text: match[1] ?? "" });
+  }
+  return found;
+}
+
+/** Every footnote definition and marker in `text`, outside `excluded`. */
+export function findFootnoteParts(
+  text: string,
+  excluded: readonly Range[] = [],
+): { refs: FootnoteRef[]; defs: FootnoteDef[] } {
+  const defs: FootnoteDef[] = [];
+  for (const match of text.matchAll(DEFINITION)) {
+    const from = match.index;
+    if (overlaps(excluded, from, from + match[0].length)) continue;
+    let to = from + match[0].length;
+    const body = [match[2] ?? ""];
+    // A definition continues on lines indented under it, as in Pandoc and Obsidian.
+    for (const line of text.slice(to + 1).split("\n")) {
+      if (!/^(?: {2,}|\t)\S/.test(line)) break;
+      body.push(line.trim());
+      to += line.length + 1;
+    }
+    const markerTo = from + match[0].length - (match[2] ?? "").length;
+    defs.push({ from, to, markerTo, id: match[1] ?? "", text: body.join(" ").trim() });
+  }
+  const refs: FootnoteRef[] = [];
+  for (const match of text.matchAll(REFERENCE)) {
+    const from = match.index;
+    const to = from + match[0].length;
+    if (overlaps(excluded, from, to) || defs.some((def) => def.from === from)) continue;
+    refs.push({ from, to, id: match[1] ?? "" });
+  }
+  return { refs, defs };
+}
+
+/**
+ * The footnotes as a reader numbers them: by first reference, the way they
+ * render, then any definition nothing refers to yet.
+ */
+export function listFootnotes(parts: { refs: FootnoteRef[]; defs: FootnoteDef[] }): Footnote[] {
+  const order: string[] = [];
+  for (const ref of parts.refs) if (!order.includes(ref.id)) order.push(ref.id);
+  for (const def of parts.defs) if (!order.includes(def.id)) order.push(def.id);
+  return order.map((id, index) => {
+    const def = parts.defs.find((item) => item.id === id);
+    return {
+      id,
+      number: index + 1,
+      text: def?.text ?? "",
+      refFrom: parts.refs.find((ref) => ref.id === id)?.from ?? null,
+      defFrom: def?.from ?? null,
+    };
+  });
+}
+
+/** A footnote marker drawn as its superscript number; hovering shows the note. */
+export class FootnoteRefWidget extends WidgetType {
+  constructor(
+    readonly number: number,
+    readonly text: string,
+  ) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return other instanceof FootnoteRefWidget && other.number === this.number && other.text === this.text;
+  }
+
+  override toDOM(): HTMLElement {
+    const mark = document.createElement("sup");
+    mark.className = "cm-footnote-ref";
+    mark.textContent = String(this.number);
+    mark.title = this.text || "This footnote has no text yet";
+    return mark;
+  }
+
+  // A click places the cursor on the marker, which reveals `[^id]` to edit.
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+/** A definition's `[^id]:` drawn as its number, so the list at the end reads 1, 2, 3. */
+export class FootnoteLabelWidget extends WidgetType {
+  constructor(readonly number: number) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return other instanceof FootnoteLabelWidget && other.number === this.number;
+  }
+
+  override toDOM(): HTMLElement {
+    const label = document.createElement("span");
+    label.className = "cm-footnote-label";
+    label.textContent = `${this.number}.`;
+    return label;
+  }
+}
+
+/**
+ * Highlights the selection, or removes the highlight the selection or cursor
+ * is in. Whitespace at the selection's edges stays outside the markers, since
+ * `== text==` would not read as a highlight. False with nothing to act on, so
+ * the key falls through.
+ */
+export function toggleHighlight(view: EditorView): boolean {
+  const { state } = view;
+  const range = state.selection.main;
+  const existing = findHighlights(state.doc.toString(), codeRanges(state)).find(
+    (item) => range.from >= item.from && range.to <= item.to,
+  );
+  if (existing) {
+    view.dispatch({
+      changes: [
+        { from: existing.from, to: existing.from + 2 },
+        { from: existing.to - 2, to: existing.to },
+      ],
+      selection: EditorSelection.range(existing.from, existing.to - 4),
+      userEvent: "input.format",
+    });
+    return true;
+  }
+  if (range.empty) return false;
+  const selected = state.sliceDoc(range.from, range.to);
+  const from = range.from + (selected.length - selected.trimStart().length);
+  const to = range.to - (selected.length - selected.trimEnd().length);
+  if (to <= from) return false;
+  view.dispatch({
+    changes: [
+      { from, insert: "==" },
+      { from: to, insert: "==" },
+    ],
+    selection: EditorSelection.range(from + 2, to + 2),
+    userEvent: "input.format",
+  });
+  return true;
+}
+
+/**
+ * Adds a footnote after the selection or at the cursor: the next free number
+ * as `[^n]` there, and `[^n]: ` at the end of the note, where the cursor goes
+ * so the note can be typed at once.
+ */
+export function insertFootnote(view: EditorView): boolean {
+  const { state } = view;
+  const text = state.doc.toString();
+  const { refs, defs } = findFootnoteParts(text, codeRanges(state));
+  const used = [...refs, ...defs].map((part) => Number(part.id)).filter(Number.isFinite);
+  const id = String(Math.max(0, ...used) + 1);
+  const at = state.selection.main.to;
+  const lastLine = state.doc.line(state.doc.lines).text;
+  // Footnotes gather in one block at the end: a new one joins the block, or
+  // starts it a blank line below the text.
+  const lead = lastLine.trim() === "" ? "" : /^\[\^[^\]\s]+\]:/.test(lastLine) ? "\n" : "\n\n";
+  const definition = `${lead}[^${id}]: `;
+  const end = state.doc.length + `[^${id}]`.length + definition.length;
+  view.dispatch({
+    changes: [
+      { from: at, insert: `[^${id}]` },
+      { from: state.doc.length, insert: definition },
+    ],
+    selection: { anchor: end },
+    effects: EditorView.scrollIntoView(end, { y: "center" }),
+    userEvent: "input",
+  });
+  view.focus();
+  return true;
+}
+
+/** The small bar above a selection: highlight it, or footnote it. */
+function selectionTools(state: EditorState): readonly Tooltip[] {
+  const range = state.selection.main;
+  if (range.empty || state.selection.ranges.length > 1) return [];
+  return [
+    {
+      pos: range.from,
+      above: true,
+      arrow: false,
+      create: (view) => {
+        const dom = document.createElement("div");
+        dom.className = "cm-selection-tools";
+        const button = (label: string, title: string, run: (view: EditorView) => boolean) => {
+          const element = document.createElement("button");
+          element.type = "button";
+          element.textContent = label;
+          element.title = title;
+          // On mousedown, so the editor keeps its selection while acting on it.
+          element.addEventListener("mousedown", (event) => {
+            event.preventDefault();
+            run(view);
+          });
+          dom.append(element);
+        };
+        button("Highlight", "Highlight (Ctrl+Shift+H)", toggleHighlight);
+        button("Footnote", "Add a footnote (Ctrl+Alt+F)", insertFootnote);
+        return { dom };
+      },
+    },
+  ];
+}
+
+/** The floating highlight and footnote buttons over a selection. */
+export const selectionToolbar: Extension = showTooltip.computeN(["selection"], selectionTools);

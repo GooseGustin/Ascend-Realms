@@ -3,6 +3,7 @@ import type { Note, Realm } from "@ascend/shared";
 import { DungeonPanel } from "./DungeonPanel";
 import { PanelFrame } from "./PanelFrame";
 import { OutlinePanel } from "./OutlinePanel";
+import { HighlightsPanel } from "./HighlightsPanel";
 import { SearchPanel } from "./SearchPanel";
 import { NewProjectPanel } from "./NewProjectPanel";
 import { TriagePanel } from "./TriagePanel";
@@ -64,6 +65,7 @@ export function RightPanel({
       {panel === "outline" && (
         <OutlinePanel note={note} outline={outline} onSelect={onSelect} onClose={onClose} />
       )}
+      {panel === "highlights" && <HighlightsPanel note={note} outline={outline} onClose={onClose} />}
       {panel === "search" && <SearchPanel onSelect={onSelect} onClose={onClose} />}
       {panel === "project" && (
         <NewProjectPanel realm={realm} onCreate={onCreateProject} onClose={onClose} />

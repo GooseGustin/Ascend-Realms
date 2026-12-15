@@ -26,6 +26,7 @@ import { languages } from "@codemirror/language-data";
 import { tags } from "@lezer/highlight";
 import { livePreview, reminderHighlights, type LinkTarget, type TaskToggle } from "./decorations";
 import { imageDropAndPaste, imageResolver, imageUploader, resolverFor } from "./media";
+import { insertFootnote, selectionToolbar, toggleHighlight } from "./annotations";
 import { inTable, insertTable, nextCell, previousCell, tableEnter } from "./tables";
 import { InsertBar } from "./InsertBar";
 
@@ -184,10 +185,13 @@ function baseExtensions(
         { key: "Tab", run: nextCell, shift: previousCell },
         { key: "Enter", run: tableEnter },
         { key: "Mod-Alt-t", run: (view) => (insertTable(view, 2, 3), true) },
+        { key: "Mod-Shift-h", run: toggleHighlight },
+        { key: "Mod-Alt-f", run: insertFootnote },
       ]),
     ),
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
     imageDropAndPaste,
+    selectionToolbar,
     search({ top: true }),
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),

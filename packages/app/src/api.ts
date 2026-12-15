@@ -177,6 +177,18 @@ export const api = {
       headers: { "content-type": "image/webp" },
       body: image,
     }),
+  /** Renames a Realm's folder; links, pins and view state follow it. Core is refused. */
+  renameRealm: (realm: string, name: string) =>
+    request<{ from: string; to: string }>("/api/realm/rename", {
+      method: "POST",
+      body: JSON.stringify({ realm, name }),
+    }),
+  /** Moves a whole Realm to Ascend's trash, from where it can be restored. Core is refused. */
+  deleteRealm: (realm: string) =>
+    request<{ trashed: TrashEntry }>("/api/realm/delete", {
+      method: "POST",
+      body: JSON.stringify({ realm }),
+    }),
   /** Sets a Realm's theme in its `.realm.md` and returns the Realm as reindexed. */
   setRealmView: (realm: string, view: { background: string; accent: string; typography?: string }) =>
     request<Realm>("/api/realm/view", {

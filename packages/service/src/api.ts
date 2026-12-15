@@ -11,7 +11,8 @@ import {
   saveNote,
 } from "./vault.js";
 import { resolveVaultNote } from "./vault-path.js";
-import { readViewState, writeViewState } from "./view-state.js";
+import { readPins, readViewState, writePins, writeViewState } from "./view-state.js";
+import { deleteRealm, renameRealm } from "./realms.js";
 import { readVaultImage, saveAttachment } from "./attachments.js";
 import { withFileLock } from "./write-lock.js";
 import { carryTask, deferTask } from "./tasks.js";
@@ -281,21 +282,6 @@ async function readBody<T>(request: Request): Promise<T> {
   }
 }
 
-function readPins(database: Database): string[] {
-  const row = database.query("SELECT value FROM meta WHERE key = 'pins'").get() as {
-    value?: string;
-  } | null;
-  if (!row?.value) return [];
-  try {
-    const parsed = JSON.parse(row.value) as unknown;
-    return Array.isArray(parsed)
-      ? parsed.filter((pin): pin is string => typeof pin === "string")
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 function realmForRequest(url: URL, fallback: string): string {
   return url.searchParams.get("realm")?.trim() || fallback || "Core";
 }
@@ -467,12 +453,10 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     if (url.pathname === "/api/pins" && request.method === "PUT") {
       const body = await readBody<{ pins?: unknown }>(request);
-      const pins = Array.isArray(body.pins)
-        ? body.pins.filter((pin): pin is string => typeof pin === "string").slice(0, 3)
-        : [];
-      context.database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('pins', ?)", [
-        JSON.stringify(pins),
-      ]);
+      const pins = writePins(
+        context.database,
+        Array.isArray(body.pins) ? body.pins.filter((pin): pin is string => typeof pin === "string") : [],
+      );
       return sendJson({ pins }, {}, request, port);
     }
     // The Realm and note the user was in, so a reload lands back there.
@@ -625,6 +609,21 @@ export async function handleRequest(request: Request, context: RequestContext): 
         forgetNote(context.database, trashed.originalPath);
         return sendJson({ ok: true }, {}, request, port);
       }
+    }
+    // Settings: renaming a Realm moves its folder; deleting one sends it to
+    // Ascend's trash, from where it can be restored.
+    if (url.pathname === "/api/realm/rename" && request.method === "POST") {
+      const body = await readBody<{ realm?: unknown; name?: unknown }>(request);
+      return sendJson(await renameRealm(context, body.realm, body.name), {}, request, port);
+    }
+    if (url.pathname === "/api/realm/delete" && request.method === "POST") {
+      const body = await readBody<{ realm?: unknown }>(request);
+      return sendJson(
+        await deleteRealm(context, body.realm),
+        {},
+        request,
+        port,
+      );
     }
     // The theme picker: a Realm's background and accent.
     if (url.pathname === "/api/realm/view" && request.method === "PUT") {

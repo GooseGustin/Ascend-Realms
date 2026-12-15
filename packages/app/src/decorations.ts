@@ -10,6 +10,13 @@ import {
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { findMath, MathWidget } from "./math";
+import {
+  findFootnoteParts,
+  findHighlights,
+  FootnoteLabelWidget,
+  FootnoteRefWidget,
+  listFootnotes,
+} from "./annotations";
 import { findImages, ImageWidget, imageResolver } from "./media";
 import { TableWidget } from "./tables";
 import type { SyntaxNode } from "@lezer/common";
@@ -453,6 +460,45 @@ export function buildPreview(
       decoration: Decoration.replace({ widget: new MathWidget(span.tex, span.display) }).range(
         span.from,
         span.to,
+      ),
+    });
+  }
+  // A highlight keeps its colour while edited; only its `==` markers hide
+  // off the cursor, like the other Markdown marks.
+  for (const highlight of findHighlights(text, covered())) {
+    decorations.push(
+      Decoration.mark({ class: "cm-highlight" }).range(highlight.from + 2, highlight.to - 2),
+    );
+    if (nearCursor(state, highlight.from, highlight.to, focused)) continue;
+    decorations.push(Decoration.replace({}).range(highlight.from, highlight.from + 2));
+    decorations.push(Decoration.replace({}).range(highlight.to - 2, highlight.to));
+  }
+  // A footnote marker is its superscript number, and a definition at the end
+  // starts with that number, until the cursor comes to edit either.
+  const parts = findFootnoteParts(text, covered());
+  const numbers = new Map(listFootnotes(parts).map((note) => [note.id, note]));
+  for (const ref of parts.refs) {
+    const note = numbers.get(ref.id);
+    if (!note || nearCursor(state, ref.from, ref.to, focused)) continue;
+    replaced.push({
+      from: ref.from,
+      to: ref.to,
+      decoration: Decoration.replace({ widget: new FootnoteRefWidget(note.number, note.text) }).range(
+        ref.from,
+        ref.to,
+      ),
+    });
+  }
+  for (const def of parts.defs) {
+    decorations.push(Decoration.line({ class: "cm-footnote-def" }).range(state.doc.lineAt(def.from).from));
+    const note = numbers.get(def.id);
+    if (!note || nearCursor(state, def.from, def.markerTo, focused)) continue;
+    replaced.push({
+      from: def.from,
+      to: def.markerTo,
+      decoration: Decoration.replace({ widget: new FootnoteLabelWidget(note.number) }).range(
+        def.from,
+        def.markerTo,
       ),
     });
   }
