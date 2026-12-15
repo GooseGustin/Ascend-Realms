@@ -127,7 +127,7 @@ export function App() {
     choose: ((name: string) => void) | undefined;
   } | null>(null);
   /** Settings → Realms, when open. The gear opens it; its tab switches to Focus settings. */
-  const [realmSettings, setRealmSettings] = useState(false);
+  const [realmSettings, setRealmSettings] = useState<"realms" | "trash" | null>(null);
   /** Moves when Core/Presets.md may have changed, so every view of the Presets reads them again. */
   const [presetRevision, setPresetRevision] = useState(0);
   /** Moves on each `protection.gap` event, so an open Focus settings page re-reads its gaps. */
@@ -821,6 +821,12 @@ export function App() {
     );
   };
 
+  /** Settings → Trash → Restore: the entry is back on disk, so the workspace reads the vault again. */
+  const restoredFromTrash = async () => {
+    await flushDraft();
+    await load(selectedRealm, selectedPath);
+  };
+
   const closeTab = (path: string) => {
     setOpenTabs((current) => ({
       ...current,
@@ -1034,7 +1040,7 @@ export function App() {
         onSelect={selectRealm}
         onCreate={() => setCreatingRealm(true)}
         onGitIndicatorClick={() => setShowGitConsent(true)}
-        onOpenSettings={() => setRealmSettings(true)}
+        onOpenSettings={() => setRealmSettings("realms")}
         onPickTheme={(palette) =>
           void guard(async () => {
             await api.setRealmView(selectedRealm, {
@@ -1062,12 +1068,12 @@ export function App() {
               : undefined
           }
           onChanged={() => setPresetRevision((count) => count + 1)}
-          onShowRealms={
+          onShowPage={
             focusSettings.choose
               ? undefined
-              : () => {
+              : (page) => {
                   setFocusSettings(null);
-                  setRealmSettings(true);
+                  setRealmSettings(page);
                 }
           }
         />
@@ -1079,11 +1085,14 @@ export function App() {
           files={files}
           onRename={renameRealm}
           onDelete={deleteRealm}
+          trash={api.trash}
+          onRestored={restoredFromTrash}
+          initialPage={realmSettings}
           onShowFocus={() => {
-            setRealmSettings(false);
+            setRealmSettings(null);
             setFocusSettings({ choose: undefined });
           }}
-          onClose={() => setRealmSettings(false)}
+          onClose={() => setRealmSettings(null)}
         />
       )}
 

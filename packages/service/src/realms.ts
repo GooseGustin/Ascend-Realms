@@ -118,7 +118,7 @@ export async function renameRealm(
 
 /**
  * Deletes a Realm by moving its whole folder into Ascend's trash, from where
- * Settings → Trash can restore it. Pins and view state that pointed into it
+ * Settings → Trash can restore it (until it moves on to the OS trash). Pins and view state that pointed into it
  * are dropped, and the view falls back to Core if it was standing there.
  */
 export async function deleteRealm(

@@ -425,6 +425,9 @@ export const api = {
       }),
     purge: () =>
       request<{ purged: number; failed: number }>("/api/trash/purge", { method: "POST" }),
+    /** Sends every entry to the OS trash (the Recycle Bin), not only the expired ones. */
+    empty: () =>
+      request<{ purged: number; failed: number }>("/api/trash/empty", { method: "POST" }),
   },
 
   // Relocate

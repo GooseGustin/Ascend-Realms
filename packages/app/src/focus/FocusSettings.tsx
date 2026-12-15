@@ -401,10 +401,10 @@ export function FocusSettings({
   client = api.presets,
   gapRevision = 0,
   loadGaps,
-  onShowRealms,
+  onShowPage,
 }: {
-  /** Present when opened from the gear: shows the Settings tabs, and switches to Realms. */
-  onShowRealms?: (() => void) | undefined;
+  /** Present when opened from the gear: shows the Settings tabs, and switches to another page. */
+  onShowPage?: ((page: "realms" | "trash") => void) | undefined;
   /** Moves on every `protection.gap` event, so the Protection Gaps list reads again. */
   gapRevision?: number;
   /** Reads the Protection Gaps; a seam for tests, defaulting to the Service. */
@@ -495,9 +495,11 @@ export function FocusSettings({
     <div className="overlay" role="dialog" aria-modal="true" aria-label="Focus settings" onKeyDown={onKeyDown}>
       <div className="focus-settings">
         <header className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[var(--ink-line)]">
-          {onShowRealms && <SettingsTabs current="focus" onShowRealms={onShowRealms} onShowFocus={() => undefined} />}
-          <div className={onShowRealms ? "flex-1" : ""}>
-            <h2 className={onShowRealms ? "sr-only" : "text-base font-semibold text-[var(--ink)]"}>Focus settings</h2>
+          {onShowPage && (
+            <SettingsTabs current="focus" onShow={(page) => page !== "focus" && onShowPage(page)} />
+          )}
+          <div className={onShowPage ? "flex-1" : ""}>
+            <h2 className={onShowPage ? "sr-only" : "text-base font-semibold text-[var(--ink)]"}>Focus settings</h2>
             <p className="text-[11px] text-[var(--ink-dim)]">
               Every blocking rule, in one place. Presets are kept in Core/Presets.md.
             </p>
