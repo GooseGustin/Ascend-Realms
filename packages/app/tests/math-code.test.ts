@@ -33,6 +33,19 @@ describe("findMath", () => {
     ]);
   });
 
+  test("escaped delimiters from copied notes are math, their TeX unescaped", () => {
+    const text = String.raw`\\[ SNR\_{dB}=10\log\_{10}(SNR) \\] and \\(A_c\\) and \\(H(X\|Y)\\)`;
+    expect(findMath(text).map((span) => [span.tex, span.display])).toEqual([
+      [String.raw`SNR_{dB}=10\log_{10}(SNR)`, true],
+      ["A_c", false],
+      ["H(X|Y)", false],
+    ]);
+    // The whole escaped delimiter is covered, so no stray backslash is left drawn.
+    expect(findMath(String.raw`\\(x\\)`)[0]).toMatchObject({ from: 0, to: 7 });
+    // Plain delimiters keep their TeX exactly, escapes and all.
+    expect(findMath(String.raw`\[ \{a\_b\} \]`)[0]?.tex).toBe(String.raw`\{a\_b\}`);
+  });
+
   test("display math may span lines", () => {
     expect(findMath("\\[\na + b\n\\]")).toEqual([{ from: 0, to: 11, tex: "a + b", display: true }]);
   });
