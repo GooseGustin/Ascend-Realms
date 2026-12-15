@@ -880,6 +880,15 @@ export async function handleRequest(request: Request, context: RequestContext): 
       );
       return sendJson(result, {}, request, port);
     }
+    // Settings → Trash → Empty: everything goes on to the OS trash now rather
+    // than after the retention period. It is still recoverable from there.
+    if (url.pathname === "/api/trash/empty" && request.method === "POST") {
+      const result = await trash.purgeExpired(
+        { vault: context.vault, cacheDirectory: context.cacheDirectory, database: context.database },
+        { retentionDays: 0, now: new Date(Date.now() + 1000) },
+      );
+      return sendJson(result, {}, request, port);
+    }
 
     // Relocate routes
     if (url.pathname === "/api/rename" && request.method === "POST") {
