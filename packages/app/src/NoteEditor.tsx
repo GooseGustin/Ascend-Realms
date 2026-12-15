@@ -100,19 +100,20 @@ export const markdownHighlighting = HighlightStyle.define([
   { tag: tags.list, color: "var(--text)" },
   { tag: tags.processingInstruction, color: "var(--text-dim)", opacity: "0.55" },
   { tag: tags.comment, color: "var(--text-dim)", opacity: "0.7" },
-  // Code tokens, from whichever language parser a fenced block nests. One
-  // fixed syntax palette, readable on every Realm's dark canvas; keywords
-  // take the Realm's accent so code still belongs to the room.
+  // Code tokens, from whichever language parser a fenced block nests. The
+  // colours are CSS variables so a light Realm can swap in darker ones
+  // (styles.css); keywords take the Realm's accent so code still belongs to
+  // the room.
   { tag: [tags.keyword, tags.controlKeyword, tags.modifier, tags.operatorKeyword], color: "var(--realm-accent-text)" },
-  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "#a5d6a7" },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "#f6c177" },
-  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "#82aaff" },
-  { tag: [tags.typeName, tags.className, tags.namespace], color: "#7fdbca" },
-  { tag: [tags.propertyName, tags.attributeName], color: "#c3cee3" },
-  { tag: [tags.definition(tags.variableName)], color: "#e6e6e6" },
-  { tag: [tags.tagName], color: "#f07178" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--code-string)" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--code-number)" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--code-function)" },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: "var(--code-type)" },
+  { tag: [tags.propertyName, tags.attributeName], color: "var(--code-property)" },
+  { tag: [tags.definition(tags.variableName)], color: "var(--code-definition)" },
+  { tag: [tags.tagName], color: "var(--code-tag)" },
   { tag: [tags.operator, tags.punctuation], color: "color-mix(in oklab, var(--text) 70%, transparent)" },
-  { tag: [tags.meta, tags.annotation], color: "#c792ea" },
+  { tag: [tags.meta, tags.annotation], color: "var(--code-meta)" },
 ]);
 
 const editorTheme = EditorView.theme({

@@ -19,10 +19,11 @@ export interface Palette {
 }
 
 /**
- * The themes a Realm can wear: `background` is the Realm's dark hue (the
- * canvas), `accent` its highlight. Every hue comes twice, as itself and as a
- * deeper night version with a darker canvas and a deeper accent, so two
- * Realms can share a colour family and still be told apart. New Realms draw
+ * The themes a Realm can wear: `background` is the Realm's canvas hue,
+ * `accent` its highlight. Most hues come twice, as itself and as a deeper
+ * night version with a darker canvas and a deeper accent, so two Realms can
+ * share a colour family and still be told apart. A few are light canvases
+ * with dark ink, and one is plain black and white; see `isLightColour`. New Realms draw
  * from this list by a hash of their name; the theme picker offers all of it.
  * Appending is safe; reordering moves which default a given name gets.
  */
@@ -37,14 +38,16 @@ export const PALETTES: Palette[] = [
   { id: "electric-indigo", name: "Electric Indigo", accent: "#6366f1", background: "#2c3072", typography: "sans" },
   { id: "cyan-sky", name: "Cyan Sky", accent: "#06b6d4", background: "#134e5e", typography: "sans" },
   { id: "fuchsia-orchid", name: "Fuchsia Orchid", accent: "#d946ef", background: "#591d63", typography: "serif" },
-  { id: "lime-citrus", name: "Lime Citrus", accent: "#84cc16", background: "#3e5114", typography: "mono" },
+  // Light canvases (DESIGN.md §3 has one dark room; these Realms are a lit
+  // one). The app reads the canvas's lightness and switches the ink to dark.
+  { id: "white-black", name: "White & Black", accent: "#111111", background: "#ffffff", typography: "sans" },
   { id: "ruby-wine", name: "Ruby Wine", accent: "#e11d48", background: "#5a1728", typography: "serif" },
   // New hues.
-  { id: "graphite-slate", name: "Graphite Slate", accent: "#94a3b8", background: "#2b3442", typography: "sans" },
+  { id: "ivory-sapphire", name: "Ivory & Sapphire", accent: "#1d4ed8", background: "#f5f1e8", typography: "serif" },
   { id: "copper-clay", name: "Copper Clay", accent: "#d97745", background: "#4b2a1b", typography: "serif" },
-  { id: "olive-sage", name: "Olive Sage", accent: "#a3b86c", background: "#384225", typography: "sans" },
+  { id: "grey-black", name: "Grey & Black", accent: "#18181b", background: "#d4d4d8", typography: "sans" },
   { id: "saffron-gold", name: "Saffron Gold", accent: "#eab308", background: "#4a3d0c", typography: "sans" },
-  // The deeper night version of every hue above, in the same order.
+  // The deeper night version of the hues above, in the same order.
   { id: "midnight-sapphire", name: "Midnight Sapphire", accent: "#2563eb", background: "#0f2747", typography: "sans" },
   { id: "deep-pine", name: "Deep Pine", accent: "#059669", background: "#0c3527", typography: "sans" },
   { id: "night-plum", name: "Night Plum", accent: "#9333ea", background: "#2a1238", typography: "serif" },
@@ -55,13 +58,30 @@ export const PALETTES: Palette[] = [
   { id: "midnight-indigo", name: "Midnight Indigo", accent: "#4f46e5", background: "#181a44", typography: "sans" },
   { id: "deep-sea", name: "Deep Sea", accent: "#0891b2", background: "#0a2d37", typography: "sans" },
   { id: "night-orchid", name: "Night Orchid", accent: "#c026d3", background: "#33103a", typography: "serif" },
-  { id: "dark-moss", name: "Dark Moss", accent: "#65a30d", background: "#222e0a", typography: "mono" },
+  { id: "black-white", name: "Black & White", accent: "#f4f4f5", background: "#000000", typography: "sans" },
   { id: "black-cherry", name: "Black Cherry", accent: "#be123c", background: "#340c17", typography: "serif" },
   { id: "deep-graphite", name: "Deep Graphite", accent: "#64748b", background: "#171c25", typography: "sans" },
   { id: "dark-copper", name: "Dark Copper", accent: "#b45f34", background: "#2b170e", typography: "serif" },
-  { id: "deep-olive", name: "Deep Olive", accent: "#7c8f45", background: "#1f2614", typography: "sans" },
+  { id: "mist-pine", name: "Mist & Pine", accent: "#047857", background: "#e6efe9", typography: "sans" },
   { id: "dark-saffron", name: "Dark Saffron", accent: "#ca8a04", background: "#2a2207", typography: "sans" },
 ];
+
+/**
+ * Whether a `#rrggbb` colour is light enough that text on it must be dark:
+ * its WCAG relative luminance is above the point where black text has more
+ * contrast than white. A colour that does not parse is dark, the default room.
+ */
+export function isLightColour(hex: string): boolean {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!match) return false;
+  const [red, green, blue] = match.slice(1).map((part) => {
+    const channel = parseInt(part, 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  // Black and white text contrast equally at a luminance of about 0.179.
+  return luminance > 0.179;
+}
 
 export function paletteForName(name: string): Palette {
   let hash = 0;
