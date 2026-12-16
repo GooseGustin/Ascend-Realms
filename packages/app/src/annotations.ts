@@ -183,18 +183,29 @@ export class FootnoteLabelWidget extends WidgetType {
   }
 }
 
+// What starts a line before its text: indentation, quote markers, then a
+// heading, a bullet or a numbered item, with an optional checkbox. A highlight
+// wrapped around these would turn `- [ ] task` into `==- [ ] task==`, which is
+// no longer a list item.
+const LINE_PREFIX = /^[ \t]*(?:>[ \t]?)*(?:#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?/;
+
 /**
  * Highlights the selection, or removes the highlight the selection or cursor
  * is in. Whitespace at the selection's edges stays outside the markers, since
  * `== text==` would not read as a highlight. False with nothing to act on, so
  * the key falls through.
+ *
+ * A highlight cannot cross a line break, in Obsidian or here, so a selection
+ * over several lines is highlighted line by line, each after its list or
+ * heading marker. When every line in it is already highlighted, the
+ * highlights come off instead.
  */
 export function toggleHighlight(view: EditorView): boolean {
   const { state } = view;
   const range = state.selection.main;
-  const existing = findHighlights(state.doc.toString(), codeRanges(state)).find(
-    (item) => range.from >= item.from && range.to <= item.to,
-  );
+  const code = codeRanges(state);
+  const highlights = findHighlights(state.doc.toString(), code);
+  const existing = highlights.find((item) => range.from >= item.from && range.to <= item.to);
   if (existing) {
     view.dispatch({
       changes: [
@@ -207,16 +218,49 @@ export function toggleHighlight(view: EditorView): boolean {
     return true;
   }
   if (range.empty) return false;
-  const selected = state.sliceDoc(range.from, range.to);
-  const from = range.from + (selected.length - selected.trimStart().length);
-  const to = range.to - (selected.length - selected.trimEnd().length);
-  if (to <= from) return false;
+
+  // The selected text of each line, past its prefix and without edge spaces.
+  const segments: Range[] = [];
+  const first = state.doc.lineAt(range.from).number;
+  const last = state.doc.lineAt(range.to).number;
+  for (let number = first; number <= last; number++) {
+    const line = state.doc.line(number);
+    const prefix = LINE_PREFIX.exec(line.text)?.[0].length ?? 0;
+    const start = Math.max(range.from, line.from + prefix);
+    const end = Math.min(range.to, line.to);
+    if (end <= start) continue;
+    const selected = state.sliceDoc(start, end);
+    const from = start + (selected.length - selected.trimStart().length);
+    const to = end - (selected.length - selected.trimEnd().length);
+    if (to > from && !overlaps(code, from, to)) segments.push({ from, to });
+  }
+  if (segments.length === 0) return false;
+
+  const covering = (segment: Range) =>
+    highlights.find((item) => segment.from >= item.from && segment.to <= item.to);
+  const covered = segments.map(covering);
+  let changes: { from: number; to?: number; insert?: string }[];
+  if (covered.every((item) => item !== undefined)) {
+    const unique = [...new Set(covered)];
+    changes = unique.flatMap((item) => [
+      { from: item.from, to: item.from + 2 },
+      { from: item.to - 2, to: item.to },
+    ]);
+  } else {
+    // A line that only partly overlaps a highlight is left alone: nesting
+    // `==` inside `==` would break both.
+    changes = segments
+      .filter((segment) => !highlights.some((item) => segment.from < item.to && segment.to > item.from))
+      .flatMap((segment) => [
+        { from: segment.from, insert: "==" },
+        { from: segment.to, insert: "==" },
+      ]);
+  }
+  if (changes.length === 0) return false;
+  const set = state.changes(changes);
   view.dispatch({
-    changes: [
-      { from, insert: "==" },
-      { from: to, insert: "==" },
-    ],
-    selection: EditorSelection.range(from + 2, to + 2),
+    changes: set,
+    selection: EditorSelection.range(set.mapPos(range.from, 1), set.mapPos(range.to, -1)),
     userEvent: "input.format",
   });
   return true;
