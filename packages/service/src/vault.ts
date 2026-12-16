@@ -783,7 +783,10 @@ export async function createDailyNote(
 ): Promise<string> {
   const daily = path.join(vault, ...dailyNotePath(date).split("/"));
   await mkdir(path.dirname(daily), { recursive: true });
-  await writeIfMissing(daily, `# ${date}\n\n## Plan\n\n## Notes\n`);
+  // The empty checkbox under Plan is somewhere to start typing the day's list.
+  // It has no text, so the task parser skips it until something is written.
+  // Committed and carried tasks land directly under the heading, above it.
+  await writeIfMissing(daily, `# ${date}\n\n## Plan\n- [ ] \n\n## Notes\n`);
   return relativePath(vault, daily);
 }
 export interface CommitTaskOptions {

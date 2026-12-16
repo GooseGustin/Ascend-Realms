@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Task } from "@ascend/shared";
 import {
+  commitTask,
+  createDailyNote,
   createTask,
   ensureNoteIdentity,
   isDailyNotePath,
@@ -181,5 +183,24 @@ describe("listTasks", () => {
 
     expect(tasks.find((task: Task) => task.text === "Parent")?.indent).toBe(0);
     expect(tasks.find((task: Task) => task.text === "Child")?.indent).toBe(2);
+  });
+});
+
+describe("the Daily Note template", () => {
+  test("starts Plan with an empty checkbox that is not a Task", async () => {
+    await createDailyNote(vault, "2026-09-22");
+    const daily = await read("Core/Daily/2026-09-22.md");
+
+    expect(daily).toBe("# 2026-09-22\n\n## Plan\n- [ ] \n\n## Notes\n");
+    expect(parseTaskLine("- [ ] ", 4)).toBeUndefined();
+  });
+
+  test("a committed task lands under the heading, above the empty checkbox", async () => {
+    await write("Coding/Tasks.md", "- [ ] Ship it ^abc123\n");
+    await commitTask(vault, { path: "Coding/Tasks.md", blockId: "abc123" }, "2026-09-22");
+
+    expect(await read("Core/Daily/2026-09-22.md")).toBe(
+      "# 2026-09-22\n\n## Plan\n- [ ] Ship it ^abc123\n- [ ] \n\n## Notes\n",
+    );
   });
 });
