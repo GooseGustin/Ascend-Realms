@@ -65,6 +65,26 @@ describe("toggleHighlight", () => {
     expect(view.state.doc.toString()).toBe("read this part now");
   });
 
+  test("highlights a multi-line selection line by line, after each marker", () => {
+    const doc = "# Title\n- [ ] first task\n\n1. second item\nplain end";
+    const view = editor(doc, 0, doc.length);
+    expect(toggleHighlight(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(
+      "# ==Title==\n- [ ] ==first task==\n\n1. ==second item==\n==plain end==",
+    );
+    expect(view.state.selection.main.from).toBe(0);
+    expect(view.state.selection.main.to).toBe(view.state.doc.length - 2);
+
+    toggleHighlight(view);
+    expect(view.state.doc.toString()).toBe(doc);
+  });
+
+  test("a multi-line selection highlights only the selected part of its end lines", () => {
+    const view = editor("alpha beta\ngamma delta", 6, 16);
+    toggleHighlight(view);
+    expect(view.state.doc.toString()).toBe("alpha ==beta==\n==gamma== delta");
+  });
+
   test("does nothing with no selection and no highlight", () => {
     expect(toggleHighlight(editor("plain", 2))).toBe(false);
   });
