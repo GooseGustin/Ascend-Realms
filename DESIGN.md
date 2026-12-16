@@ -234,11 +234,12 @@ Daily Notes are created on demand, not pre-seeded. The first explicit open or ta
 # YYYY-MM-DD
 
 ## Plan
+- [ ] 
 
 ## Notes
 ```
 
-The date in the filename is the identity; there is no empty frontmatter block on this high-churn file. `## Plan` is where committed tasks land and `## Notes` is free scratch space. The headers are conventions, not parsed structure.
+The date in the filename is the identity; there is no empty frontmatter block on this high-churn file. `## Plan` is where committed tasks land and `## Notes` is free scratch space. The empty `- [ ] ` under Plan is a starting point for typing the day's list; a checkbox with no text is not a Task, so nothing indexes it. The headers are conventions, not parsed structure.
 
 ### Committing a task
 
