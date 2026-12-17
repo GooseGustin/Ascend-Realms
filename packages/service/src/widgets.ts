@@ -1,4 +1,5 @@
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
+import path from "node:path";
 import { WIDGET_SPANS, type WidgetEntry, type WidgetSpan } from "@ascend/shared";
 import {
   frontmatterBlockEnd,
@@ -153,6 +154,44 @@ export async function resolveRealmSource(vault: string, realm: string, source: s
   if (entry?.isDirectory()) return `${resolved.relative}/`;
   if (entry?.isFile() && !source.endsWith("/") && resolved.relative.endsWith(".md")) return resolved.relative;
   throw missing;
+}
+
+/**
+ * Every folder inside the Realm folder `realm`, as a widget `source` spells
+ * one (vault-relative, trailing `/`), sorted. Empty folders count: a Layout
+ * may point at a course folder before its first note, and the app's file
+ * list cannot show such a folder because it lists only notes. Hidden folders
+ * and links are left out, as {@link resolveRealmSource} would refuse them or
+ * follow them out of the Realm.
+ *
+ * `realm` must be one plain folder name that exists in the vault; anything
+ * else rejects with the reason, meant for the user.
+ */
+export async function listRealmFolders(vault: string, realm: string): Promise<string[]> {
+  const refused = new Error(`No Realm called "${realm}"`);
+  if (realm === "" || realm !== realm.trim() || realm.startsWith(".") || /[\\/]/.test(realm)) throw refused;
+  const resolved = await resolveVaultEntry(vault, realm, "entry").catch(() => {
+    throw refused;
+  });
+  // The guard reports the filesystem's own spelling, after links: a Realm
+  // folder that is a link to somewhere else is not listed.
+  if (resolved.relative !== realm) throw refused;
+  const root = await stat(resolved.absolute).catch(() => undefined);
+  if (!root?.isDirectory()) throw refused;
+
+  const folders: string[] = [];
+  const walk = async (absolute: string, relative: string): Promise<void> => {
+    const entries = await readdir(absolute, { withFileTypes: true });
+    for (const entry of entries) {
+      // A Dirent for a link is never a directory, so links are skipped here.
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      const child = `${relative}/${entry.name}`;
+      folders.push(`${child}/`);
+      await walk(path.join(absolute, entry.name), child);
+    }
+  };
+  await walk(resolved.absolute, realm);
+  return folders.sort();
 }
 
 /**

@@ -17,7 +17,7 @@ import { readVaultImage, saveAttachment } from "./attachments.js";
 import { withFileLock } from "./write-lock.js";
 import { carryTask, deferTask } from "./tasks.js";
 import { copyEntry, moveEntry } from "./relocate.js";
-import { resolveRealmSource } from "./widgets.js";
+import { listRealmFolders, resolveRealmSource } from "./widgets.js";
 import {
   forgetNote,
   queryBacklinks,
@@ -652,6 +652,16 @@ export async function handleRequest(request: Request, context: RequestContext): 
     if (url.pathname === "/api/realm/widgets" && request.method === "PUT") {
       const body = await readBody<{ realm?: unknown; widgets?: unknown }>(request);
       return sendJson(await setRealmWidgetsAndIndex(context, body.realm, body.widgets), {}, request, port);
+    }
+    // The Layout editor's source picker: every folder in a Realm, empty ones too.
+    if (url.pathname === "/api/realm/folders" && request.method === "GET") {
+      const realm = url.searchParams.get("realm") ?? "";
+      if (!realm) return sendError("A realm is required", 400, undefined, request, port);
+      try {
+        return sendJson({ folders: await listRealmFolders(context.vault, realm) }, {}, request, port);
+      } catch (error) {
+        return sendError(error instanceof Error ? error.message : "Invalid realm", 400, undefined, request, port);
+      }
     }
     if (url.pathname === "/api/realm" && request.method === "POST") {
       const body = await readBody<{ name: string; purpose?: string }>(request);
