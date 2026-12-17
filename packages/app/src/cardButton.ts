@@ -1,20 +1,25 @@
+import { isolateHistory } from "@codemirror/commands";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import {
   EditorSelection,
   StateEffect,
   StateField,
   type EditorState,
+  type Line,
   type TransactionSpec,
 } from "@codemirror/state";
 import { EditorView, showTooltip, type KeyBinding, type Tooltip } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import {
+  BLOCK_ID_PATTERN,
   findClozeSpans,
   nextClozeNumber,
   parseCardLine,
   REVERSIBLE_SEPARATOR,
   SEPARATOR,
 } from "@ascend/shared";
+import { codeRanges, findHighlights, findWikilinks, LINE_PREFIX, overlaps, type TextSpan } from "./markup";
+import { findMath } from "./math";
 
 /**
  * The Card button: select text, press Card (or Mod+Alt+C), and the selection
@@ -54,23 +59,52 @@ export interface TextRange {
   to: number;
 }
 
-const CODE_NODES = new Set(["FencedCode", "CodeBlock", "InlineCode"]);
-const BLOCK_CODE_NODES = new Set(["FencedCode", "CodeBlock"]);
-
 /**
  * What a new Q/A line repeats from the selection's line so it sits beside it:
- * indentation, quote markers and a bullet. Never a checkbox, which would make
- * the Card a Task too, and never a number, which would need renumbering.
+ * indentation and quote markers (group 1), then a bullet (group 2) or a number
+ * (group 3). A bullet is copied; a number becomes spaces to the item's content
+ * column, so the line continues the numbered item instead of needing a
+ * renumber. Never a checkbox, which would make the Card a Task too.
  */
-const SIBLING_PREFIX = /^[ \t]*(?:>[ \t]?)*(?:[-*+][ \t]+(?=\S))?/;
+const SIBLING_PREFIX = /^([ \t]*(?:>[ \t]?)*)(?:([-*+][ \t]+)(?=\S)|(\d{1,9}[.)][ \t]+)(?=\S))?/;
 
-/** Whether `pos` sits inside code of one of the given kinds. */
-function inCode(state: EditorState, pos: number, side: -1 | 1, kinds: Set<string>): boolean {
+/**
+ * A question that opens with Markdown structure: a heading, a quote, or a list
+ * marker. Written at the start of a line, Markdown would read it as that
+ * structure and the Card grammar would strip or refuse it.
+ */
+const STRUCTURE_START = /^(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
+
+/** A checkbox, which after a copied bullet would make the new line a Task. */
+const CHECKBOX_START = /^\[.\](?:[ \t]|$)/;
+
+/** The syntax-tree nodes at `pos` and above it, innermost first. */
+function nodeNamesAt(state: EditorState, pos: number): string[] {
   const tree = ensureSyntaxTree(state, state.doc.length, 50) ?? syntaxTree(state);
-  for (let node: SyntaxNode | null = tree.resolveInner(pos, side); node; node = node.parent) {
-    if (kinds.has(node.name)) return true;
-  }
-  return false;
+  const names: string[] = [];
+  for (let node: SyntaxNode | null = tree.resolveInner(pos, 1); node; node = node.parent) names.push(node.name);
+  return names;
+}
+
+/**
+ * Whether a line is a table row. The parser knows a table once it has its
+ * delimiter row; a line opening with `|` is treated as one too, since a row
+ * being typed has no delimiter yet and a Card would swallow the whole row.
+ */
+function isTableRow(state: EditorState, line: Line): boolean {
+  return /^[ \t]*(?:>[ \t]?)*\|/.test(line.text) || nodeNamesAt(state, line.from).includes("Table");
+}
+
+/**
+ * Whether `from`..`to` cuts through `span` rather than missing it or taking all
+ * of it. `inside` widens the allowed case to a selection wholly within the
+ * span's inner text, `inside` characters in from each end.
+ */
+function cuts(span: TextSpan, from: number, to: number, inside?: number): boolean {
+  if (to <= span.from || from >= span.to) return false;
+  if (from <= span.from && to >= span.to) return false;
+  if (inside !== undefined && from >= span.from + inside && to <= span.to - inside) return false;
+  return true;
 }
 
 /**
@@ -112,6 +146,14 @@ export function questionAnswerDefaults(selected: string): {
 }
 
 /**
+ * How a Card edit marks its transaction. Its own user event keeps it apart
+ * from the `input.type` the editor joins into one undo step, and isolating its
+ * history means typing straight after it starts a new step: one Ctrl+Z takes
+ * back the typing, the next the Card, never both at once.
+ */
+const cardEvent = { userEvent: "input.card", annotations: isolateHistory.of("full") } as const;
+
+/**
  * Wraps the selection in the next free cloze on its line, `{{cN::selection}}`,
  * or `{{cN::selection::hint}}` with a hint. Spaces at the selection's edges stay
  * outside the braces, as they do for a highlight.
@@ -121,20 +163,33 @@ export function clozeEdit(state: EditorState, range: TextRange, hint = ""): Card
   if (lastLineOf(state, range).number !== line.number) {
     return { ok: false, error: "A cloze stays on one line. Use Q/A for a longer selection." };
   }
-  const to = Math.min(range.to, line.to);
-  const selected = state.sliceDoc(range.from, to);
+  if (isTableRow(state, line)) {
+    return { ok: false, error: "A table row cannot hold a cloze: the Card would be the whole row." };
+  }
+  // A whole-line selection takes in the line's list, task, quote or heading
+  // marker, and a trailing block id. Neither is text to hide: wrapping the
+  // marker would unmake the list item (and hide a heading's `#` from the
+  // heading check), and wrapping the id would break the Card's identity.
+  const textFrom = line.from + (LINE_PREFIX.exec(line.text)?.[0].length ?? 0);
+  const blockId = BLOCK_ID_PATTERN.exec(line.text);
+  const textTo = blockId ? line.from + blockId.index : line.to;
+  const selectedFrom = Math.max(range.from, textFrom);
+  const selectedTo = Math.min(range.to, textTo);
+  const selected = selectedTo > selectedFrom ? state.sliceDoc(selectedFrom, selectedTo) : "";
   const answer = selected.trim();
   if (!answer) return { ok: false, error: "Select the words to hide." };
-  const from = range.from + (selected.length - selected.trimStart().length);
+  const from = selectedFrom + (selected.length - selected.trimStart().length);
   const end = from + answer.length;
-  if (inCode(state, from, 1, CODE_NODES) || inCode(state, end, -1, CODE_NODES)) {
-    return { ok: false, error: "Code is never a Card." };
-  }
+
+  const code = codeRanges(state);
+  if (overlaps(code, from, end)) return { ok: false, error: "Code is never a Card." };
   if (answer.includes("}}") || answer.includes(SEPARATOR)) {
     return { ok: false, error: "A cloze cannot hide text holding `}}` or `::`." };
   }
   const cleanHint = hint.trim();
   if (cleanHint.includes("}}")) return { ok: false, error: "A hint cannot hold `}}`." };
+  const markupError = cutMarkup(state, line, from, end, code);
+  if (markupError) return { ok: false, error: markupError };
   const start = from - line.from;
   const stop = end - line.from;
   if (findClozeSpans(line.text).some((span) => start < span.to && stop > span.from)) {
@@ -144,6 +199,23 @@ export function clozeEdit(state: EditorState, range: TextRange, hint = ""): Card
   const number = nextClozeNumber(line.text);
   const cloze = `{{c${number}::${answer}${cleanHint ? `${SEPARATOR}${cleanHint}` : ""}}}`;
   const written = line.text.slice(0, start) + cloze + line.text.slice(stop);
+  // The grammar must read back exactly what was entered. A `}` or `:` at the
+  // edge of the answer or hint runs into the cloze's own `}}` or `::`, so
+  // `\mathbb{R}` would come back as `\mathbb{R` with a stray brace after it.
+  const readBack = findClozeSpans(written).find((span) => span.from === start);
+  if (
+    !readBack ||
+    readBack.number !== number ||
+    readBack.to !== start + cloze.length ||
+    readBack.answer !== answer ||
+    (readBack.hint ?? "") !== cleanHint
+  ) {
+    return {
+      ok: false,
+      error:
+        "A `}` or `:` at the edge of the answer or hint would run into the cloze's own braces. Select a little more or less, or change the hint.",
+    };
+  }
   if (!parseCardLine(written).cards.some((card) => card.side === `c${number}`)) {
     return { ok: false, error: "This line cannot hold a Card. A heading never does." };
   }
@@ -152,9 +224,37 @@ export function clozeEdit(state: EditorState, range: TextRange, hint = ""): Card
     spec: {
       changes: { from, to: end, insert: cloze },
       selection: EditorSelection.cursor(from + cloze.length),
-      userEvent: "input",
+      ...cardEvent,
     },
   };
+}
+
+/**
+ * Why a cloze over `from`..`end` would break the inline markup around it, or
+ * undefined when it would not. A cloze may sit inside a highlight's text or
+ * take a whole highlight, math span or link, but never cut one in two: half a
+ * `==highlight==` stops being one, and braces inside TeX or a link target
+ * break the math or the link.
+ */
+function cutMarkup(
+  state: EditorState,
+  line: Line,
+  from: number,
+  end: number,
+  code: readonly TextSpan[],
+): string | undefined {
+  const inDoc = (span: TextSpan) => ({ from: line.from + span.from, to: line.from + span.to });
+  const lineCode = code.map((span) => ({ from: span.from - line.from, to: span.to - line.from }));
+  if (findHighlights(line.text, lineCode).some((span) => cuts(inDoc(span), from, end, 2))) {
+    return "The selection cuts through a highlight. Select inside its text, or all of it.";
+  }
+  if (findMath(state.doc.toString(), code).some((span) => cuts(span, from, end))) {
+    return "A cloze cannot go inside math. Select the whole of it, or none.";
+  }
+  if (findWikilinks(line.text, lineCode).some((span) => cuts(inDoc(span), from, end))) {
+    return "A cloze cannot go inside a link. Select the whole of it, or none.";
+  }
+  return undefined;
 }
 
 /**
@@ -172,10 +272,26 @@ export function questionAnswerEdit(
   const back = oneLine(answer);
   if (!front || !back) return { ok: false, error: "Write both a question and an answer." };
   const line = lastLineOf(state, range);
-  if (inCode(state, line.from, 1, BLOCK_CODE_NODES)) return { ok: false, error: "Code is never a Card." };
+  if (codeRanges(state).some((span) => span.block && span.from <= line.from && line.from < span.to)) {
+    return { ok: false, error: "Code is never a Card." };
+  }
+  if (isTableRow(state, line)) {
+    return { ok: false, error: "A Card cannot go inside a table. Select text outside it." };
+  }
 
+  const sibling = SIBLING_PREFIX.exec(line.text);
+  const bullet = sibling?.[2];
+  const number = sibling?.[3];
+  const prefix = (sibling?.[1] ?? "") + (bullet ?? (number ? " ".repeat(number.length) : ""));
+  if (STRUCTURE_START.test(front) || (bullet && CHECKBOX_START.test(front))) {
+    return {
+      ok: false,
+      error:
+        "The question cannot start with `#`, `>`, a list marker or a checkbox: Markdown would read it as a heading, quote, list or Task.",
+    };
+  }
   const separator = reversed ? REVERSIBLE_SEPARATOR : SEPARATOR;
-  const written = `${SIBLING_PREFIX.exec(line.text)?.[0] ?? ""}${front} ${separator} ${back}`;
+  const written = `${prefix}${front} ${separator} ${back}`;
   const cards = parseCardLine(written).cards;
   const intended =
     cards.length === (reversed ? 2 : 1) &&
@@ -189,12 +305,24 @@ export function questionAnswerEdit(
     };
   }
   const insert = `\n${written}`;
+  const changes = { from: line.to, insert };
+  // A line placed above a `---` or `===` underline joins the setext heading it
+  // makes, and a heading is never a Card. The result is parsed to be sure,
+  // since whether the underline counts depends on the list or quote around it.
+  const after = state.update({ changes }).state;
+  if (nodeNamesAt(after, line.to + 1 + prefix.length).some((name) => name.startsWith("SetextHeading"))) {
+    return {
+      ok: false,
+      error:
+        "The next line underlines this one as a heading, so a Card here would join the heading. Add a blank line after this line first.",
+    };
+  }
   return {
     ok: true,
     spec: {
-      changes: { from: line.to, insert },
+      changes,
       selection: EditorSelection.cursor(line.to + insert.length),
-      userEvent: "input",
+      ...cardEvent,
     },
   };
 }
