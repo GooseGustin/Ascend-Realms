@@ -273,9 +273,8 @@ async function realmRenames(vault: string, from: string, to: string): Promise<Re
       after = replaceFrontmatterEntry(after, "default-preset", to);
     }
     if (after === before) continue;
-    // replaceFrontmatterEntry answers in `\n`; a Realm file written with
-    // `\r\n` keeps its own line endings, so only the renamed keys change.
-    if (before.includes("\r\n")) after = after.replace(/\n/g, "\r\n");
+    // replaceFrontmatterEntry keeps the file's own line endings, so a Realm
+    // file written with `\r\n` changes only in the renamed keys.
     edits.push({ path: relative, before, after });
   }
   return edits;

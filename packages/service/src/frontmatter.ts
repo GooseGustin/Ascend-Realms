@@ -32,7 +32,7 @@ function parseScalar(raw: string): unknown {
 
   if (value.startsWith("[") && value.endsWith("]")) {
     const inner = value.slice(1, -1).trim();
-    return inner === "" ? [] : inner.split(",").map((item) => parseScalar(item));
+    return inner === "" ? [] : splitFlowItems(inner).map((item) => parseScalar(item));
   }
 
   const quoted = value.match(/^"(.*)"$|^'(.*)'$/);
@@ -41,6 +41,34 @@ function parseScalar(raw: string): unknown {
   // A trailing comment is only a comment when something separates it from the
   // value; `#project` is a tag, not the start of one.
   return value.replace(/\s+#.*$/, "").trim();
+}
+
+/**
+ * Splits the inside of a flow list at its commas, except commas inside a
+ * quoted item: `["a, b", c]` is two items, and a plain split made it three.
+ */
+function splitFlowItems(inner: string): string[] {
+  const items: string[] = [];
+  let current = "";
+  let quote: string | undefined;
+  for (const char of inner) {
+    if (quote) {
+      if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === ",") {
+      items.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  items.push(current);
+  return items;
+}
+
+function isSequenceItem(text: string): boolean {
+  return text === "-" || text.startsWith("- ");
 }
 
 function splitKey(text: string): { key: string; rest: string } | undefined {
@@ -54,7 +82,7 @@ function parseValue(lines: Line[], start: number, indent: number): [unknown, num
   const first = lines[start];
   if (!first || first.indent < indent) return [null, start];
 
-  if (first.text.startsWith("- ") || first.text === "-") {
+  if (isSequenceItem(first.text)) {
     return parseSequence(lines, start, first.indent);
   }
   return parseMapping(lines, start, first.indent);
@@ -66,8 +94,7 @@ function parseSequence(lines: Line[], start: number, indent: number): [unknown[]
 
   while (index < lines.length) {
     const line = lines[index];
-    if (!line || line.indent !== indent || !(line.text === "-" || line.text.startsWith("- ")))
-      break;
+    if (!line || line.indent !== indent || !isSequenceItem(line.text)) break;
 
     const inline = line.text === "-" ? "" : line.text.slice(2).trim();
     index += 1;
@@ -115,7 +142,7 @@ function parseMapping(
 
   while (index < lines.length) {
     const line = lines[index];
-    if (!line || line.indent !== indent || line.text.startsWith("- ")) break;
+    if (!line || line.indent !== indent || isSequenceItem(line.text)) break;
 
     const keyed = splitKey(line.text);
     if (!keyed) break;
@@ -126,7 +153,14 @@ function parseMapping(
       continue;
     }
 
-    const [value, next] = parseValue(lines, index, indent + 1);
+    // A compact list sits at its key's own indent (`tags:` then `- a`), which
+    // is how Obsidian and most YAML emitters write one. Read as a nested value
+    // it found nothing deeper, ended the map, and every key after it was lost.
+    const following = lines[index];
+    const [value, next] =
+      following && following.indent === indent && isSequenceItem(following.text)
+        ? parseSequence(lines, index, indent)
+        : parseValue(lines, index, indent + 1);
     map[keyed.key] = value;
     index = next;
   }
@@ -176,6 +210,23 @@ export function parseFrontmatter(content: string): ParsedNote {
 
   const [frontmatter] = lines.length ? parseMapping(lines, 0, lines[0]?.indent ?? 0) : [{}];
   return { frontmatter, body: all.slice(closing + 1).join("") };
+}
+
+/**
+ * A note's tags as its frontmatter gives them, in the shapes Obsidian accepts:
+ * a list, or one string separated by commas or spaces. A leading `#` is
+ * dropped, as are empties and repeats, so the list is safe to key a view by.
+ */
+export function readTags(frontmatter: Record<string, unknown>): string[] {
+  const raw = frontmatter.tags;
+  const items: unknown[] = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[,\s]+/) : [];
+  const tags: string[] = [];
+  for (const item of items) {
+    if (item === null || item === undefined || typeof item === "object") continue;
+    const tag = String(item).trim().replace(/^#+/, "");
+    if (tag && !tags.includes(tag)) tags.push(tag);
+  }
+  return tags;
 }
 
 // ------------------------------------------------------------------ writing
@@ -268,36 +319,74 @@ export function renderFrontmatterEntry(key: string, value: unknown): string[] {
   return renderEntry(key, value, 0);
 }
 
+/** A line's text without its terminator. */
+function stripEol(line: string): string {
+  return line.replace(/\r?\n$/, "");
+}
+
 /**
- * Replaces one top-level key's block in a note's frontmatter, leaving every
- * other line — other keys, comments, the body — exactly as it was. A key the
- * note does not have yet is added at the end of its frontmatter, and a note
- * without frontmatter gains some. Line endings come back as `\n`.
+ * Whether a frontmatter line starts a top-level entry: written at column
+ * zero, and neither blank nor a list item. A compact list's `- item` lines
+ * sit at column zero too, but they belong to the key above them; taking them
+ * for entries left the old items behind after a rewrite, duplicated.
+ */
+function startsTopLevel(line: string): boolean {
+  const text = stripEol(line);
+  return text.trim() !== "" && text === text.trimStart() && !isSequenceItem(text.trimEnd());
+}
+
+/**
+ * Replaces one top-level key's block in a note's frontmatter, and touches
+ * nothing else: every other key, comment, blank line and the body come back
+ * byte for byte, BOM and line endings included, so a config rewritten by the
+ * Service diffs as the one key that changed. The key's own lines take the
+ * block's line ending.
+ *
+ * A key the note does not have yet is added at the end of its frontmatter,
+ * and a note without frontmatter gains a block. An `undefined` value removes
+ * the key, and a block left with nothing in it goes too, so a note that lost
+ * its only key reads as one that never had it.
  */
 export function replaceFrontmatterEntry(content: string, key: string, value: unknown): string {
-  const normalised = content.replace(/\r\n?/g, "\n");
-  const lines = normalised.split("\n");
   const block = renderFrontmatterEntry(key, value);
-  const closing =
-    lines[0]?.trim() === DELIMITER
-      ? lines.findIndex((line, index) => index > 0 && line.trim() === DELIMITER)
-      : -1;
-  if (closing === -1) {
-    const body = normalised.replace(/^\n+/, "");
-    return [DELIMITER, ...block, DELIMITER, ""].join("\n") + (body ? `\n${body}` : "");
+  const bounds = locateFrontmatter(content);
+  if (!bounds) {
+    if (block.length === 0) return content;
+    const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const rest = content.slice(bom.length);
+    const eol = rest.includes("\r\n") ? "\r\n" : "\n";
+    const body = rest.replace(/^(?:\r?\n)+/, "");
+    return bom + [DELIMITER, ...block, DELIMITER, ""].join(eol) + (body ? eol + body : "");
   }
 
-  const isTopLevel = (line: string) => line.trim() !== "" && line === line.trimStart();
+  const { bom, lines, closing } = bounds;
+  const eol = lines[0]?.endsWith("\r\n") ? "\r\n" : "\n";
+  const rendered = block.map((line) => line + eol);
   const start = lines.findIndex(
     (line, index) =>
-      index > 0 && index < closing && isTopLevel(line) && splitKey(line.trim())?.key === key,
+      index > 0 &&
+      index < closing &&
+      startsTopLevel(line) &&
+      splitKey(stripEol(line).trim())?.key === key,
   );
+
+  let next: string[];
+  let closingAt: number;
   if (start === -1) {
-    return [...lines.slice(0, closing), ...block, ...lines.slice(closing)].join("\n");
+    if (rendered.length === 0) return content;
+    next = [...lines.slice(0, closing), ...rendered, ...lines.slice(closing)];
+    closingAt = closing + rendered.length;
+  } else {
+    let end = start + 1;
+    while (end < closing && !startsTopLevel(lines[end] ?? "")) end += 1;
+    // Blank lines between this block and the next key stay where they were.
+    while (end > start + 1 && stripEol(lines[end - 1] ?? "").trim() === "") end -= 1;
+    next = [...lines.slice(0, start), ...rendered, ...lines.slice(end)];
+    closingAt = closing - (end - start) + rendered.length;
   }
-  let end = start + 1;
-  while (end < closing && !isTopLevel(lines[end] ?? "")) end += 1;
-  // Blank lines between this block and the next key stay where they were.
-  while (end > start + 1 && (lines[end - 1] ?? "").trim() === "") end -= 1;
-  return [...lines.slice(0, start), ...block, ...lines.slice(end)].join("\n");
+
+  if (next.slice(1, closingAt).every((line) => line.trim() === "")) {
+    return bom + next.slice(closingAt + 1).join("");
+  }
+  return bom + next.join("");
 }
