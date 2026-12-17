@@ -162,13 +162,13 @@ describe("rule pushing", () => {
   test("lifts the rules when the run ends, early or on time", async () => {
     await startDeep();
     await ok("dungeon.end", { phrase: "I am choosing distraction over my goal" });
-    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: [] }, dungeon: undefined });
+    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: [], categories: [] }, dungeon: undefined });
     expect((await ok<BlockingRules>("blocking.rules")).dungeon).toBeUndefined();
 
     await startDeep(30);
     clock += 30 * MINUTE;
     await tickDungeon(dungeonContext(context));
-    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: [] }, dungeon: undefined });
+    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: [], categories: [] }, dungeon: undefined });
   });
 
   test("survive a Service restart: a resumed run is handed to reconnecting browsers unchanged", async () => {
@@ -333,7 +333,7 @@ describe("Soft Block passes", () => {
     await startDeep();
     await ok("blocking.pass", { host: "reddit.com", phrase: PHRASE }, CHROME);
     await ok("dungeon.end", { phrase: PHRASE });
-    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: [] }, dungeon: undefined });
+    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: [], categories: [] }, dungeon: undefined });
     // The pass and the early end are both Overrides.
     const last = (await ok<DungeonState>("dungeon.state")).last;
     expect(last?.overrides).toBe(2);

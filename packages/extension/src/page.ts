@@ -27,13 +27,18 @@ export interface BlockedWords {
  * The blocked page's words, from its query. The rule compiler adds
  * `list=always` for a site on the Always-Blocked List, which no Dungeon
  * opens or closes, so the page must not tell the user that ending one would
- * help.
+ * help. A category's static ruleset (issue #17) adds `category=<name>`
+ * instead of a host, since one of its rules covers a thousand hostnames.
  */
 export function blockedWords(search: string): BlockedWords {
-  if (new URLSearchParams(search).get("list") === "always") {
+  const query = new URLSearchParams(search);
+  if (query.get("list") === "always") {
+    const category = query.get("category");
     return {
       title: "Always blocked",
-      what: "is on your Always-Blocked List",
+      what: category
+        ? `is in the ${category} category of your Always-Blocked List`
+        : "is on your Always-Blocked List",
       why: "It stays closed at all times, in or out of a Dungeon, and no Preset or Realm allowlist reopens it.",
       counted: "If a Dungeon is running, this attempt is counted in its Session.",
     };

@@ -1,0 +1,13 @@
+# Hostnames the adult ruleset drops at build time (issue #17, ADR-0033).
+#
+# The upstream list is a hosts file, where an entry means that exact hostname.
+# DNR's requestDomains also matches every subdomain, so a bare platform
+# hostname here would block the whole platform. Each line is one hostname,
+# then a comment giving the reason and where it was reported upstream.
+# Only the exact hostname is dropped: a listed subdomain of it stays blocked.
+#
+# Removing a line here blocks more, and needs no other review. Adding one
+# loosens the category for every user, so it needs a reason that would
+# survive review, and an upstream report so the line can go again later.
+
+fc2.com # Blocks every FC2 service, its blogs included; a general platform (docs/stage2-adult-blocklist-research.md). Report upstream to Sinfonietta/hostfiles.

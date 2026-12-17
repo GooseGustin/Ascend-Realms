@@ -5,6 +5,7 @@ import {
   NATIVE_HOST_NAME,
   type Notice,
   parseBlockingRules,
+  rulesetFaultCode,
 } from "@ascend/shared";
 import { detectBrowser } from "./browser.js";
 import { createConnection } from "./connection.js";
@@ -134,6 +135,13 @@ const enforcer = createEnforcer({
   // has run to the end, by which point `connection` exists.
   reportFault: (detail) => connection.reportFault(DYNAMIC_RULES_FAULT, detail),
   clearFault: () => connection.clearFault(DYNAMIC_RULES_FAULT),
+  // The Always-Blocked categories (issue #17) are static rulesets declared
+  // in the manifest; only which are switched on changes.
+  getEnabledRulesets: () => chrome.declarativeNetRequest.getEnabledRulesets(),
+  updateEnabledRulesets: (enableRulesetIds, disableRulesetIds) =>
+    chrome.declarativeNetRequest.updateEnabledRulesets({ enableRulesetIds, disableRulesetIds }),
+  reportRulesetFault: (id, detail) => connection.reportFault(rulesetFaultCode(id), detail),
+  clearRulesetFault: (id) => connection.clearFault(rulesetFaultCode(id)),
 });
 
 const connection = createConnection({

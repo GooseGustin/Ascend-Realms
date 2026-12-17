@@ -1,4 +1,5 @@
 import { BLOCKING_MESSAGES, type BlockingRules, parseBlockingRules } from "@ascend/shared";
+import { bundledRulesets, rulesetChanges, wantedRulesets } from "./categories.js";
 import { closedPasses, compileRules, type DnrRule, nextChange, sameRules } from "./rules.js";
 
 /**
@@ -14,6 +15,13 @@ import { closedPasses, compileRules, type DnrRule, nextChange, sameRules } from 
  * That is what "fail closed" rests on. If the Service goes away mid-run, the
  * stored rules stay in force until the run's end time, which the compiler
  * enforces; an alarm at that time wakes the worker to clear them.
+ *
+ * The categories of the Always-Blocked List (issue #17) are static rulesets
+ * Chrome holds already, so for them the enforcer only decides which are
+ * switched on: the ones the stored `alwaysBlocked.categories` names. Like
+ * the list's sites they have no end time, so a browser with no Service keeps
+ * them on, and only the Service dropping a category, which it does 24 hours
+ * after a passphrase-authorised removal, switches one off.
  *
  * Chrome is reached only through `EnforcerDeps`, so this runs under
  * `bun test` with fakes; `background.ts` supplies the real thing.
@@ -58,6 +66,19 @@ export interface EnforcerDeps {
    */
   reportFault?: (detail: string) => void;
   clearFault?: () => void;
+  /** The ids of the static rulesets switched on now. */
+  getEnabledRulesets(): Promise<string[]>;
+  /** Switches static rulesets on and off in one update: Chrome applies it whole or not at all. */
+  updateEnabledRulesets(enable: string[], disable: string[]): Promise<void>;
+  /**
+   * Told whether each category ruleset is in force: `reportRulesetFault`
+   * with Chrome's reason when it refuses to switch one on (the static rule
+   * limit, ADR-0033), `clearRulesetFault` once it is on as it should be.
+   * `background.ts` carries these as the `ruleset:<id>` fault, which the
+   * Service records as a Protection Gap.
+   */
+  reportRulesetFault?: (id: string, detail: string) => void;
+  clearRulesetFault?: (id: string) => void;
 }
 
 /** The handle `background.ts` holds. */
@@ -95,7 +116,36 @@ export function createEnforcer(deps: EnforcerDeps): Enforcer {
 
   const report = (message: string): void => deps.onError?.(message);
 
+  // The category rulesets. A failure is reported per ruleset to switch on:
+  // Chrome refusing one is the browser not blocking a whole category. A
+  // failed switch-off is only logged, since it leaves the browser stricter
+  // than the Service asked, never looser; the next wake tries again.
+  const applyRulesets = async (store: EnforcerStore): Promise<void> => {
+    const wanted = wantedRulesets(store.rules?.alwaysBlocked.categories ?? []);
+    let enabled: string[];
+    try {
+      enabled = await deps.getEnabledRulesets();
+    } catch (caught) {
+      report(`could not read the enabled rulesets: ${caught instanceof Error ? caught.message : String(caught)}`);
+      return;
+    }
+    const { enable, disable } = rulesetChanges(wanted, enabled);
+    if (enable.length === 0 && disable.length === 0) {
+      for (const id of bundledRulesets()) deps.clearRulesetFault?.(id);
+      return;
+    }
+    try {
+      await deps.updateEnabledRulesets(enable, disable);
+      for (const id of bundledRulesets()) deps.clearRulesetFault?.(id);
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught);
+      report(`could not switch category rulesets: ${message}`);
+      for (const id of enable) deps.reportRulesetFault?.(id, message);
+    }
+  };
+
   const apply = async (store: EnforcerStore): Promise<void> => {
+    await applyRulesets(store);
     const now = deps.now();
     const desired = compileRules(store.rules, now);
     deps.scheduleExpiry(nextChange(store.rules, now));

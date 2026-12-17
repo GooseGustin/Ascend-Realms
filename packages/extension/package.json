@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "bun run build.ts",
+    "update-adult-list": "bun run scripts/update-adult-list.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },

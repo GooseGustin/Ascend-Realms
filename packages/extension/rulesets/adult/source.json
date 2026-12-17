@@ -1,0 +1,13 @@
+{
+  "category": "adult",
+  "name": "StevenBlack/hosts, porn-only",
+  "homepage": "https://github.com/StevenBlack/hosts",
+  "tag": "3.16.137",
+  "released": "2026-12-13",
+  "url": "https://raw.githubusercontent.com/StevenBlack/hosts/3.16.137/alternates/porn-only/hosts",
+  "license": "MIT (aggregate); upstream sources MIT or CC BY 4.0, see THIRD_PARTY_NOTICES.md",
+  "sha256": "87111b33d4bb86f4d61914ad79436d46ddff52840db455aad1c16afe10a96fe7",
+  "hostnames": 76838,
+  "rulesetHostnames": 47738,
+  "rules": 96
+}

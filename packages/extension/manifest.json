@@ -11,6 +11,9 @@
   },
   "icons": { "128": "icon-128.png" },
   "permissions": ["nativeMessaging", "alarms", "notifications", "storage", "declarativeNetRequest"],
+  "declarative_net_request": {
+    "rule_resources": [{ "id": "adult", "enabled": false, "path": "rulesets/adult.json" }]
+  },
   "host_permissions": ["<all_urls>"],
   "web_accessible_resources": [
     {

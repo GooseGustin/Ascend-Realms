@@ -33,7 +33,7 @@ function blocking(
   always: string[] = [],
 ): BlockingRules {
   return {
-    alwaysBlocked: { sites: always },
+    alwaysBlocked: { sites: always, categories: [] },
     dungeon: {
       runId: "run-1",
       endsAt,
@@ -122,7 +122,7 @@ describe("compileRules", () => {
 
   test("is empty with no Dungeon, and with nothing to block", () => {
     expect(compileRules(undefined, NOW)).toEqual([]);
-    expect(compileRules({ alwaysBlocked: { sites: [] }, dungeon: undefined }, NOW)).toEqual([]);
+    expect(compileRules({ alwaysBlocked: { sites: [], categories: [] }, dungeon: undefined }, NOW)).toEqual([]);
     expect(compileRules(blocking({ allowlist: ["github.com"] }), NOW)).toEqual([]);
   });
 
@@ -246,7 +246,7 @@ describe("Soft Blocks and their passes", () => {
 });
 
 describe("the Always-Blocked List", () => {
-  const listOnly = (sites: string[]): BlockingRules => ({ alwaysBlocked: { sites }, dungeon: undefined });
+  const listOnly = (sites: string[]): BlockingRules => ({ alwaysBlocked: { sites, categories: [] }, dungeon: undefined });
 
   test("blocks its sites with no Dungeon running, naming the list on the blocked page", () => {
     const rules = compileRules(listOnly(["reddit.com"]), NOW);

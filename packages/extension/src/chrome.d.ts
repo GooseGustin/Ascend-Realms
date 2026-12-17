@@ -87,6 +87,10 @@ declare namespace chrome {
     type Rule = import("./rules.js").DnrRule;
     function getDynamicRules(): Promise<Rule[]>;
     function updateDynamicRules(options: { removeRuleIds?: number[]; addRules?: Rule[] }): Promise<void>;
+    /** The ids of the static rulesets from `manifest.json` that are switched on. */
+    function getEnabledRulesets(): Promise<string[]>;
+    /** Rejects, changing nothing, when switching one on would pass a static rule limit. */
+    function updateEnabledRulesets(options: { enableRulesetIds?: string[]; disableRulesetIds?: string[] }): Promise<void>;
   }
 }
 

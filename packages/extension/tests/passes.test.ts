@@ -12,7 +12,7 @@ const ENDS = NOW + 30 * 60_000;
 
 function rules(passes: SoftPass[] = [], needsPhrase = true): BlockingRules {
   return {
-    alwaysBlocked: { sites: ["listed.com"] },
+    alwaysBlocked: { sites: ["listed.com"], categories: [] },
     dungeon: {
       runId: "run-1",
       endsAt: ENDS,
@@ -47,7 +47,7 @@ describe("challengeFor", () => {
 
   test("never offers a form for a Soft Block added to the Always-Blocked List after the run began", () => {
     const later = rules();
-    later.alwaysBlocked = { sites: ["reddit.com"] };
+    later.alwaysBlocked = { sites: ["reddit.com"], categories: [] };
     expect(challengeFor(later, "reddit.com", NOW).kind).toBe("open");
   });
 

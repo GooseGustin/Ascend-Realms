@@ -31,7 +31,7 @@ clean. If the numbers below disagree with the repo, the repo is right — ask fo
 > any site the file adds (`service/src/always-blocked.ts`, `refreshAlwaysBlocked` in
 > `blocking.ts`). A line deleted from the file stays enforced; there is no removal yet (#16).
 > The list rides `blocking.rules` as `alwaysBlocked.sites`, with no end time, and compiles at
-> priority 300 with or without a run. `categories:` is kept in the file but not enforced yet (#17).
+> priority 300 with or without a run. Categories followed in #17 (below).
 >
 > **Lock Passphrase and Pending Removals (#16).** Removing a site is `blocklist.remove { site,
 > passphrase }` (`POST /api/blocklist/remove`): the passphrase is checked, the line leaves the
@@ -43,7 +43,21 @@ clean. If the numbers below disagree with the repo, the repo is right — ask fo
 > an argon2id hash in the OS credential store via `Bun.secrets` (`service/src/credentials.ts`,
 > `CredentialStore`; tests use `memoryCredentialStore`). It cannot be changed while set;
 > `passphrase.recover` starts a 7-day wait, after which the hash is cleared. Loosening commands
-> are refused to the extension. A category removal (#17) reuses `pending_removals.kind`.
+> are refused to the extension.
+>
+> **Always-Blocked categories (#17).** `categories:` in `Core/Blocklist.md` is enforced like
+> `sites:`. An entry is a `(kind, entry)` pair end to end: `always_blocked` and
+> `pending_removals` already had `kind`, so there is no schema change, and every `blocklist.*`
+> command takes `{ site }` or `{ category }`. Only `ALWAYS_BLOCKED_CATEGORIES` (`adult`) is
+> accepted; another name is refused (`invalid_category`) or, typed into the file, ignored. The
+> Service sends names only, as `alwaysBlocked.categories`; it never sees their hostnames. The
+> extension ships each category as a static DNR ruleset, declared disabled in `manifest.json`
+> and switched on by the enforcer while the category is enforced (`extension/src/categories.ts`).
+> The `adult` list is a pinned StevenBlack/hosts snapshot vendored in
+> `extension/rulesets/adult/` (`hosts`, `exclude.txt`, `source.json`, ADR-0033). `build.ts`
+> compiles it with no network and fails if the snapshot's hash differs from `source.json`;
+> `bun run --cwd packages/extension update-adult-list <tag>` is the only fetch.
+> `THIRD_PARTY_NOTICES.md` carries the attribution and is copied into `dist/`.
 
 ---
 

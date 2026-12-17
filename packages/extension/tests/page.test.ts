@@ -33,3 +33,14 @@ describe("the blocked page", () => {
     expect(words.why).not.toContain("ending the Dungeon early");
   });
 });
+
+describe("the blocked page, for a category (issue #17)", () => {
+  test("names the category rather than a host, which a packed rule cannot know", () => {
+    const search = "?list=always&category=adult";
+    expect(blockedHost(search)).toBeUndefined();
+    const words = blockedWords(search);
+    expect(words.title).toBe("Always blocked");
+    expect(words.what).toBe("is in the adult category of your Always-Blocked List");
+    expect(words.why).toContain("at all times");
+  });
+});

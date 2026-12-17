@@ -6,12 +6,13 @@ import {
   blockingRulesFor,
 } from "@ascend/shared";
 import {
-  addAlwaysBlockedSite,
+  addAlwaysBlocked,
   alwaysBlockedList,
   applyDueRemovals,
   cancelPendingRemoval,
+  enforcedCategories,
   enforcedSites,
-  removeAlwaysBlockedSite,
+  removeAlwaysBlocked,
   syncAlwaysBlocked,
 } from "./always-blocked.js";
 import { type DungeonContext, dungeonState, passSoftBlock, recordBlockedAttempts } from "./dungeon.js";
@@ -42,6 +43,10 @@ import { finishRecovery, setPassphrase, startRecovery } from "./passphrase.js";
  * Loosening that list (issue #16) is slow on purpose: a removal needs the
  * Lock Passphrase and becomes a Pending Removal, which `tickAlwaysBlocked`
  * applies on the Service clock 24 hours later. Only then do the rules change.
+ *
+ * Categories (issue #17) ride the same rules as `alwaysBlocked.categories`.
+ * The Service never sees their hostnames: each name switches on a static
+ * ruleset bundled in the extension.
  */
 
 /** The socket commands this module answers. */
@@ -71,7 +76,11 @@ export interface BlockingCaller {
 
 /** The rules every browser should be enforcing right now. */
 export function currentBlockingRules(context: DungeonContext): BlockingRules {
-  return blockingRulesFor(dungeonState(context).run, enforcedSites(context.database));
+  return blockingRulesFor(
+    dungeonState(context).run,
+    enforcedSites(context.database),
+    enforcedCategories(context.database),
+  );
 }
 
 function announceRules(context: DungeonContext): void {
@@ -92,16 +101,19 @@ export function refreshAlwaysBlocked(context: DungeonContext): string[] {
   return added;
 }
 
-/** Adds a site to the Always-Blocked List and, if it was not blocked already, tells every browser. */
-async function addSite(context: DungeonContext, site: unknown): Promise<AlwaysBlockedList> {
-  const added = await addAlwaysBlockedSite(context, site);
+/**
+ * Adds a site or category to the Always-Blocked List and, if it was not
+ * blocked already, tells every browser.
+ */
+async function addEntry(context: DungeonContext, payload: Payload): Promise<AlwaysBlockedList> {
+  const added = await addAlwaysBlocked(context, payload);
   if (added.length > 0) announceRules(context);
   return alwaysBlockedList(context);
 }
 
 /** What one beat of the Service clock changed on the Always-Blocked List. */
 export interface AlwaysBlockedTick {
-  /** Sites whose Pending Removal came due and are no longer blocked. */
+  /** Sites and categories whose Pending Removal came due and are no longer blocked. */
   removed: string[];
   /** Whether a recovery's 7 days passed and the Lock Passphrase was cleared. */
   recovered: boolean;
@@ -162,13 +174,13 @@ export async function runBlockingCommand(
     case ALWAYS_BLOCKED_MESSAGES.list:
       return alwaysBlockedList(context);
     case ALWAYS_BLOCKED_MESSAGES.add:
-      return addSite(context, payload.site);
+      return addEntry(context, payload);
     case ALWAYS_BLOCKED_MESSAGES.remove:
       requireApp(caller, "removes from the Always-Blocked List");
-      await removeAlwaysBlockedSite(context, payload.site, payload.passphrase);
+      await removeAlwaysBlocked(context, payload);
       return alwaysBlockedList(context);
     case ALWAYS_BLOCKED_MESSAGES.cancel:
-      await cancelPendingRemoval(context, payload.site);
+      await cancelPendingRemoval(context, payload);
       return alwaysBlockedList(context);
     case ALWAYS_BLOCKED_MESSAGES.setPassphrase:
       requireApp(caller, "sets the Lock Passphrase");

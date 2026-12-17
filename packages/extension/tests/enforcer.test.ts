@@ -19,7 +19,7 @@ function rulesFor(
   passes: SoftPass[] = [],
 ): BlockingRules {
   return {
-    alwaysBlocked: { sites: [] },
+    alwaysBlocked: { sites: [], categories: [] },
     dungeon: {
       runId,
       endsAt,
@@ -38,7 +38,12 @@ function fakeBrowser() {
   let now = NOW;
   let online = false;
   let refuseRules: string | undefined;
-  let serviceRules: BlockingRules = { alwaysBlocked: { sites: [] }, dungeon: undefined };
+  /** The static rulesets switched on; Chrome keeps these across worker wakes too. */
+  let enabledRulesets: string[] = [];
+  let refuseRulesets: string | undefined;
+  const rulesetFaults = new Map<string, string>();
+  let rulesetUpdates = 0;
+  let serviceRules: BlockingRules = { alwaysBlocked: { sites: [], categories: [] }, dungeon: undefined };
   const requests: Array<{ type: string; payload: Record<string, unknown> }> = [];
   const expiries: Array<number | undefined> = [];
   const errors: string[] = [];
@@ -78,6 +83,14 @@ function fakeBrowser() {
         faultsRaised.length = 0;
       },
       passesClosed: (hosts) => closed.push(hosts),
+      getEnabledRulesets: async () => [...enabledRulesets],
+      updateEnabledRulesets: async (enable, disable) => {
+        if (refuseRulesets) throw new Error(refuseRulesets);
+        rulesetUpdates += 1;
+        enabledRulesets = enabledRulesets.filter((id) => !disable.includes(id)).concat(enable);
+      },
+      reportRulesetFault: (id, detail) => rulesetFaults.set(id, detail),
+      clearRulesetFault: (id) => rulesetFaults.delete(id),
     });
 
   return {
@@ -103,6 +116,15 @@ function fakeBrowser() {
     refuse: (message: string | undefined) => {
       refuseRules = message;
     },
+    enabledRulesets: () => [...enabledRulesets].sort(),
+    setEnabledRulesets: (ids: string[]) => {
+      enabledRulesets = [...ids];
+    },
+    refuseRulesets: (message: string | undefined) => {
+      refuseRulesets = message;
+    },
+    rulesetFaults: () => Object.fromEntries(rulesetFaults),
+    rulesetUpdates: () => rulesetUpdates,
     liveRuns,
   };
 }
@@ -122,7 +144,7 @@ describe("the enforcer", () => {
     const browser = fakeBrowser();
     const enforcer = browser.wake();
     await enforcer.receive(rulesFor("run-1", ["facebook.com"]));
-    await enforcer.receive({ alwaysBlocked: { sites: [] }, dungeon: undefined });
+    await enforcer.receive({ alwaysBlocked: { sites: [], categories: [] }, dungeon: undefined });
     expect(browser.dynamic()).toEqual([]);
     expect(browser.expiries.at(-1)).toBeUndefined();
   });
@@ -148,7 +170,7 @@ describe("the enforcer", () => {
     const browser = fakeBrowser();
     await browser.wake().receive(rulesFor("run-1", ["youtube.com"]));
     browser.setOnline(true);
-    browser.setServiceRules({ alwaysBlocked: { sites: [] }, dungeon: undefined });
+    browser.setServiceRules({ alwaysBlocked: { sites: [], categories: [] }, dungeon: undefined });
     await browser.wake().connected();
     expect(browser.dynamic()).toEqual([]);
   });
@@ -168,7 +190,7 @@ describe("the enforcer", () => {
 
   test("keeps the Always-Blocked List with no Service and no end time, through the run's end", async () => {
     const browser = fakeBrowser();
-    await browser.wake().receive({ ...rulesFor("run-1", ["facebook.com"]), alwaysBlocked: { sites: ["reddit.com"] } });
+    await browser.wake().receive({ ...rulesFor("run-1", ["facebook.com"]), alwaysBlocked: { sites: ["reddit.com"], categories: [] } });
     expect(blockedHosts(browser.dynamic())).toEqual(["facebook.com", "reddit.com"]);
     // The Service is gone; the run's end-time alarm wakes the worker.
     browser.setNow(ENDS + 1_000);
@@ -184,7 +206,7 @@ describe("the enforcer", () => {
   test("a message with a malformed Always-Blocked List is ignored, never read as an empty one", async () => {
     const browser = fakeBrowser();
     const enforcer = browser.wake();
-    await enforcer.receive({ alwaysBlocked: { sites: ["reddit.com"] }, dungeon: undefined });
+    await enforcer.receive({ alwaysBlocked: { sites: ["reddit.com"], categories: [] }, dungeon: undefined });
     await enforcer.receive({ alwaysBlocked: { sites: "everything" }, dungeon: undefined });
     expect(blockedHosts(browser.dynamic())).toEqual(["reddit.com"]);
   });
@@ -316,8 +338,88 @@ describe("Soft Block passes", () => {
   test("ending with the run reloads nothing: the site is simply open", async () => {
     const browser = fakeBrowser();
     await browser.wake().receive(passed());
-    await browser.wake().receive({ alwaysBlocked: { sites: [] }, dungeon: undefined });
+    await browser.wake().receive({ alwaysBlocked: { sites: [], categories: [] }, dungeon: undefined });
     expect(browser.dynamic()).toEqual([]);
     expect(browser.closed).toEqual([]);
+  });
+});
+
+describe("Always-Blocked categories (issue #17)", () => {
+  const withCategories = (categories: string[], sites: string[] = []): BlockingRules => ({
+    alwaysBlocked: { sites, categories },
+    dungeon: undefined,
+  });
+
+  test("switches a category's ruleset on when the Service enforces it, and adds no dynamic rules for it", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(withCategories(["adult"]));
+    expect(browser.enabledRulesets()).toEqual(["adult"]);
+    expect(browser.dynamic()).toEqual([]);
+  });
+
+  test("keeps it on through wakes, the end of a run and a Service that went away", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive({ ...rulesFor("run-1", ["facebook.com"]), alwaysBlocked: { sites: [], categories: ["adult"] } });
+    browser.setNow(ENDS + 365 * 24 * 60 * 60_000);
+    await browser.wake().reconcile();
+    expect(browser.enabledRulesets()).toEqual(["adult"]);
+  });
+
+  test("switches it back on if the browser lost it, as after an extension update", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(withCategories(["adult"]));
+    browser.setEnabledRulesets([]);
+    await browser.wake().reconcile();
+    expect(browser.enabledRulesets()).toEqual(["adult"]);
+  });
+
+  test("switches it off only once the Service stops enforcing it", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(withCategories(["adult"]));
+    await browser.wake().receive(withCategories([], ["reddit.com"]));
+    expect(browser.enabledRulesets()).toEqual([]);
+  });
+
+  test("a message with malformed categories is ignored, never read as none", async () => {
+    const browser = fakeBrowser();
+    const enforcer = browser.wake();
+    await enforcer.receive(withCategories(["adult"]));
+    await enforcer.receive({ alwaysBlocked: { sites: [], categories: "none" }, dungeon: undefined });
+    expect(browser.enabledRulesets()).toEqual(["adult"]);
+  });
+
+  test("rules from before categories existed leave the rulesets off", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive({ alwaysBlocked: { sites: ["reddit.com"] }, dungeon: undefined });
+    expect(browser.enabledRulesets()).toEqual([]);
+    expect(blockedHosts(browser.dynamic())).toEqual(["reddit.com"]);
+  });
+
+  test("a category this build has no ruleset for is skipped, not an error", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(withCategories(["gambling", "adult"]));
+    expect(browser.enabledRulesets()).toEqual(["adult"]);
+  });
+
+  test("does not touch the rulesets when they are already right", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive(withCategories(["adult"]));
+    const before = browser.rulesetUpdates();
+    await browser.wake().reconcile();
+    expect(browser.rulesetUpdates()).toBe(before);
+  });
+
+  test("reports a ruleset Chrome refuses as its fault, and clears it once it is on", async () => {
+    const browser = fakeBrowser();
+    browser.refuseRulesets("The number of enabled static rules exceeds the limit");
+    await browser.wake().receive(withCategories(["adult"], ["reddit.com"]));
+    expect(browser.rulesetFaults()).toEqual({ adult: "The number of enabled static rules exceeds the limit" });
+    // The sites are still enforced: a refused ruleset costs the category, not the list.
+    expect(blockedHosts(browser.dynamic())).toEqual(["reddit.com"]);
+
+    browser.refuseRulesets(undefined);
+    await browser.wake().reconcile();
+    expect(browser.enabledRulesets()).toEqual(["adult"]);
+    expect(browser.rulesetFaults()).toEqual({});
   });
 });

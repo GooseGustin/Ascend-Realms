@@ -49,15 +49,23 @@ export const BLOCKLIST_PATH = "Core/Blocklist.md";
 export const ALWAYS_BLOCKED_MESSAGES = {
   /** Command: the list as the Service enforces it. */
   list: "blocklist.list",
-  /** Command: `{ site }` added to `Core/Blocklist.md` and enforced at once. */
+  /**
+   * Command: `{ site }` or `{ category }` added to `Core/Blocklist.md` and
+   * enforced at once. A category must be one of `ALWAYS_BLOCKED_CATEGORIES`
+   * (issue #17); anything else is refused with `invalid_category`.
+   */
   add: "blocklist.add",
   /**
-   * Command: `{ site, passphrase }`. Takes the site out of `Core/Blocklist.md`
-   * and queues its Pending Removal, or authorises one a hand edit started.
+   * Command: `{ site, passphrase }` or `{ category, passphrase }`. Takes the
+   * entry out of `Core/Blocklist.md` and queues its Pending Removal, or
+   * authorises one a hand edit started.
    * Errors: `lock_not_set`, `wrong_passphrase`, `not_blocked`.
    */
   remove: "blocklist.remove",
-  /** Command: `{ site }`. Drops the Pending Removal and writes the site back to the file. */
+  /**
+   * Command: `{ site }` or `{ category }`. Drops the Pending Removal and
+   * writes the entry back to the file.
+   */
   cancel: "blocklist.cancel",
   /**
    * Command: `{ passphrase, holder }`. Sets the Lock Passphrase; refused with
@@ -68,6 +76,31 @@ export const ALWAYS_BLOCKED_MESSAGES = {
   /** Command: starts the 7-day wait that clears a forgotten Lock Passphrase. */
   recoverPassphrase: "passphrase.recover",
 } as const;
+
+/**
+ * The categories the Always-Blocked List can block, each backed by a static
+ * ruleset the extension bundles (issue #17). `adult` is compiled from
+ * StevenBlack's porn-only hosts file (ADR-0033). A name in `categories:` that
+ * is not here is ignored, because nothing could enforce it.
+ */
+export const ALWAYS_BLOCKED_CATEGORIES = ["adult"] as const;
+
+/** One of `ALWAYS_BLOCKED_CATEGORIES`. */
+export type AlwaysBlockedCategory = (typeof ALWAYS_BLOCKED_CATEGORIES)[number];
+
+/** Whether a string names a category the extension can enforce. */
+export function isAlwaysBlockedCategory(value: string): value is AlwaysBlockedCategory {
+  return (ALWAYS_BLOCKED_CATEGORIES as readonly string[]).includes(value);
+}
+
+/** What an Always-Blocked entry is: a hostname, or a bundled category. */
+export type AlwaysBlockedKind = "site" | "category";
+
+/**
+ * Which entry a `blocklist.add`, `remove` or `cancel` names, as its payload
+ * carries it: a site or a category, never both.
+ */
+export type AlwaysBlockedTarget = { site: string } | { category: string };
 
 /** How long a Pending Removal waits once the Lock Passphrase authorises it (ADR-0032). */
 export const PENDING_REMOVAL_MS = 24 * 60 * 60 * 1000;
@@ -85,14 +118,14 @@ export const PASSPHRASE_MIN_LENGTH = 8;
 export type PassphraseHolder = "self" | "trusted";
 
 /**
- * A site taken off the Always-Blocked List that is still enforced. A removal
+ * A site or category taken off the Always-Blocked List that is still
+ * enforced. A removal
  * asked for in Focus settings is authorised when it is queued; one a hand
  * edit to `Core/Blocklist.md` started waits for the Lock Passphrase, and its
  * 24 hours start only once that is entered.
  */
 export interface PendingRemoval {
-  /** `site` only for now; bundled categories (ADR-0033) will add `category`. */
-  kind: "site";
+  kind: AlwaysBlockedKind;
   entry: string;
   /** When the removal was asked for, or first seen missing from the file. Epoch ms. */
   requestedAt: number;
@@ -114,21 +147,26 @@ export interface PassphraseStatus {
  * enforced, not whatever `Core/Blocklist.md` says now: a line deleted from
  * the file is still here until its removal is allowed (ADR-0032).
  *
- * Categories (ADR-0033) are not carried yet. They will join as their own
- * field, which enables a static ruleset, so the extension never mistakes a
- * category name for a hostname.
+ * Categories (issue #17, ADR-0033) are their own field, so the extension
+ * never mistakes a category name for a hostname: each one enables a static
+ * ruleset the extension bundles, rather than becoming dynamic rules.
  */
 export interface AlwaysBlockedRules {
   sites: string[];
+  /** Enforced categories, sorted, Pending Removals included. */
+  categories: string[];
 }
 
 /** What the Focus settings page shows of the Always-Blocked List. */
 export interface AlwaysBlockedList {
   /** Every site the Service enforces, sorted, Pending Removals included. */
   sites: string[];
+  /** Every category the Service enforces, sorted, Pending Removals included. */
+  categories: string[];
   /**
-   * Enforced sites on their way off the list, sorted by entry. Every
-   * enforced site missing from `Core/Blocklist.md` is one, so the page shows
+   * Enforced sites and categories on their way off the list, sorted by kind
+   * then entry. Every enforced entry missing from `Core/Blocklist.md` is
+   * one, so the page shows
    * where the file and the enforced list differ rather than hiding it.
    */
   pending: PendingRemoval[];
@@ -195,7 +233,7 @@ export interface BlockingRules {
 }
 
 /**
- * The rules in force: the Always-Blocked List's sites, and the run's. A
+ * The rules in force: the Always-Blocked List's sites and categories, and the run's. A
  * Preset-less run carries empty lists, so it blocks nothing per run, but it
  * is still sent: the run's end time is what the extension counts blocked
  * attempts against.
@@ -203,9 +241,10 @@ export interface BlockingRules {
 export function blockingRulesFor(
   run: DungeonRun | undefined,
   alwaysBlocked: readonly string[] = [],
+  categories: readonly string[] = [],
 ): BlockingRules {
   return {
-    alwaysBlocked: { sites: [...alwaysBlocked] },
+    alwaysBlocked: { sites: [...alwaysBlocked], categories: [...categories] },
     dungeon: run
       ? {
           runId: run.id,
@@ -253,16 +292,21 @@ function passArray(value: unknown): SoftPass[] {
  * missing pass list reads as no passes, which is the closed side; a missing
  * Always-Blocked List reads as empty, since a browser that stored none was
  * never sent one. A list that is present but malformed refuses the whole
- * message, so a bad payload never shrinks the list in force.
+ * message, so a bad payload never shrinks the list in force. Categories
+ * (issue #17) are read the same way: missing reads as none, malformed
+ * refuses.
  */
 export function parseBlockingRules(value: unknown): BlockingRules | undefined {
   if (!isRecord(value)) return undefined;
-  let alwaysBlocked: AlwaysBlockedRules = { sites: [] };
+  let alwaysBlocked: AlwaysBlockedRules = { sites: [], categories: [] };
   if (value.alwaysBlocked !== undefined) {
     if (!isRecord(value.alwaysBlocked)) return undefined;
     const sites = hostArray(value.alwaysBlocked.sites);
     if (!sites) return undefined;
-    alwaysBlocked = { sites };
+    const categories =
+      value.alwaysBlocked.categories === undefined ? [] : hostArray(value.alwaysBlocked.categories);
+    if (!categories) return undefined;
+    alwaysBlocked = { sites, categories };
   }
   const dungeon = value.dungeon;
   if (dungeon === undefined || dungeon === null) return { alwaysBlocked, dungeon: undefined };

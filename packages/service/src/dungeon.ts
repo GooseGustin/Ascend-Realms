@@ -19,7 +19,7 @@ import {
   PASS_MINUTES,
   resolveEffectiveRules,
 } from "@ascend/shared";
-import { enforcedSites } from "./always-blocked.js";
+import { enforcedCategories, enforcedSites } from "./always-blocked.js";
 import type { CredentialStore } from "./credentials.js";
 import { queryRealms, reindexNote } from "./indexer.js";
 import { type OperationContext, OperationError } from "./operations.js";
@@ -207,7 +207,7 @@ export function dungeonOverview(context: DungeonContext): DungeonOverview {
 
 /** The rules to push for a run: its own, and the Always-Blocked List's, which have no end time. */
 function rulesFor(context: DungeonContext, run: DungeonRun | undefined) {
-  return blockingRulesFor(run, enforcedSites(context.database));
+  return blockingRulesFor(run, enforcedSites(context.database), enforcedCategories(context.database));
 }
 
 /**

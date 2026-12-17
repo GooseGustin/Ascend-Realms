@@ -1,7 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ShieldBan } from "lucide-react";
 import {
+  ALWAYS_BLOCKED_CATEGORIES,
+  type AlwaysBlockedCategory,
+  type AlwaysBlockedKind,
   type AlwaysBlockedList,
+  type AlwaysBlockedTarget,
   PASSPHRASE_MIN_LENGTH,
   type PassphraseHolder,
   type PendingRemoval,
@@ -11,9 +15,14 @@ import { AddSite, inputClass } from "./AddSite";
 import { formatDuration } from "./ProtectionGaps";
 
 /**
- * The Always-Blocked section of Focus settings (issues #15 and #16,
- * ADR-0032): the sites blocked at all times, in or out of a Dungeon, which no
- * Preset or Realm allowlist reopens.
+ * The Always-Blocked section of Focus settings (issues #15, #16 and #17,
+ * ADR-0032): the sites and categories blocked at all times, in or out of a
+ * Dungeon, which no Preset or Realm allowlist reopens.
+ *
+ * Categories are listed beside the sites, every bundled one shown whether or
+ * not it is on, so the user can see what is available. A category follows
+ * exactly the site rules: switching one on asks to confirm and applies at
+ * once; switching it off is a Pending Removal like a site's.
  *
  * The list shown is the one the Service enforces, not the file. Adding
  * writes the file and applies at once. Removing needs the Lock Passphrase and
@@ -21,7 +30,7 @@ import { formatDuration } from "./ProtectionGaps";
  * it lands 24 hours later. A line deleted from `Core/Blocklist.md` by hand
  * shows up the same way, awaiting the passphrase.
  *
- * The passphrase is asked for when the first site is added, so it exists
+ * The passphrase is asked for when the first entry is added, so it exists
  * before any removal needs it, and can be set by the user or by a trusted
  * person. A forgotten one is recovered by a 7-day wait started here. Every
  * question is asked inline, never through a browser dialog.
@@ -30,9 +39,9 @@ import { formatDuration } from "./ProtectionGaps";
 /** The slice of the client this section uses; a seam for tests. */
 export interface AlwaysBlockedClient {
   list: () => Promise<AlwaysBlockedList>;
-  add: (site: string) => Promise<AlwaysBlockedList>;
-  remove: (site: string, passphrase: string) => Promise<AlwaysBlockedList>;
-  cancel: (site: string) => Promise<AlwaysBlockedList>;
+  add: (target: AlwaysBlockedTarget) => Promise<AlwaysBlockedList>;
+  remove: (target: AlwaysBlockedTarget, passphrase: string) => Promise<AlwaysBlockedList>;
+  cancel: (target: AlwaysBlockedTarget) => Promise<AlwaysBlockedList>;
   setPassphrase: (passphrase: string, holder: PassphraseHolder) => Promise<AlwaysBlockedList>;
   recoverPassphrase: () => Promise<AlwaysBlockedList>;
 }
@@ -55,10 +64,37 @@ export function formatWait(ms: number): string {
   return hours ? `${days} d ${hours} h` : `${days} d`;
 }
 
+/** One entry of the list, as the section handles it: a site or a category. */
+interface Entry {
+  kind: AlwaysBlockedKind;
+  entry: string;
+}
+
+/** The payload that names an entry to the Service. */
+function targetOf(target: Entry): AlwaysBlockedTarget {
+  return target.kind === "site" ? { site: target.entry } : { category: target.entry };
+}
+
+/** A key that keeps a site and a category of the same spelling apart. */
+function keyOf(target: Entry): string {
+  return `${target.kind}:${target.entry}`;
+}
+
+/** The entry as labels name it: `reddit.com`, or `the adult category`. */
+function nameOf(target: Entry): string {
+  return target.kind === "site" ? target.entry : `the ${target.entry} category`;
+}
+
+/** What each bundled category blocks, in a line (ADR-0033). */
+const CATEGORY_DESCRIPTIONS: Readonly<Record<AlwaysBlockedCategory, string>> = {
+  adult:
+    "adult content: tens of thousands of sites from a list bundled in the extension (StevenBlack/hosts), updated with each release.",
+};
+
 /** What the section is asking right now, if anything; one question at a time. */
 type Asking =
-  | { kind: "add"; site: string }
-  | { kind: "remove"; site: string }
+  | { kind: "add"; target: Entry }
+  | { kind: "remove"; target: Entry }
   | { kind: "setup" }
   | { kind: "recover" };
 
@@ -119,7 +155,7 @@ function PassphraseSetup({
       <p className="text-[11px] text-[var(--ink-dim)] leading-relaxed">
         {holder === "trusted"
           ? "Hand the keyboard to the person you trust. They type the passphrase twice and keep it; you never see it."
-          : "Choose something you will not type on impulse. Removing a site will need it, then 24 hours."}
+          : "Choose something you will not type on impulse. Removing a site or category will need it, then 24 hours."}
       </p>
       <input
         type="password"
@@ -154,15 +190,15 @@ function PassphraseSetup({
   );
 }
 
-/** Asking for the Lock Passphrase to remove one site. */
-function RemoveSite({
-  site,
+/** Asking for the Lock Passphrase to remove one site or category. */
+function RemoveEntry({
+  target,
   awaiting,
   busy,
   onSubmit,
   onCancel,
 }: {
-  site: string;
+  target: Entry;
   awaiting: boolean;
   busy: boolean;
   onSubmit: (passphrase: string) => void;
@@ -175,12 +211,12 @@ function RemoveSite({
         event.preventDefault();
         if (passphrase) onSubmit(passphrase);
       }}
-      aria-label={`Remove ${site}`}
+      aria-label={`Remove ${nameOf(target)}`}
       className={formClass}
     >
       <p className={noteClass}>
         {awaiting ? "Core/Blocklist.md no longer lists " : "Remove "}
-        <span className="font-mono">{site}</span>
+        <EntryName target={target} />
         {awaiting ? ". " : " from the Always-Blocked List? "}
         It stays blocked for 24 hours after the Lock Passphrase is entered, and you can cancel until then.
       </p>
@@ -201,6 +237,26 @@ function RemoveSite({
         </button>
       </div>
     </form>
+  );
+}
+
+/** An entry as the copy names it: a site in monospace, a category by name. */
+function EntryName({ target }: { target: Entry }) {
+  return target.kind === "site" ? (
+    <span className="font-mono">{target.entry}</span>
+  ) : (
+    <>the {target.entry} category</>
+  );
+}
+
+/** What the add confirmation says the entry blocks. */
+function blocksWhat(target: Entry): ReactNode {
+  return target.kind === "site" ? (
+    <>
+      <span className="font-mono">{target.entry}</span> and every subdomain of it
+    </>
+  ) : (
+    <>every site in the {target.entry} category</>
   );
 }
 
@@ -271,26 +327,83 @@ export function AlwaysBlocked({
     }
   };
 
-  const confirmAdd = async (event: FormEvent, site: string) => {
+  const confirmAdd = async (event: FormEvent, target: Entry) => {
     event.preventDefault();
-    await run(() => client.add(site));
+    await run(() => client.add(targetOf(target)));
   };
 
-  const setupThenAdd = async (site: string, passphrase: string, holder: PassphraseHolder) => {
+  const setupThenAdd = async (target: Entry, passphrase: string, holder: PassphraseHolder) => {
     // The passphrase first: if it is refused, nothing has been blocked that
     // the user then has no way to take off. The list is taken as soon as it
     // is set, so a failed addition leaves the plain confirmation to retry.
     await run(async () => {
       setList(await client.setPassphrase(passphrase, holder));
-      return client.add(site);
+      return client.add(targetOf(target));
     });
   };
 
-  const pending = new Map<string, PendingRemoval>((list?.pending ?? []).map((item) => [item.entry, item]));
+  const pending = new Map<string, PendingRemoval>(
+    (list?.pending ?? []).map((item) => [keyOf({ kind: item.kind, entry: item.entry }), item]),
+  );
   const passphrase = list?.passphrase;
+  const hasEntries = !!list && list.sites.length + list.categories.length > 0;
   const at = now();
 
-  const askingFor = (site: string) => asking?.kind === "remove" && asking.site === site;
+  const askingFor = (target: Entry) =>
+    asking?.kind === "remove" && keyOf(asking.target) === keyOf(target);
+
+  /** The status, actions and removal form shared by a site's row and a category's. */
+  const entryControls = (target: Entry) => {
+    const removal = pending.get(keyOf(target));
+    const name = nameOf(target);
+    return {
+      status: (
+        <>
+          {removal?.effectiveAt !== undefined && (
+            <span className="text-[10px] text-[var(--ink-dim)]">
+              Pending Removal · unblocked in {formatWait(removal.effectiveAt - at)}
+            </span>
+          )}
+          {removal && removal.effectiveAt === undefined && (
+            <span className="text-[10px] text-[var(--ink-dim)]">
+              Removed from Core/Blocklist.md, still blocked · awaiting the Lock Passphrase
+            </span>
+          )}
+          {removal?.effectiveAt === undefined && passphrase?.set && !askingFor(target) && (
+            <button
+              type="button"
+              className="ghost-button compact"
+              aria-label={`Remove ${name}`}
+              disabled={busy || asking !== undefined}
+              onClick={() => setAsking({ kind: "remove", target })}
+            >
+              {removal ? "Enter passphrase" : "Remove"}
+            </button>
+          )}
+          {removal && (
+            <button
+              type="button"
+              className="ghost-button compact"
+              aria-label={`Cancel removal of ${name}`}
+              disabled={busy}
+              onClick={() => void run(() => client.cancel(targetOf(target)))}
+            >
+              Cancel
+            </button>
+          )}
+        </>
+      ),
+      form: askingFor(target) && (
+        <RemoveEntry
+          target={target}
+          awaiting={removal !== undefined}
+          busy={busy}
+          onSubmit={(typed) => void run(() => client.remove(targetOf(target), typed))}
+          onCancel={() => setAsking(undefined)}
+        />
+      ),
+    };
+  };
 
   return (
     <section aria-labelledby="focus-always-blocked" className="focus-settings-always flex flex-col gap-1.5">
@@ -301,8 +414,8 @@ export function AlwaysBlocked({
         <ShieldBan className="w-3.5 h-3.5" /> Always-Blocked List
       </h3>
       <p className="text-[11px] text-[var(--ink-dim)] leading-relaxed">
-        Sites blocked at all times, in or out of a Dungeon. No Preset or Realm allowlist reopens them.
-        Adding a site applies at once; removing one needs the Lock Passphrase and waits 24 hours. Kept in
+        Sites and categories blocked at all times, in or out of a Dungeon. No Preset or Realm allowlist reopens
+        them. Adding applies at once; removing needs the Lock Passphrase and waits 24 hours. Kept in
         Core/Blocklist.md.
       </p>
 
@@ -312,59 +425,57 @@ export function AlwaysBlocked({
         </p>
       )}
 
-      {list && list.sites.length === 0 && (
-        <p className="text-[11px] text-[var(--ink-dim)]">Nothing is always blocked yet.</p>
-      )}
+      {list && !hasEntries && <p className="text-[11px] text-[var(--ink-dim)]">Nothing is always blocked yet.</p>}
       {list && list.sites.length > 0 && (
         <ul aria-label="Always-blocked sites" className="flex flex-col gap-1">
           {list.sites.map((site) => {
-            const removal = pending.get(site);
+            const controls = entryControls({ kind: "site", entry: site });
             return (
               <li key={site} className="flex flex-col gap-1">
                 <div className="flex items-baseline gap-2">
                   <span className="flex-1 min-w-0 truncate font-mono text-xs text-[var(--ink)]">{site}</span>
-                  {removal?.effectiveAt !== undefined && (
-                    <span className="text-[10px] text-[var(--ink-dim)]">
-                      Pending Removal · unblocked in {formatWait(removal.effectiveAt - at)}
-                    </span>
-                  )}
-                  {removal && removal.effectiveAt === undefined && (
-                    <span className="text-[10px] text-[var(--ink-dim)]">
-                      Removed from Core/Blocklist.md, still blocked · awaiting the Lock Passphrase
-                    </span>
-                  )}
-                  {removal?.effectiveAt === undefined && passphrase?.set && !askingFor(site) && (
-                    <button
-                      type="button"
-                      className="ghost-button compact"
-                      aria-label={`Remove ${site}`}
-                      disabled={busy || asking !== undefined}
-                      onClick={() => setAsking({ kind: "remove", site })}
-                    >
-                      {removal ? "Enter passphrase" : "Remove"}
-                    </button>
-                  )}
-                  {removal && (
-                    <button
-                      type="button"
-                      className="ghost-button compact"
-                      aria-label={`Cancel removal of ${site}`}
-                      disabled={busy}
-                      onClick={() => void run(() => client.cancel(site))}
-                    >
-                      Cancel
-                    </button>
+                  {controls.status}
+                </div>
+                {controls.form}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {list && (
+        <ul aria-label="Always-blocked categories" className="flex flex-col gap-1">
+          {ALWAYS_BLOCKED_CATEGORIES.map((category) => {
+            const target: Entry = { kind: "category", entry: category };
+            const enforced = list.categories.includes(category);
+            const controls = entryControls(target);
+            return (
+              <li key={category} className="flex flex-col gap-1">
+                <div className="flex items-baseline gap-2">
+                  <span className="flex-1 min-w-0 text-xs text-[var(--ink)]">
+                    <span className="font-medium">Category: {category}</span>
+                    <span className="text-[var(--ink-dim)]"> · {CATEGORY_DESCRIPTIONS[category]}</span>
+                  </span>
+                  {enforced ? (
+                    <>
+                      <span className="text-[10px] text-[var(--ink-dim)]">Blocked</span>
+                      {controls.status}
+                    </>
+                  ) : (
+                    !asking && (
+                      <button
+                        type="button"
+                        className="ghost-button compact"
+                        aria-label={`Always block the ${category} category`}
+                        disabled={busy}
+                        onClick={() => setAsking({ kind: "add", target })}
+                      >
+                        Block
+                      </button>
+                    )
                   )}
                 </div>
-                {askingFor(site) && (
-                  <RemoveSite
-                    site={site}
-                    awaiting={removal !== undefined}
-                    busy={busy}
-                    onSubmit={(typed) => void run(() => client.remove(site, typed))}
-                    onCancel={() => setAsking(undefined)}
-                  />
-                )}
+                {enforced && controls.form}
               </li>
             );
           })}
@@ -376,9 +487,9 @@ export function AlwaysBlocked({
           <p aria-label="Lock Passphrase status" className="text-[11px] text-[var(--ink-dim)] leading-relaxed">
             {passphrase.set
               ? `Lock Passphrase: held by ${passphrase.holder === "trusted" ? "a trusted person" : "you"}.`
-              : list && list.sites.length > 0
+              : hasEntries
                 ? "No Lock Passphrase is set, so nothing can be removed yet."
-                : "The Lock Passphrase is set when you add the first site."}
+                : "The Lock Passphrase is set when you add the first site or category."}
             {passphrase.recoveryEndsAt !== undefined &&
               ` Recovery under way: it clears in ${formatWait(passphrase.recoveryEndsAt - at)}, on ${when.format(
                 new Date(passphrase.recoveryEndsAt),
@@ -394,7 +505,7 @@ export function AlwaysBlocked({
               Forgot the passphrase?
             </button>
           )}
-          {!asking && !passphrase.set && list && list.sites.length > 0 && (
+          {!asking && !passphrase.set && hasEntries && (
             <button
               type="button"
               className="ghost-button compact self-start"
@@ -418,7 +529,7 @@ export function AlwaysBlocked({
         >
           <p className={noteClass}>
             Recovering starts a 7-day wait. When it ends the passphrase is cleared and you can set a new one. Nothing
-            is unblocked by it: removing a site still takes the new passphrase and 24 hours.
+            is unblocked by it: removing a site or category still takes the new passphrase and 24 hours.
           </p>
           <div className="flex gap-1.5 justify-end">
             <button type="button" className="ghost-button compact" onClick={() => setAsking(undefined)} disabled={busy}>
@@ -434,7 +545,9 @@ export function AlwaysBlocked({
       {asking?.kind === "setup" && (
         <PassphraseSetup
           label="Set the Lock Passphrase"
-          intro={<p className={noteClass}>Removing a site from the Always-Blocked List will need this passphrase.</p>}
+          intro={
+            <p className={noteClass}>Removing a site or category from the Always-Blocked List will need this passphrase.</p>
+          }
           submitLabel="Set passphrase"
           busy={busy}
           onSubmit={(typed, holder) => void run(() => client.setPassphrase(typed, holder))}
@@ -444,28 +557,28 @@ export function AlwaysBlocked({
 
       {asking?.kind === "add" && passphrase && !passphrase.set && (
         <PassphraseSetup
-          label={`Always block ${asking.site}`}
+          label={`Always block ${nameOf(asking.target)}`}
           intro={
             <p className={noteClass}>
-              Block <span className="font-mono">{asking.site}</span> and every subdomain of it at all times. First, set
-              the Lock Passphrase: removing a site will need it, and then a 24-hour wait.
+              Block {blocksWhat(asking.target)} at all times. First, set the Lock Passphrase: removing it will need the
+              passphrase, and then a 24-hour wait.
             </p>
           }
           submitLabel="Set passphrase and block it"
           busy={busy}
-          onSubmit={(typed, holder) => void setupThenAdd(asking.site, typed, holder)}
+          onSubmit={(typed, holder) => void setupThenAdd(asking.target, typed, holder)}
           onCancel={() => setAsking(undefined)}
         />
       )}
       {asking?.kind === "add" && passphrase?.set && (
         <form
-          onSubmit={(event) => void confirmAdd(event, asking.site)}
-          aria-label={`Always block ${asking.site}`}
+          onSubmit={(event) => void confirmAdd(event, asking.target)}
+          aria-label={`Always block ${nameOf(asking.target)}`}
           className={formClass}
         >
           <p className={noteClass}>
-            Block <span className="font-mono">{asking.site}</span> and every subdomain of it at all times? Removing it
-            later will need the Lock Passphrase and a 24-hour wait.
+            Block {blocksWhat(asking.target)} at all times? Removing it later will need the Lock Passphrase and a
+            24-hour wait.
           </p>
           <div className="flex gap-1.5 justify-end">
             <button type="button" className="ghost-button compact" onClick={() => setAsking(undefined)} disabled={busy}>
@@ -484,8 +597,9 @@ export function AlwaysBlocked({
           onAdd={(host) => {
             // A site with a Pending Removal may be added again: that writes it
             // back and drops the removal.
-            if (list?.sites.includes(host) && !pending.has(host)) return false;
-            setAsking({ kind: "add", site: host });
+            const target: Entry = { kind: "site", entry: host };
+            if (list?.sites.includes(host) && !pending.has(keyOf(target))) return false;
+            setAsking({ kind: "add", target });
             return true;
           }}
         />

@@ -6,7 +6,8 @@ WebSocket and sends a heartbeat every 20 seconds; the app's top bar shows
 "Extension connected: Chrome, Edge". Issue #21 shows Reminders and "Dungeon ended" notices as
 browser notifications (see "Notices" below). Issue #12 enforces a Dungeon's Hard Blocks (see
 "Hard Blocks" below), and issue #13 its Soft Blocks (see "Soft Blocks"). Issue #15 blocks the
-sites on the Always-Blocked List at all times (see "Always-Blocked List"). Issue #22 reports in
+sites on the Always-Blocked List at all times (see "Always-Blocked List"), and issue #17 its
+categories (see "Always-Blocked categories"). Issue #22 reports in
 each heartbeat what the Service records as Protection Gaps (see "Protection Gaps" below). The
 side panel comes in a later ticket and builds on this connection.
 
@@ -33,8 +34,54 @@ Preset or Realm allowlist reopens them (ADR-0032).
 5. A Soft Block that is added to the list mid-run can no longer be passed. The Service answers
    `always_blocked`, and counts no Override.
 
-`categories:` is kept in the file but not enforced yet. The `adult` category ships as a static
-ruleset in a later ticket (ADR-0033).
+## Always-Blocked categories
+
+`categories: [adult]` in `Core/Blocklist.md` blocks every hostname in a bundled list, so the user
+need not list thousands of sites (issue #17, ADR-0033). A category is added and removed exactly
+like a site: adding applies at once, removing needs the Lock Passphrase and waits 24 hours, and a
+line deleted by hand waits for the passphrase. Only the Service decides that; the extension
+enforces the names it is sent.
+
+1. Each category is a **static** DNR ruleset, declared in `manifest.json` under
+   `declarative_net_request.rule_resources` with `"enabled": false`. Static rules do not count
+   against the 30,000 dynamic rules a Dungeon needs, and they block with no network and no
+   Service.
+2. The Service sends the enforced names as `alwaysBlocked.categories` in `blocking.rules`. The
+   enforcer stores them with the other rules and, on every wake, switches on the rulesets they
+   name and switches off the others (`updateEnabledRulesets`). A name this build has no ruleset
+   for is skipped. The categories have no end time, so they stay on through worker suspension,
+   browser restarts and a Service that is not running; the ruleset goes off only when the
+   Service stops sending the name, 24 hours after an authorised removal.
+3. If Chrome refuses to switch a ruleset on, for example at the static rule limit, the extension
+   reports the `ruleset:<id>` fault in every heartbeat until it succeeds, and the Service records
+   it as a Protection Gap. The site rules are unaffected.
+4. The rules sit at priority 300, like the listed sites, so no allowlist reopens them. A page
+   load goes to `blocked.html?list=always&category=adult`. One rule covers a thousand hostnames,
+   so the page names the category rather than the site.
+
+### The `adult` list
+
+`rulesets/adult/` holds a pinned snapshot, never fetched at build or run time:
+
+- `hosts`: StevenBlack/hosts `alternates/porn-only/hosts` at release 3.16.137, as fetched. The
+  aggregate is MIT; its sources are MIT or CC BY 4.0. `THIRD_PARTY_NOTICES.md` credits each one
+  and is copied into `dist/`.
+- `exclude.txt`: hostnames the build drops, each with its reason. A hosts file means one exact
+  hostname, but `requestDomains` matches every subdomain too, so a bare platform hostname would
+  block the whole platform. It starts with `fc2.com`.
+- `source.json`: the tag, URL, SHA-256 and counts. The build refuses a `hosts` file whose hash
+  differs.
+
+`build.ts` compiles the snapshot into `dist/rulesets/adult.json` (`src/categories.ts`): it keeps
+the `0.0.0.0` and `127.0.0.1` lines, drops entries DNR would refuse, removes the exclusions,
+folds a subdomain into a listed parent, and packs 1,000 hostnames per rule. Release 3.16.137 is
+76,838 hostnames, 47,738 after folding, in 96 rules, far inside the 30,000 static rules every
+extension is guaranteed.
+
+To move to a newer release, run `bun run --cwd packages/extension update-adult-list <tag>`. It
+refuses a list that shrank by more than 10%. Before committing, read the diff for bare
+platform hostnames (ADR-0033), and add any to `exclude.txt`. Users get the new list when they
+rebuild and reload the extension.
 
 ## Hard Blocks
 
@@ -156,8 +203,8 @@ under **Protection Gaps** on the Focus settings page:
     (`updateDynamicRules` rejected). The enforcer raises it and clears it on the next update that
     succeeds, or when the rules Chrome holds are already right.
   - `ruleset:<id>` (`rulesetFaultCode(id)`): a static ruleset that will not enable, such as
-    `adult` hitting the static rule limit (ADR-0033). Nothing raises it until category rulesets
-    ship.
+    `adult` hitting the static rule limit (ADR-0033). The enforcer raises it when
+    `updateEnabledRulesets` rejects, and clears it once the rulesets are right.
 
 ## What the extension cannot stop
 

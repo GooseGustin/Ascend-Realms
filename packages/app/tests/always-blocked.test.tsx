@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { AlwaysBlockedList, PassphraseHolder } from "@ascend/shared";
+import type { AlwaysBlockedList, AlwaysBlockedTarget, PassphraseHolder } from "@ascend/shared";
 import { ApiError } from "../src/api";
 import { AlwaysBlocked, type AlwaysBlockedClient, formatWait } from "../src/focus/AlwaysBlocked";
 
@@ -19,38 +19,49 @@ const PASSPHRASE = "correct horse battery";
  */
 function fakeClient(
   sites: string[] = ["reddit.com"],
-  { set = true, pending = [] }: { set?: boolean; pending?: AlwaysBlockedList["pending"] } = {},
+  {
+    set = true,
+    pending = [],
+    categories = [],
+  }: { set?: boolean; pending?: AlwaysBlockedList["pending"]; categories?: string[] } = {},
 ) {
   let list: AlwaysBlockedList = {
     sites: [...sites],
+    categories: [...categories],
     pending: [...pending],
     passphrase: set ? { set: true, holder: "self" } : { set: false },
   };
   const snapshot = () => structuredClone(list);
+  const split = (target: AlwaysBlockedTarget) =>
+    "site" in target ? { kind: "site" as const, entry: target.site } : { kind: "category" as const, entry: target.category };
+  const others = (kind: string, entry: string) =>
+    list.pending.filter((item) => !(item.kind === kind && item.entry === entry));
   const client = {
     list: mock(async () => snapshot()),
-    add: mock(async (site: string) => {
-      if (site === "refused.com") throw new ApiError(400, '"refused.com" is not a site');
+    add: mock(async (target: AlwaysBlockedTarget) => {
+      const { kind, entry } = split(target);
+      if (entry === "refused.com") throw new ApiError(400, '"refused.com" is not a site');
       list = {
         ...list,
-        sites: [...new Set([...list.sites, site])].sort(),
-        pending: list.pending.filter((item) => item.entry !== site),
+        ...(kind === "site"
+          ? { sites: [...new Set([...list.sites, entry])].sort() }
+          : { categories: [...new Set([...list.categories, entry])].sort() }),
+        pending: others(kind, entry),
       };
       return snapshot();
     }),
-    remove: mock(async (site: string, passphrase: string) => {
+    remove: mock(async (target: AlwaysBlockedTarget, passphrase: string) => {
       if (passphrase !== PASSPHRASE) throw new ApiError(403, "That is not the Lock Passphrase");
+      const { kind, entry } = split(target);
       list = {
         ...list,
-        pending: [
-          ...list.pending.filter((item) => item.entry !== site),
-          { kind: "site", entry: site, requestedAt: NOW, effectiveAt: NOW + DAY },
-        ],
+        pending: [...others(kind, entry), { kind, entry, requestedAt: NOW, effectiveAt: NOW + DAY }],
       };
       return snapshot();
     }),
-    cancel: mock(async (site: string) => {
-      list = { ...list, pending: list.pending.filter((item) => item.entry !== site) };
+    cancel: mock(async (target: AlwaysBlockedTarget) => {
+      const { kind, entry } = split(target);
+      list = { ...list, pending: others(kind, entry) };
       return snapshot();
     }),
     setPassphrase: mock(async (_passphrase: string, holder: PassphraseHolder) => {
@@ -131,7 +142,7 @@ describe("adding a site", () => {
     const confirm = screen.getByRole("form", { name: "Always block www.youtube.com" });
     expect(confirm.textContent).toContain("24-hour wait");
     fireEvent.click(within(confirm).getByRole("button", { name: "Block it" }));
-    await waitFor(() => expect(client.add).toHaveBeenCalledWith("www.youtube.com"));
+    await waitFor(() => expect(client.add).toHaveBeenCalledWith({ site: "www.youtube.com" }));
     expect(await section().findByText("www.youtube.com")).toBeTruthy();
     expect(screen.queryByRole("form")).toBeNull();
   });
@@ -161,7 +172,7 @@ describe("adding a site", () => {
     type(form, "Lock Passphrase", PASSPHRASE);
     type(form, "Lock Passphrase again", PASSPHRASE);
     fireEvent.click(within(form).getByRole("button", { name: "Set passphrase and block it" }));
-    await waitFor(() => expect(client.add).toHaveBeenCalledWith("reddit.com"));
+    await waitFor(() => expect(client.add).toHaveBeenCalledWith({ site: "reddit.com" }));
     expect(client.setPassphrase).toHaveBeenCalledWith(PASSPHRASE, "self");
     expect(client.setPassphrase.mock.invocationCallOrder[0]!).toBeLessThan(client.add.mock.invocationCallOrder[0]!);
     expect((await screen.findByLabelText("Lock Passphrase status")).textContent).toContain("held by you");
@@ -210,7 +221,7 @@ describe("removing a site", () => {
     expect(form.textContent).toContain("24 hours");
     type(form, "Lock Passphrase", PASSPHRASE);
     fireEvent.click(within(form).getByRole("button", { name: "Remove in 24 hours" }));
-    await waitFor(() => expect(client.remove).toHaveBeenCalledWith("reddit.com", PASSPHRASE));
+    await waitFor(() => expect(client.remove).toHaveBeenCalledWith({ site: "reddit.com" }, PASSPHRASE));
     expect(await section().findByText("Pending Removal · unblocked in 24 h")).toBeTruthy();
     // Still listed: it stays blocked until the removal lands.
     expect(section().getByText("reddit.com")).toBeTruthy();
@@ -244,6 +255,7 @@ describe("removing a site", () => {
     expect(section().queryByText(/awaiting/)).toBeNull();
     client.replace({
       sites: ["reddit.com"],
+      categories: [],
       pending: [{ kind: "site", entry: "reddit.com", requestedAt: NOW }],
       passphrase: { set: true, holder: "self" },
     });
@@ -267,7 +279,7 @@ describe("cancelling a Pending Removal", () => {
     render(view(client));
     expect(await section().findByText("Pending Removal · unblocked in 23 h")).toBeTruthy();
     fireEvent.click(section().getByRole("button", { name: "Cancel removal of reddit.com" }));
-    await waitFor(() => expect(client.cancel).toHaveBeenCalledWith("reddit.com"));
+    await waitFor(() => expect(client.cancel).toHaveBeenCalledWith({ site: "reddit.com" }));
     await waitFor(() => expect(section().queryByText(/Pending Removal/)).toBeNull());
     expect(section().getByRole("button", { name: "Remove reddit.com" })).toBeTruthy();
   });
@@ -276,7 +288,7 @@ describe("cancelling a Pending Removal", () => {
     const client = fakeClient(["reddit.com"], { pending: [{ kind: "site", entry: "reddit.com", requestedAt: NOW }] });
     render(view(client));
     fireEvent.click(await section().findByRole("button", { name: "Cancel removal of reddit.com" }));
-    await waitFor(() => expect(client.cancel).toHaveBeenCalledWith("reddit.com"));
+    await waitFor(() => expect(client.cancel).toHaveBeenCalledWith({ site: "reddit.com" }));
     await waitFor(() => expect(section().queryByText(/awaiting/)).toBeNull());
   });
 });
@@ -310,5 +322,73 @@ describe("recovering a forgotten passphrase", () => {
     } finally {
       Object.assign(window, original);
     }
+  });
+});
+
+describe("categories (issue #17)", () => {
+  test("lists every bundled category beside the sites, with whether it is on", async () => {
+    render(view(fakeClient(["reddit.com"])));
+    const list = await screen.findByRole("list", { name: "Always-blocked categories" });
+    expect(within(list).getByText("Category: adult")).toBeTruthy();
+    expect(within(list).getByRole("button", { name: "Always block the adult category" })).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Always-blocked sites" })).toBeTruthy();
+  });
+
+  test("switching one on asks inline first, then applies it at once", async () => {
+    const client = fakeClient([]);
+    render(view(client));
+    fireEvent.click(await section().findByRole("button", { name: "Always block the adult category" }));
+    expect(client.add).not.toHaveBeenCalled();
+    const confirm = screen.getByRole("form", { name: "Always block the adult category" });
+    expect(confirm.textContent).toContain("every site in the adult category");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Block it" }));
+    await waitFor(() => expect(client.add).toHaveBeenCalledWith({ category: "adult" }));
+    const list = screen.getByRole("list", { name: "Always-blocked categories" });
+    expect(await within(list).findByText("Blocked")).toBeTruthy();
+    expect(within(list).getByRole("button", { name: "Remove the adult category" })).toBeTruthy();
+  });
+
+  test("the first one asks for the Lock Passphrase before blocking anything", async () => {
+    const client = fakeClient([], { set: false });
+    render(view(client));
+    fireEvent.click(await section().findByRole("button", { name: "Always block the adult category" }));
+    const form = screen.getByRole("form", { name: "Always block the adult category" });
+    type(form, "Lock Passphrase", PASSPHRASE);
+    type(form, "Lock Passphrase again", PASSPHRASE);
+    fireEvent.click(within(form).getByRole("button", { name: "Set passphrase and block it" }));
+    await waitFor(() => expect(client.add).toHaveBeenCalledWith({ category: "adult" }));
+    expect(client.setPassphrase.mock.invocationCallOrder[0]!).toBeLessThan(client.add.mock.invocationCallOrder[0]!);
+  });
+
+  test("switching one off takes the passphrase and becomes a Pending Removal, which can be cancelled", async () => {
+    const client = fakeClient([], { categories: ["adult"] });
+    render(view(client));
+    fireEvent.click(await section().findByRole("button", { name: "Remove the adult category" }));
+    const form = screen.getByRole("form", { name: "Remove the adult category" });
+    type(form, "Lock Passphrase", PASSPHRASE);
+    fireEvent.click(within(form).getByRole("button", { name: "Remove in 24 hours" }));
+    await waitFor(() => expect(client.remove).toHaveBeenCalledWith({ category: "adult" }, PASSPHRASE));
+    expect(await section().findByText("Pending Removal · unblocked in 24 h")).toBeTruthy();
+    // Still blocked until it lands.
+    expect(section().getByText("Blocked")).toBeTruthy();
+
+    fireEvent.click(section().getByRole("button", { name: "Cancel removal of the adult category" }));
+    await waitFor(() => expect(client.cancel).toHaveBeenCalledWith({ category: "adult" }));
+    expect(await section().findByRole("button", { name: "Remove the adult category" })).toBeTruthy();
+  });
+
+  test("a site's Pending Removal is not mistaken for a category's", async () => {
+    render(
+      view(
+        fakeClient(["adult"], {
+          categories: ["adult"],
+          pending: [{ kind: "site", entry: "adult", requestedAt: NOW, effectiveAt: NOW + DAY }],
+        }),
+      ),
+    );
+    const categories = await screen.findByRole("list", { name: "Always-blocked categories" });
+    expect(within(categories).queryByText(/Pending Removal/)).toBeNull();
+    const sites = screen.getByRole("list", { name: "Always-blocked sites" });
+    expect(within(sites).getByText(/Pending Removal/)).toBeTruthy();
   });
 });

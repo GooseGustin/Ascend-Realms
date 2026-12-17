@@ -1,5 +1,6 @@
 import type {
   AlwaysBlockedList,
+  AlwaysBlockedTarget,
   DungeonOverview,
   DungeonState,
   ExtensionConnection,
@@ -412,9 +413,9 @@ export const api = {
   // hours later (ADR-0032).
   alwaysBlocked: {
     list: () => request<AlwaysBlockedList>("/api/blocklist"),
-    add: (site: string) => blocklistCommand("add", { site }),
-    remove: (site: string, passphrase: string) => blocklistCommand("remove", { site, passphrase }),
-    cancel: (site: string) => blocklistCommand("cancel", { site }),
+    add: (target: AlwaysBlockedTarget) => blocklistCommand("add", { ...target }),
+    remove: (target: AlwaysBlockedTarget, passphrase: string) => blocklistCommand("remove", { ...target, passphrase }),
+    cancel: (target: AlwaysBlockedTarget) => blocklistCommand("cancel", { ...target }),
     setPassphrase: (passphrase: string, holder: PassphraseHolder) =>
       blocklistCommand("passphrase", { passphrase, holder }),
     recoverPassphrase: () => blocklistCommand("passphrase/recover", {}),

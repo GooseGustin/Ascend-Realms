@@ -314,7 +314,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     // carries what the user chose to block.
     void tickAlwaysBlocked(dungeon)
       .then(async ({ removed, recovered }) => {
-        if (removed.length > 0) await logger.log("info", `Always-Blocked List: ${removed.length} site(s) removed`);
+        if (removed.length > 0) await logger.log("info", `Always-Blocked List: ${removed.length} entr${removed.length === 1 ? "y" : "ies"} removed`);
         if (recovered) await logger.log("info", "Lock Passphrase cleared after its 7-day recovery");
       })
       .catch((error: unknown) =>

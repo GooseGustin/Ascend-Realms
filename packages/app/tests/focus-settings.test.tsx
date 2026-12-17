@@ -59,10 +59,15 @@ function fakeClient(initial: Preset[] = [DEEP, SKIM]) {
 }
 
 /** The Always-Blocked List behind its seam, so the page never reaches for a Service. */
-const blocklist = (sites: string[]): AlwaysBlockedList => ({ sites, pending: [], passphrase: { set: true, holder: "self" } });
+const blocklist = (sites: string[]): AlwaysBlockedList => ({
+  sites,
+  categories: [],
+  pending: [],
+  passphrase: { set: true, holder: "self" },
+});
 const alwaysBlockedClient: AlwaysBlockedClient = {
   list: async () => blocklist(["bad.com"]),
-  add: async (site: string) => blocklist(["bad.com", site]),
+  add: async (target) => blocklist(["bad.com", "site" in target ? target.site : "bad.com"]),
   remove: async () => blocklist(["bad.com"]),
   cancel: async () => blocklist(["bad.com"]),
   setPassphrase: async () => blocklist(["bad.com"]),

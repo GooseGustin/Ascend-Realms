@@ -143,14 +143,14 @@ describe("Core/Blocklist.md", () => {
 describe("adding a site", () => {
   test("writes it to the file and blocks it at once, with no Dungeon running", async () => {
     const list = await ok<AlwaysBlockedList>("blocklist.add", { site: "https://www.Reddit.com/r/all" }, APP);
-    expect(list).toEqual({ sites: ["www.reddit.com"], pending: [], passphrase: { set: false } });
+    expect(list).toEqual({ sites: ["www.reddit.com"], categories: [], pending: [], passphrase: { set: false } });
     expect(await readBlocklist()).toMatch(/^sites:\n {2}- www\.reddit\.com$/m);
     expect(await readBlocklist()).toMatch(/^categories: \[\]$/m);
 
-    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: ["www.reddit.com"] }, dungeon: undefined });
+    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: ["www.reddit.com"], categories: [] }, dungeon: undefined });
     // A browser connecting later asks, and is told the same.
     expect(await ok<BlockingRules>("blocking.rules", {}, CHROME)).toEqual({
-      alwaysBlocked: { sites: ["www.reddit.com"] },
+      alwaysBlocked: { sites: ["www.reddit.com"], categories: [] },
       dungeon: undefined,
     });
   });
@@ -177,6 +177,7 @@ describe("adding a site", () => {
     expect(pushedRules().at(-1)?.alwaysBlocked.sites).toEqual(["reddit.com", "x.com"]);
     expect(await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).toEqual({
       sites: ["reddit.com", "x.com"],
+      categories: [],
       pending: [],
       passphrase: { set: false },
     });
@@ -193,6 +194,7 @@ describe("a hand edit never unblocks", () => {
     expect(pushedRules().at(-1)?.alwaysBlocked.sites).toEqual(["reddit.com", "x.com"]);
     expect(await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).toEqual({
       sites: ["reddit.com", "x.com"],
+      categories: [],
       pending: [{ kind: "site", entry: "reddit.com", requestedAt: clock }],
       passphrase: { set: false },
     });
@@ -310,6 +312,7 @@ describe("removing a site", () => {
     expect(pushedRules().at(-1)?.alwaysBlocked.sites).toEqual(["x.com"]);
     expect(await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).toEqual({
       sites: ["x.com"],
+      categories: [],
       pending: [],
       passphrase: { set: true, holder: "self" },
     });
@@ -469,7 +472,7 @@ describe("with a Dungeon", () => {
     expect(pushed?.dungeon).toBeDefined();
 
     await ok("dungeon.end", {}, APP);
-    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: ["reddit.com"] }, dungeon: undefined });
+    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: ["reddit.com"], categories: [] }, dungeon: undefined });
   });
 
   test("a Soft Block added to the list mid-run can no longer be passed, and counts no Override", async () => {
@@ -498,5 +501,120 @@ describe("a lost cache", () => {
     context = protocolContext();
     refreshAlwaysBlocked(dungeonContext(context));
     expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.sites).toEqual(["reddit.com"]);
+  });
+});
+
+describe("categories (issue #17)", () => {
+  test("adding one writes it under categories: and switches it on in every browser at once", async () => {
+    const list = await ok<AlwaysBlockedList>("blocklist.add", { category: "Adult" }, APP);
+    expect(list).toEqual({ sites: [], categories: ["adult"], pending: [], passphrase: { set: false } });
+    expect(await readBlocklist()).toMatch(/^categories:\n {2}- adult$/m);
+    expect(await readBlocklist()).toMatch(/^sites: \[\]$/m);
+    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: [], categories: ["adult"] }, dungeon: undefined });
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.categories).toEqual(["adult"]);
+  });
+
+  test("a category the extension has no list for is refused, and writes nothing", async () => {
+    const before = await readBlocklist();
+    const reply = await send("blocklist.add", { category: "gambling" }, APP);
+    expect((reply.payload as { code: string }).code).toBe("invalid_category");
+    expect(await readBlocklist()).toBe(before);
+    expect(pushedRules()).toEqual([]);
+  });
+
+  test("naming both a site and a category is refused", async () => {
+    const reply = await send("blocklist.add", { site: "reddit.com", category: "adult" }, APP);
+    expect((reply.payload as { code: string }).code).toBe("invalid_payload");
+  });
+
+  test("typed into the file by hand, it is enforced on the next rescan; unknown names are ignored", async () => {
+    await handEdit("---\nsites: []\ncategories: [adult, gambling]\n---\n");
+    expect(pushedRules().at(-1)?.alwaysBlocked.categories).toEqual(["adult"]);
+    expect((await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).categories).toEqual(["adult"]);
+  });
+
+  test("a hand-deleted category stays enforced, as a Pending Removal awaiting the passphrase", async () => {
+    await ok("blocklist.add", { category: "adult" }, APP);
+    await handEdit("---\nsites: []\ncategories: []\n---\n");
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.categories).toEqual(["adult"]);
+    expect((await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).pending).toEqual([
+      { kind: "category", entry: "adult", requestedAt: clock },
+    ]);
+    clock += 30 * DAY;
+    await tickAlwaysBlocked(dungeonContext(context));
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.categories).toEqual(["adult"]);
+  });
+
+  describe("removing one", () => {
+    beforeEach(async () => {
+      await ok("passphrase.set", { passphrase: PASSPHRASE, holder: "self" }, APP);
+      await ok("blocklist.add", { site: "reddit.com" }, APP);
+      await ok("blocklist.add", { category: "adult" }, APP);
+    });
+
+    test("needs the passphrase, then switches it off 24 hours later", async () => {
+      const wrong = await send("blocklist.remove", { category: "adult", passphrase: "not the passphrase" }, APP);
+      expect((wrong.payload as { code: string }).code).toBe("wrong_passphrase");
+      expect(await readBlocklist()).toMatch(/^ {2}- adult$/m);
+
+      const list = await ok<AlwaysBlockedList>("blocklist.remove", { category: "adult", passphrase: PASSPHRASE }, APP);
+      expect(list.categories).toEqual(["adult"]);
+      expect(list.pending).toEqual([{ kind: "category", entry: "adult", requestedAt: clock, effectiveAt: clock + DAY }]);
+      const content = await readBlocklist();
+      expect(content).not.toMatch(/adult/);
+      expect(content).toContain("reddit.com");
+
+      clock += DAY - 1_000;
+      await tickAlwaysBlocked(dungeonContext(context));
+      expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.categories).toEqual(["adult"]);
+
+      clock += 1_000;
+      expect(await tickAlwaysBlocked(dungeonContext(context))).toEqual({ removed: ["adult"], recovered: false });
+      expect(pushedRules().at(-1)?.alwaysBlocked).toEqual({ sites: ["reddit.com"], categories: [] });
+      expect((await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).pending).toEqual([]);
+    });
+
+    test("a site's Pending Removal and a category's are separate", async () => {
+      // Cancelling the site's removal says nothing about the category, which has none.
+      await ok("blocklist.remove", { site: "reddit.com", passphrase: PASSPHRASE }, APP);
+      const list = await ok<AlwaysBlockedList>("blocklist.cancel", { site: "reddit.com" }, APP);
+      expect(list.pending).toEqual([]);
+      const reply = await send("blocklist.cancel", { category: "adult" }, APP);
+      expect((reply.payload as { code: string }).code).toBe("not_pending");
+    });
+
+    test("cancelling writes it back under categories: and it never lands", async () => {
+      await ok("blocklist.remove", { category: "adult", passphrase: PASSPHRASE }, APP);
+      const list = await ok<AlwaysBlockedList>("blocklist.cancel", { category: "adult" }, APP);
+      expect(list.pending).toEqual([]);
+      expect(await readBlocklist()).toMatch(/^categories:\n {2}- adult$/m);
+      clock += 2 * DAY;
+      expect(await tickAlwaysBlocked(dungeonContext(context))).toEqual({ removed: [], recovered: false });
+      expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.categories).toEqual(["adult"]);
+    });
+
+    test("is the app's alone", async () => {
+      const reply = await send("blocklist.remove", { category: "adult", passphrase: PASSPHRASE }, CHROME);
+      expect((reply.payload as { code: string }).code).toBe("forbidden");
+    });
+  });
+
+  test("rides a Dungeon's pushes and outlasts the run", async () => {
+    await ok("blocklist.add", { category: "adult" }, APP);
+    await ok<DungeonState>("dungeon.start", { realm: "Coding", minutes: 5 }, APP);
+    expect(pushedRules().at(-1)?.alwaysBlocked.categories).toEqual(["adult"]);
+    await ok("dungeon.end", {}, APP);
+    expect(pushedRules().at(-1)).toEqual({ alwaysBlocked: { sites: [], categories: ["adult"] }, dungeon: undefined });
+  });
+
+  test("a lost cache rebuilds it from the file", async () => {
+    await ok("blocklist.add", { category: "adult" }, APP);
+    database.close();
+    database = new Database(":memory:");
+    await migrateDatabase(database, SCHEMA_DIR);
+    await rebuildIndex(database, vault);
+    context = protocolContext();
+    refreshAlwaysBlocked(dungeonContext(context));
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.categories).toEqual(["adult"]);
   });
 });
