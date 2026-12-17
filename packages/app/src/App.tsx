@@ -30,6 +30,7 @@ import {
 } from "./layout";
 import { NoteTabs } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
+import { rebaseDraft } from "./notes/Properties";
 import { isDailyNotePath, rollDailyPin } from "./notes/dailyPin";
 import { NewItemDialog, type NewItemKind } from "./explorer/NewItemDialog";
 import { RenameDialog } from "./explorer/RenameDialog";
@@ -280,10 +281,14 @@ export function App() {
    * navigation. The draft is flushed on a short idle, and again whenever the
    * user leaves — switching note, switching Realm, closing a tab, or leaving
    * the tab entirely. The status row reports which of the three states it is in.
+   *
+   * Resolves `false` when a save was needed and failed (the error is already
+   * reported), so a write that builds on the saved note can stop rather than
+   * go ahead on a base that no longer holds what the user typed.
    */
-  const flushDraft = useCallback(async () => {
+  const flushDraft = useCallback(async (): Promise<boolean> => {
     const { path, content, version } = savedContent.current;
-    if (path === null || pendingDraft.current === null || pendingDraft.current === content) return;
+    if (path === null || pendingDraft.current === null || pendingDraft.current === content) return true;
     const next = pendingDraft.current;
     setSaveState("saving");
     try {
@@ -292,6 +297,7 @@ export function App() {
       // user may have typed on while the request was in flight.
       savedContent.current = { path, content: next, version: saved.version };
       setSaveState(pendingDraft.current === next ? "saved" : "unsaved");
+      return true;
     } catch (caught) {
       setSaveState("unsaved");
       // A 409 means the file changed outside Ascend since it was opened, and
@@ -304,8 +310,23 @@ export function App() {
           hint: "Reopen the note to see the current version. Anything typed since the last save will need typing again.",
         });
       else reportError(caught, `Unable to save ${path}`);
+      return false;
     }
   }, [reportError]);
+
+  /**
+   * Makes a note the Service just sent the open note's saved baseline: what
+   * is on disk, at which version. The draft is the note itself unless the
+   * caller passes one that keeps text typed since, which then stays unsaved
+   * and goes out with the next autosave.
+   */
+  const adoptNote = useCallback((path: string, next: SharedNote, draft: string = next.content) => {
+    setNote(next);
+    setDraft(draft);
+    pendingDraft.current = draft;
+    savedContent.current = { path, content: next.content, version: next.version };
+    setSaveState(draft === next.content ? "saved" : "unsaved");
+  }, []);
 
   const openNote = useCallback(
     async (path: string) => {
@@ -316,14 +337,9 @@ export function App() {
         [path, ...current.filter((item) => item !== path)].slice(0, RECENT_LIMIT),
       );
       setSelectedPath(path);
-      const next = await api.notes(path);
-      setNote(next);
-      setDraft(next.content);
-      pendingDraft.current = next.content;
-      savedContent.current = { path, content: next.content, version: next.version };
-      setSaveState("saved");
+      adoptNote(path, await api.notes(path));
     },
-    [openTab, flushDraft],
+    [openTab, flushDraft, adoptNote],
   );
 
   const load = useCallback(
@@ -604,21 +620,25 @@ export function App() {
   /**
    * The tags field committed. Whatever was typed is saved first, so the tag
    * write is based on the note as the user left it; then the Service rewrites
-   * the `tags:` key and the note it answers with becomes the new baseline,
-   * exactly as if it had just been opened.
+   * the `tags:` key and the note it answers with becomes the new baseline.
+   *
+   * A draft that could not be saved stops the tag write: going ahead would
+   * adopt a reply that lacks the unsaved text. Text typed while the request
+   * was out is kept on top of the new frontmatter, never replaced by it.
    */
   const saveTags = (path: string, tags: string[]) =>
     void guard(async () => {
-      await flushDraft();
-      const base = savedContent.current.path === path ? savedContent.current.version : undefined;
-      const next = await api.setNoteTags(path, tags, base);
+      if (!(await flushDraft())) return;
+      const sent = savedContent.current.path === path ? savedContent.current : undefined;
+      const next = await api.setNoteTags(path, tags, sent?.version);
       // Another note may have opened while the request was out.
       if (savedContent.current.path !== path) return;
-      setNote(next);
-      setDraft(next.content);
-      pendingDraft.current = next.content;
-      savedContent.current = { path, content: next.content, version: next.version };
-      setSaveState("saved");
+      const typed = pendingDraft.current;
+      adoptNote(
+        path,
+        next,
+        typed === null || typed === sent?.content ? next.content : rebaseDraft(typed, next.content),
+      );
     }, "Unable to save the tags");
 
   const createRealm = (event: FormEvent) => {

@@ -140,7 +140,10 @@ export function NotesWidget({
   // Properties and tags come from the Service's parse of the note, never from
   // the draft: the editor never holds the frontmatter, so the two agree.
   const noteProperties = note.properties ?? {};
-  const created = noteProperties.created;
+  // Matched whatever its case, as the row below hides it: a `Created:` key
+  // read only as `created` was hidden there and shown nowhere.
+  const createdKey = Object.keys(noteProperties).find((key) => key.toLowerCase() === "created");
+  const created = createdKey === undefined ? undefined : noteProperties[createdKey];
   const createdDate = typeof created === "string" && created !== "" ? created : undefined;
 
   // The editor holds the body only; the frontmatter block stays out here and

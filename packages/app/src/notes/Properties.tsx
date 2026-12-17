@@ -45,6 +45,16 @@ export function splitNote(content: string): SplitNote {
 }
 
 /**
+ * A draft moved onto a note the Service has just written: the frontmatter
+ * block from `written`, the body from `draft`. A tag save rewrites only the
+ * block, and the editor holds only the body, so this keeps every word typed
+ * while the request was out instead of replacing it with the reply.
+ */
+export function rebaseDraft(draft: string, written: string): string {
+  return splitNote(written).head + splitNote(draft).body;
+}
+
+/**
  * How one frontmatter value reads in the properties row. The value arrives
  * already parsed, in `Note.properties`; this only formats it.
  */
@@ -112,9 +122,19 @@ export function TagsField({
     if (!editing) setDraft(shown);
   }, [shown, editing]);
 
+  // Escape reverts by blurring the field, and the blur runs `commit` in the
+  // same tick, while `draft` still holds what was typed: without this flag
+  // Escape wrote the very edit it was meant to discard.
+  const reverting = useRef(false);
+
   const commit = () => {
     if (!mounted.current) return;
     setEditing(false);
+    if (reverting.current) {
+      reverting.current = false;
+      setDraft(shown);
+      return;
+    }
     const next = parseTagInput(draft);
     if (next.join("\n") === tags.join("\n")) {
       setDraft(shown);
@@ -137,9 +157,13 @@ export function TagsField({
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") {
+          reverting.current = true;
           setDraft(shown);
           setEditing(false);
           event.currentTarget.blur();
+          // Escape in a field that had already lost focus fires no blur; the
+          // flag must not linger and swallow the next real commit.
+          reverting.current = false;
         }
       }}
     />
