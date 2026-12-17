@@ -33,15 +33,15 @@ function realmWith(widgets: unknown): Realm {
 describe("widgetsFor", () => {
   test("returns the default pair when the Realm itself is undefined", () => {
     expect(widgetsFor(undefined)).toEqual<WidgetConfig[]>([
-      { id: "notes", open: true, span: "full" },
-      { id: "task-pool", open: true, span: "full" },
+      { id: "notes", key: "notes", open: true, span: "full" },
+      { id: "task-pool", key: "task-pool", open: true, span: "full" },
     ]);
   });
 
   test("returns the default pair when .realm.md declares no widgets key", () => {
     expect(widgetsFor(realmWith(undefined))).toEqual<WidgetConfig[]>([
-      { id: "notes", open: true, span: "full" },
-      { id: "task-pool", open: true, span: "full" },
+      { id: "notes", key: "notes", open: true, span: "full" },
+      { id: "task-pool", key: "task-pool", open: true, span: "full" },
     ]);
   });
 
@@ -49,16 +49,16 @@ describe("widgetsFor", () => {
     // A hand-edited .realm.md could easily have this typo'd as a string.
     const realm = realmWith("notes, task-pool");
     expect(widgetsFor(realm)).toEqual<WidgetConfig[]>([
-      { id: "notes", open: true, span: "full" },
-      { id: "task-pool", open: true, span: "full" },
+      { id: "notes", key: "notes", open: true, span: "full" },
+      { id: "task-pool", key: "task-pool", open: true, span: "full" },
     ]);
   });
 
   test("honours a declared list, defaulting open to true and span to full", () => {
-    const realm = realmWith([{ id: "notes" }, { id: "backlinks", open: false, span: "half" }]);
+    const realm = realmWith([{ id: "notes" }, { id: "backlinks", key: "backlinks", open: false, span: "half" }]);
     expect(widgetsFor(realm)).toEqual<WidgetConfig[]>([
-      { id: "notes", open: true, span: "full" },
-      { id: "backlinks", open: false, span: "half" },
+      { id: "notes", key: "notes", open: true, span: "full" },
+      { id: "backlinks", key: "backlinks", open: false, span: "half" },
     ]);
   });
 
@@ -70,7 +70,7 @@ describe("widgetsFor", () => {
       null,
       { open: true }, // no id at all
     ]);
-    expect(widgetsFor(realm)).toEqual<WidgetConfig[]>([{ id: "notes", open: true, span: "full" }]);
+    expect(widgetsFor(realm)).toEqual<WidgetConfig[]>([{ id: "notes", key: "notes", open: true, span: "full" }]);
   });
 
   test("clamps any span outside half/third to full", () => {
@@ -80,10 +80,50 @@ describe("widgetsFor", () => {
       { id: "gallery" }, // no span declared
     ]);
     expect(widgetsFor(realm)).toEqual<WidgetConfig[]>([
-      { id: "garden", open: true, span: "third" },
-      { id: "chart", open: true, span: "full" },
-      { id: "gallery", open: true, span: "full" },
+      { id: "garden", key: "garden", open: true, span: "third" },
+      { id: "chart", key: "chart", open: true, span: "full" },
+      { id: "gallery", key: "gallery", open: true, span: "full" },
     ]);
+  });
+});
+
+describe("widget instances (ADR-0035)", () => {
+  test("two entries of one widget with their own keys are two widgets, each with its options", () => {
+    const realm = realmWith([
+      { id: "flashcards", span: "half" },
+      { id: "flashcards", key: "anatomy", title: "Anatomy", span: "half", source: "Coding/Anatomy/" },
+    ]);
+    expect(widgetsFor(realm)).toEqual<WidgetConfig[]>([
+      { id: "flashcards", key: "flashcards", open: true, span: "half" },
+      {
+        id: "flashcards",
+        key: "anatomy",
+        open: true,
+        span: "half",
+        title: "Anatomy",
+        source: "Coding/Anatomy/",
+      },
+    ]);
+  });
+
+  test("an entry with no key is keyed by its id, so its saved collapse state still applies", () => {
+    const [notes] = widgetsFor(realmWith([{ id: "notes" }]));
+    expect(notes?.key).toBe("notes");
+    expect(widgetIsOpen({ Coding: { notes: true } }, "Coding", notes?.key ?? "", true)).toBe(false);
+  });
+
+  test("ignores options it does not know, and options of the wrong type", () => {
+    const realm = realmWith([{ id: "chart", key: 7, title: "", source: ["x"], series: "weekly" }]);
+    expect(widgetsFor(realm)).toEqual<WidgetConfig[]>([{ id: "chart", key: "chart", open: true, span: "full" }]);
+  });
+
+  test("keeps the first of two entries that share a key, since they would share their state", () => {
+    const realm = realmWith([
+      { id: "notes", span: "half" },
+      { id: "notes", span: "full" },
+      { id: "backlinks", key: "notes" },
+    ]);
+    expect(widgetsFor(realm)).toEqual<WidgetConfig[]>([{ id: "notes", key: "notes", open: true, span: "half" }]);
   });
 });
 

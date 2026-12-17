@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { ChevronDown, ChevronRight, GitBranch, Settings } from "lucide-react";
-import type { Palette, Realm as SharedRealm } from "@ascend/shared";
+import type { Palette, Realm as SharedRealm, WidgetSpan } from "@ascend/shared";
 import { ExtensionIndicator } from "./ExtensionIndicator";
 import { ThemePicker } from "./ThemePicker";
 
@@ -10,24 +10,36 @@ import { ThemePicker } from "./ThemePicker";
  * rather than inventing their own.
  */
 
-export type Span = "full" | "half" | "third";
+export type Span = WidgetSpan;
 
 /** `.realm.md` and friends are configuration, not notes. */
 export function isDotfileNote(path: string): boolean {
   return path.split("/").some((segment) => segment.startsWith("."));
 }
 
+/**
+ * One widget on the Realm page, read from a `widgets:` entry (ADR-0035).
+ * `id` picks the widget; `key` names this instance, is unique on the page,
+ * and is what React and the saved collapse state know it by.
+ */
 export interface WidgetConfig {
   id: string;
+  /** The instance name: the entry's `key:`, or its `id` when it has none. */
+  key: string;
   open: boolean;
   span: Span;
+  /** Shown in place of the widget's own name. */
+  title?: string | undefined;
+  /** A note path or folder inside the Realm the widget reads from; absent means the whole Realm. */
+  source?: string | undefined;
 }
 
 /**
  * Whether a widget shows open: the state the user last left it in on this
  * machine wins, and `open:` from `.realm.md` is only the starting state when
- * nothing is saved (ADR-0035). The key is the widget's `id` until widget
- * instances give each entry its own `key`.
+ * nothing is saved (ADR-0035). The key is the widget's instance `key`, which
+ * is its `id` for an entry without one, so state saved before instances
+ * existed still applies.
  */
 export function widgetIsOpen(
   collapsed: Record<string, Record<string, boolean>>,
@@ -51,24 +63,44 @@ export function withWidgetCollapsed(
 
 const SPANS: Record<Span, string> = { full: "span 6", half: "span 3", third: "span 2" };
 
-/** Reads the widget list out of a Realm's `.realm.md`, with a usable default. */
+/** A non-empty string option, or undefined for anything else. */
+function textOption(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/**
+ * Reads the widget list out of a Realm's `.realm.md`, with a usable default.
+ * Options of the wrong type, and options no widget knows, are ignored. Of two
+ * entries sharing a key only the first shows: the second would share its
+ * collapse state and its React identity. The Service refuses to write such a
+ * list, so only a hand edit can produce one.
+ */
 export function widgetsFor(realm: SharedRealm | undefined): WidgetConfig[] {
   const declared = realm?.config.widgets;
   if (!Array.isArray(declared)) {
     return [
-      { id: "notes", open: true, span: "full" },
-      { id: "task-pool", open: true, span: "full" },
+      { id: "notes", key: "notes", open: true, span: "full" },
+      { id: "task-pool", key: "task-pool", open: true, span: "full" },
     ];
   }
+  const seen = new Set<string>();
   return declared.flatMap((entry) => {
     if (typeof entry !== "object" || entry === null) return [];
-    const { id, open, span } = entry as Record<string, unknown>;
+    const { id, key, open, span, title, source } = entry as Record<string, unknown>;
     if (typeof id !== "string") return [];
+    const instance = textOption(key) ?? id;
+    if (seen.has(instance)) return [];
+    seen.add(instance);
+    const titleText = textOption(title);
+    const sourcePath = textOption(source);
     return [
       {
         id,
+        key: instance,
         open: open !== false,
         span: span === "half" || span === "third" ? span : "full",
+        ...(titleText === undefined ? {} : { title: titleText }),
+        ...(sourcePath === undefined ? {} : { source: sourcePath }),
       },
     ];
   });
