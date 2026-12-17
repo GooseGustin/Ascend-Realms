@@ -1,7 +1,9 @@
-import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, type EditorState, type Extension } from "@codemirror/state";
 import { EditorView, showTooltip, WidgetType, type Tooltip } from "@codemirror/view";
 import { cardDraft, openCardPopover } from "./cardButton";
+import { codeRanges, findHighlights, LINE_PREFIX, overlaps, type TextSpan } from "./markup";
+
+export { codeRanges, findHighlights, type Highlight } from "./markup";
 
 /**
  * Highlights and footnotes: the two ways of marking up a note while studying.
@@ -16,14 +18,7 @@ import { cardDraft, openCardPopover } from "./cardButton";
  * text. Code is excluded by the caller, so `a == b` in a snippet stays code.
  */
 
-type Range = { from: number; to: number };
-
-/** One `==highlight==`. `from`/`to` include the markers; the text sits between them. */
-export interface Highlight {
-  from: number;
-  to: number;
-  text: string;
-}
+type Range = TextSpan;
 
 /** A `[^id]` marker in the text. */
 export interface FootnoteRef {
@@ -53,41 +48,8 @@ export interface Footnote {
   defFrom: number | null;
 }
 
-// No space just inside either pair of `=`, and not part of a longer `===` run,
-// so `a == b` and a `====` rule are not highlights.
-const HIGHLIGHT = /(?<!=)==(?![\s=])([^\n]*?[^\s=])==(?!=)/g;
 const DEFINITION = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/gm;
 const REFERENCE = /\[\^([^\]\s]+)\]/g;
-
-const overlaps = (ranges: readonly Range[], from: number, to: number) =>
-  ranges.some((range) => from < range.to && to > range.from);
-
-/** Fenced code, indented code and inline code: where nothing is markup. */
-export function codeRanges(state: EditorState): Range[] {
-  const tree = ensureSyntaxTree(state, state.doc.length, 50) ?? syntaxTree(state);
-  const ranges: Range[] = [];
-  tree.iterate({
-    enter: (node) => {
-      if (node.name === "FencedCode" || node.name === "CodeBlock" || node.name === "InlineCode") {
-        ranges.push({ from: node.from, to: node.to });
-        return false;
-      }
-      return undefined;
-    },
-  });
-  return ranges;
-}
-
-/** Every highlight in `text`, outside `excluded`. */
-export function findHighlights(text: string, excluded: readonly Range[] = []): Highlight[] {
-  const found: Highlight[] = [];
-  for (const match of text.matchAll(HIGHLIGHT)) {
-    const from = match.index;
-    const to = from + match[0].length;
-    if (!overlaps(excluded, from, to)) found.push({ from, to, text: match[1] ?? "" });
-  }
-  return found;
-}
 
 /** Every footnote definition and marker in `text`, outside `excluded`. */
 export function findFootnoteParts(
@@ -183,12 +145,6 @@ export class FootnoteLabelWidget extends WidgetType {
     return label;
   }
 }
-
-// What starts a line before its text: indentation, quote markers, then a
-// heading, a bullet or a numbered item, with an optional checkbox. A highlight
-// wrapped around these would turn `- [ ] task` into `==- [ ] task==`, which is
-// no longer a list item.
-const LINE_PREFIX = /^[ \t]*(?:>[ \t]?)*(?:#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?/;
 
 /**
  * Highlights the selection, or removes the highlight the selection or cursor

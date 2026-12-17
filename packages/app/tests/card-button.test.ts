@@ -92,6 +92,89 @@ describe("Cloze mode", () => {
   });
 });
 
+describe("review findings", () => {
+  const whole = (doc: string, lineText = doc) => editor(doc, 0, lineText.length);
+
+  test("1: a whole-line selection keeps the list, task and quote prefix; a heading stays refused", () => {
+    for (const [doc, want] of [
+      ["- axillary nerve", "- {{c1::axillary nerve}}"],
+      ["- [ ] axillary nerve", "- [ ] {{c1::axillary nerve}}"],
+      ["> axillary nerve", "> {{c1::axillary nerve}}"],
+    ] as const) {
+      const view = whole(doc);
+      apply(view, clozeEdit(view.state, view.state.selection.main));
+      expect(view.state.doc.toString()).toBe(want);
+    }
+    const heading = whole("## Upper limb");
+    expect(clozeEdit(heading.state, heading.state.selection.main).ok).toBe(false);
+  });
+
+  test("2: refuses an answer or hint that would not read back as entered", () => {
+    const math = selecting("the set \\mathbb{R} of reals", "\\mathbb{R}");
+    expect(clozeEdit(math.state, math.state.selection.main).ok).toBe(false);
+    // An answer ending in `:` reads back fine on its own, but with a hint its
+    // `:` joins the `::` and moves into the hint.
+    const colon = selecting("Note: here", "Note:");
+    expect(clozeEdit(colon.state, colon.state.selection.main).ok).toBe(true);
+    expect(clozeEdit(colon.state, colon.state.selection.main, "label").ok).toBe(false);
+    const hint = selecting("plain word", "word");
+    expect(clozeEdit(hint.state, hint.state.selection.main, "odd}").ok).toBe(false);
+  });
+
+  test("3: a trailing block id stays outside the cloze", () => {
+    const doc = "the axillary nerve ^abc123";
+    const view = whole(doc);
+    apply(view, clozeEdit(view.state, view.state.selection.main));
+    expect(view.state.doc.toString()).toBe("{{c1::the axillary nerve}} ^abc123");
+  });
+
+  test("4: refuses a cloze cutting through a highlight, math, a link or a table row", () => {
+    const cases: [string, number, number][] = [
+      ["a ==key idea== b", 0, 7],
+      ["see $x^2$ here", 4, 7],
+      ["go [[Some note]] now", 5, 9],
+      ["| cell one | two |", 2, 10],
+    ];
+    for (const [doc, from, to] of cases) {
+      const view = editor(doc, from, to);
+      expect(clozeEdit(view.state, view.state.selection.main).ok).toBe(false);
+    }
+    const inside = selecting("a ==key idea== b", "key");
+    expect(clozeEdit(inside.state, inside.state.selection.main).ok).toBe(true);
+    const wholeLink = selecting("go [[Some note]] now", "[[Some note]]");
+    expect(clozeEdit(wholeLink.state, wholeLink.state.selection.main).ok).toBe(true);
+    const wholeMath = selecting("see $x^2$ here", "$x^2$");
+    expect(clozeEdit(wholeMath.state, wholeMath.state.selection.main).ok).toBe(true);
+  });
+
+  test("5: Q/A refuses a table row and a setext underline, and indents under an ordered item", () => {
+    const table = selecting("| a | b |\n| - | - |\n| x | y |", "x");
+    expect(questionAnswerEdit(table.state, table.state.selection.main, "Q", "A", false).ok).toBe(false);
+    const setext = selecting("Title text\n---\nbody", "Title");
+    expect(questionAnswerEdit(setext.state, setext.state.selection.main, "Q", "A", false).ok).toBe(false);
+    const ordered = selecting("1. Paris is the capital", "Paris");
+    apply(ordered, questionAnswerEdit(ordered.state, ordered.state.selection.main, "Capital?", "Paris", false));
+    expect(ordered.state.doc.line(2).text).toBe("   Capital? :: Paris");
+  });
+
+  test("6: a question opening with Markdown structure says so", () => {
+    const view = selecting("text", "text");
+    const edit = questionAnswerEdit(view.state, view.state.selection.main, "# what", "text", false);
+    expect(edit.ok).toBe(false);
+    if (!edit.ok) expect(edit.error).toContain("start");
+  });
+
+  test("7: one undo after immediate typing keeps the Card edit apart", () => {
+    const view = selecting("The axillary nerve", "axillary");
+    apply(view, clozeEdit(view.state, view.state.selection.main));
+    const carded = view.state.doc.toString();
+    const at = view.state.selection.main.head;
+    view.dispatch({ changes: { from: at, insert: "x" }, userEvent: "input.type" });
+    undo(view);
+    expect(view.state.doc.toString()).toBe(carded);
+  });
+});
+
 describe("Q/A mode", () => {
   test("the selection fills the answer; a selection ending in ? fills the question", () => {
     expect(questionAnswerDefaults("Paris")).toEqual({ question: "", answer: "Paris", focus: "question" });
