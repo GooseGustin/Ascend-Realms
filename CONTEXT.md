@@ -114,6 +114,24 @@ _Avoid_: Quick-add, jot, Capture
 An image stored in a Realm's `attachments/` folder, recompressed and named by the hash of its contents.
 _Avoid_: Asset, media, upload, file
 
+### Study
+
+**Card**:
+A line in an ordinary Note written as `front :: back`, `front ::: back` (both directions) or with one or more `{{c1::answer}}` clozes, which the Flashcards widget asks back. One line can make several Cards, one per direction or cloze number. Cards are Realm-scoped. See ADR-0034.
+_Avoid_: Flashcard (the widget's name), note card, deck item, question
+
+**Review**:
+One answer to one Card, graded again, hard, good or easy. Its grade and time are appended to the Review Log.
+_Avoid_: Rep, attempt, study
+
+**Review Log**:
+The dated Note `Core/Reviews/YYYY-MM-DD.md`, one line per Review with a wiki link to the Card's line. It is the only durable record of Reviews; every Card's schedule is rebuilt from it.
+_Avoid_: History, review history, revlog (Anki's table, read only on import)
+
+**Layout**:
+A Realm's widgets in order, with each one's span, default open state and options, held in the `widgets:` block of its `.realm.md` and edited in Settings → Realms. Whether a widget is collapsed right now is view state, not Layout.
+_Avoid_: Dashboard, arrangement, workspace
+
 ### Focus
 
 **Preset**:
