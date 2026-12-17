@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 
 /**
  * Where the user was: the Realm in front, the note last open in each Realm,
- * and the notes each Realm has open as tabs. The app tab reads it on load, so a tab the browser discarded, or a
+ * the notes each Realm has open as tabs, and which widgets they collapsed. The app tab reads it on load, so a tab the browser discarded, or a
  * page reload, comes back to the same Realm and note instead of Core with
  * nothing open.
  *
@@ -20,9 +20,26 @@ export interface ViewState {
    * until the user closes them, so a reload must not close them either.
    */
   tabs: Record<string, string[]>;
+  /**
+   * Realm path to widget key to whether the user collapsed that widget
+   * (`true`) or expanded it (`false`) on the Realm page (ADR-0035). It lives
+   * here, not in `.realm.md`, because rewriting the config on every click
+   * would churn git with an auto-commit per toggle. A widget with no entry
+   * starts from its `open:` in `.realm.md`.
+   */
+  collapsed: Record<string, Record<string, boolean>>;
+}
+
+/** The view state of a machine that has saved nothing. */
+export function emptyViewState(): ViewState {
+  return { realm: null, notes: {}, tabs: {}, collapsed: {} };
 }
 
 const KEY = "view_state";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 /** Keeps only the shape the app relies on; anything else is dropped. */
 export function normaliseViewState(input: unknown): ViewState {
@@ -41,10 +58,23 @@ export function normaliseViewState(input: unknown): ViewState {
       if (paths.length > 0) tabs[realm] = paths;
     }
   }
+  const collapsed: Record<string, Record<string, boolean>> = {};
+  if (isRecord(source.collapsed)) {
+    for (const [realm, widgets] of Object.entries(source.collapsed)) {
+      if (realm === "" || !isRecord(widgets)) continue;
+      const kept: Record<string, boolean> = {};
+      for (const [key, value] of Object.entries(widgets)) {
+        if (key !== "" && typeof value === "boolean") kept[key] = value;
+      }
+      // An empty map says nothing, so it is not stored.
+      if (Object.keys(kept).length > 0) collapsed[realm] = kept;
+    }
+  }
   return {
     realm: typeof source.realm === "string" && source.realm !== "" ? source.realm : null,
     notes,
     tabs,
+    collapsed,
   };
 }
 
@@ -53,11 +83,11 @@ export function readViewState(database: Database): ViewState {
   const row = database.query("SELECT value FROM meta WHERE key = ?").get(KEY) as {
     value?: string;
   } | null;
-  if (!row?.value) return { realm: null, notes: {}, tabs: {} };
+  if (!row?.value) return emptyViewState();
   try {
     return normaliseViewState(JSON.parse(row.value));
   } catch {
-    return { realm: null, notes: {}, tabs: {} };
+    return emptyViewState();
   }
 }
 
