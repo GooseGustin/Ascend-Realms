@@ -21,7 +21,15 @@ export interface ViewState {
   notes: Record<string, string>;
   /** Realm path to the notes open as tabs there, in tab order. */
   tabs: Record<string, string[]>;
+  /**
+   * Realm path to widget key to `true` (collapsed) or `false` (expanded), as
+   * the user last left each widget on that Realm's page (ADR-0035).
+   */
+  collapsed: Collapsed;
 }
+
+/** Per Realm, the widgets the user collapsed (`true`) or expanded (`false`). */
+export type Collapsed = Record<string, Record<string, boolean>>;
 
 export class ApiError extends Error {
   constructor(

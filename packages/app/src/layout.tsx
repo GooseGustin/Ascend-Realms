@@ -23,6 +23,32 @@ export interface WidgetConfig {
   span: Span;
 }
 
+/**
+ * Whether a widget shows open: the state the user last left it in on this
+ * machine wins, and `open:` from `.realm.md` is only the starting state when
+ * nothing is saved (ADR-0035). The key is the widget's `id` until widget
+ * instances give each entry its own `key`.
+ */
+export function widgetIsOpen(
+  collapsed: Record<string, Record<string, boolean>>,
+  realm: string,
+  key: string,
+  configOpen: boolean,
+): boolean {
+  const saved = collapsed[realm]?.[key];
+  return saved === undefined ? configOpen : !saved;
+}
+
+/** `collapsed` with one widget's saved state set, leaving every other entry as it was. */
+export function withWidgetCollapsed(
+  collapsed: Record<string, Record<string, boolean>>,
+  realm: string,
+  key: string,
+  isCollapsed: boolean,
+): Record<string, Record<string, boolean>> {
+  return { ...collapsed, [realm]: { ...collapsed[realm], [key]: isCollapsed } };
+}
+
 const SPANS: Record<Span, string> = { full: "span 6", half: "span 3", third: "span 2" };
 
 /** Reads the widget list out of a Realm's `.realm.md`, with a usable default. */
