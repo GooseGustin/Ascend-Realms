@@ -25,7 +25,7 @@ import {
 } from "./vault.js";
 import { readFile } from "node:fs/promises";
 import { validateView } from "@ascend/shared";
-import { parseFrontmatter, replaceFrontmatterEntry } from "./frontmatter.js";
+import { parseFrontmatter, readTags, replaceFrontmatterEntry, tagsKey } from "./frontmatter.js";
 import { withFileLock } from "./write-lock.js";
 import { resolveVaultNote } from "./vault-path.js";
 import { completeTask, hasOpenChildren } from "./tasks.js";
@@ -206,11 +206,9 @@ export async function setNoteTags(
   if (baseVersion !== undefined && typeof baseVersion !== "string") {
     throw new OperationError("invalid_payload", "A note's base version must be a string");
   }
-  const wanted: string[] = [];
-  for (const raw of tags as string[]) {
-    const tag = raw.trim().replace(/^#+/, "");
-    if (tag && !wanted.includes(tag)) wanted.push(tag);
-  }
+  // The same normalisation a tag read applies, so what is written is exactly
+  // what the note reads back as.
+  const wanted = readTags({ tags });
 
   const { absolute, relative } = await resolveVaultNote(context.vault, notePath);
   await withFileLock(absolute, async () => {
@@ -226,9 +224,12 @@ export async function setNoteTags(
         { current: await readNote(context.vault, relative) },
       );
     }
+    // A `Tags:` key is rewritten in its own case; writing `tags` beside it
+    // would leave the note with two tag keys.
+    const key = tagsKey(parseFrontmatter(content).frontmatter) ?? "tags";
     let next: string;
     try {
-      next = replaceFrontmatterEntry(content, "tags", wanted.length > 0 ? wanted : undefined);
+      next = replaceFrontmatterEntry(content, key, wanted.length > 0 ? wanted : undefined);
     } catch (error) {
       // Only a tag this frontmatter subset cannot carry throws: one holding
       // both quote kinds or a line break.
