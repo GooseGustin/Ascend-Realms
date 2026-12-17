@@ -193,7 +193,7 @@ are already set in `config.json` (development and production both point at `dev-
 | `indexer.ts` | Fills the cache from the vault: notes, tasks, FTS5, `[[wiki link]]` backlinks, `^blockid` blocks, note size and mtime. Exclusions by path: `Core/Sessions/` yields no tasks, `Core/Daily/` is `role='daily-copy'` so completion finds both sides but it stays out of the pool, dotfile notes are configuration, `tasks: false` in frontmatter opts a note out. Cards (ADR-0034, grammar in `packages/shared/src/cards.ts`) are indexed only in notes inside a non-Core Realm, minus fenced code and `cards: false` notes; the indexer never writes a block id. |
 | `vault.ts` | Bootstrap and seeding, Realm and Project creation, note read and write through temp-file-and-rename, task-line parse and render, Daily Note creation, `ensureVaultIdentity` (the one-time git-visible id migration), `sanitizeName`, `uniquePath`. |
 | `tasks.ts` | The completion rules: subtask cascade over three levels, commit refusal for a parent with open children (409), ADR-0008 write-back to both copies with rollback if the second write fails, Yesterday's Review four actions (done / carry / defer / drop). |
-| `frontmatter.ts` | A deliberate YAML *subset* — nested maps, sequences, sequences of maps, inline flow arrays, quoted and typed scalars. Enough for `.realm.md` and `Core/Presets.md` as documented. Not YAML; when the vault needs anchors or multi-line scalars, that is the moment to take a real parser. |
+| `frontmatter.ts` | A deliberate YAML *subset* — nested maps, block and compact sequences (`key:` then `- a` at the same indent), sequences of maps, inline flow arrays, quoted and typed scalars. `replaceFrontmatterEntry` rewrites one key and leaves every other byte (BOM, CRLF, comments) as it was. Enough for `.realm.md` and `Core/Presets.md` as documented. Not YAML; when the vault needs anchors or multi-line scalars, that is the moment to take a real parser. |
 | `relocate.ts` | `moveEntry` / `copyEntry` for notes and folders, with collision handling. |
 | `native-host.ts` | Writes the native-messaging manifest with `allowed_extensions`, installs it into browser directories. |
 
@@ -292,9 +292,10 @@ GET  /api/reindex | /api/rescan  → { ok, notes, tasks, changed, removed }
 POST /api/reset-cache            → { ok, notes, tasks }     drops and rebuilds from the vault
 POST /api/move | /api/copy  { source, destination }         → { ok, from, to }
 GET  /api/blocks?id=&note=       → { ok, matches[], ambiguous }
-GET  /api/notes/:path            → Note
+GET  /api/notes/:path            → Note   with `properties` (parsed frontmatter) and `tags`
 POST /api/notes   { realm, title, content, path? }          → Note
 PUT  /api/notes/:path  { content, baseVersion? }            → Note   409 note_conflict { details.current } when stale
+PUT  /api/notes/:path/tags  { tags: string[], baseVersion? }  → Note   rewrites only `tags:` via frontmatter.ts; [] removes it; 409 as above
 DELETE /api/notes/:path          → { ok }                   no UI calls this yet
 GET  /api/tasks?realm=           → { tasks }
 GET  /api/cards?realm=&source=   → { cards }   IndexedCard[]; source is a folder/ (recursive) or a note, inside the Realm, else 400

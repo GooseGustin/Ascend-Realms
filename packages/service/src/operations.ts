@@ -15,7 +15,9 @@ import {
   createRealm,
   createTask,
   type CreateTaskOptions,
+  noteVersion,
   readNote,
+  readTextIfExists,
   removeTask,
   saveNote,
   StaleNoteError,
@@ -178,6 +180,65 @@ export async function saveNoteAndIndex(
   await reindexNote(context.database, context.vault, saved.path);
   reportChange(context, [saved.path]);
   return saved;
+}
+
+/**
+ * Sets a note's tags, rewriting only its `tags:` key through
+ * `replaceFrontmatterEntry` so every other line of the file stays as it was.
+ * The tags are written as a block list, the form Obsidian writes; an empty
+ * list removes the key. A note without frontmatter gains a block, Daily
+ * Notes included. Tags are taken without a leading `#`, and repeats and
+ * empties are dropped, so the field can never hold one tag twice.
+ *
+ * With a `baseVersion`, a note that changed since the client read it is
+ * refused with the same 409 `note_conflict` a save gets, and nothing is
+ * written. Answers with the note as it now is.
+ */
+export async function setNoteTags(
+  context: OperationContext,
+  notePath: string,
+  tags: unknown,
+  baseVersion?: unknown,
+): Promise<Note> {
+  if (!Array.isArray(tags) || !tags.every((tag) => typeof tag === "string")) {
+    throw new OperationError("invalid_payload", "Tags must be a list of strings");
+  }
+  if (baseVersion !== undefined && typeof baseVersion !== "string") {
+    throw new OperationError("invalid_payload", "A note's base version must be a string");
+  }
+  const wanted: string[] = [];
+  for (const raw of tags as string[]) {
+    const tag = raw.trim().replace(/^#+/, "");
+    if (tag && !wanted.includes(tag)) wanted.push(tag);
+  }
+
+  const { absolute, relative } = await resolveVaultNote(context.vault, notePath);
+  await withFileLock(absolute, async () => {
+    const content = await readTextIfExists(absolute);
+    if (content === undefined) {
+      throw new OperationError("note_not_found", `${relative} does not exist`, 404);
+    }
+    if (baseVersion !== undefined && noteVersion(content) !== baseVersion) {
+      throw new OperationError(
+        "note_conflict",
+        `${relative} changed outside this editor since it was opened`,
+        409,
+        { current: await readNote(context.vault, relative) },
+      );
+    }
+    let next: string;
+    try {
+      next = replaceFrontmatterEntry(content, "tags", wanted.length > 0 ? wanted : undefined);
+    } catch (error) {
+      // Only a tag this frontmatter subset cannot carry throws: one holding
+      // both quote kinds or a line break.
+      throw new OperationError("invalid_tag", error instanceof Error ? error.message : "Invalid tag");
+    }
+    if (next !== content) await writeFileAtomic(absolute, next);
+  });
+  await reindexNote(context.database, context.vault, relative);
+  reportChange(context, [relative]);
+  return readNote(context.vault, relative);
 }
 
 /** What {@link createTaskInRealm} needs. */

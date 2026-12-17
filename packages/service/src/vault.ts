@@ -6,7 +6,7 @@ import type { Note, Project, Realm, Task, VaultLayout } from "@ascend/shared";
 import { PALETTES, paletteForName, validateView, sanitizePurpose, type Palette } from "@ascend/shared";
 import { BLOCK_ID_PATTERN, localDateString } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
-import { locateFrontmatter, parseFrontmatter } from "./frontmatter.js";
+import { locateFrontmatter, parseFrontmatter, readTags } from "./frontmatter.js";
 import { assertPlainName, resolveVaultNote, resolveVaultEntry } from "./vault-path.js";
 import { withFileLock, withFileLocks } from "./write-lock.js";
 
@@ -409,6 +409,10 @@ export function noteVersion(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex").slice(0, 32);
 }
 
+/**
+ * Reads a note from disk with what the app shows around the editor: its
+ * version, its frontmatter as properties, and its tags.
+ */
 export async function readNote(vault: string, relativePathValue: string): Promise<Note> {
   const { absolute: filePath, relative } = await resolveVaultNote(vault, relativePathValue);
   const content = await readFile(filePath, "utf8");
@@ -422,6 +426,8 @@ export async function readNote(vault: string, relativePathValue: string): Promis
     realm: relative.split("/")[0] ?? "Core",
     updated_at: new Date((await getNoteStats(filePath)).mtime).toISOString(),
     version: noteVersion(content),
+    properties: parsed.frontmatter,
+    tags: readTags(parsed.frontmatter),
   };
 }
 export function isDailyNotePath(relativePathValue: string): boolean {

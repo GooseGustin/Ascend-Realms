@@ -58,6 +58,7 @@ function Harness({
         saves.push({ path, content });
         setDraft(content);
       }}
+      onTags={() => undefined}
       onAction={() => undefined}
       onFollow={() => undefined}
       highlightLine={undefined}

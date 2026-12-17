@@ -1,8 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
- * A note's frontmatter, read as properties, and the tags field that edits its
- * `tags:` line.
+ * A note's frontmatter, shown as properties, and the tags field that edits its
+ * `tags:` key.
+ *
+ * Nothing here parses frontmatter. The Service reads it with the parser the
+ * index uses and sends it with the note (`Note.properties`, `Note.tags`), and
+ * a tag edit is a Service mutation that rewrites the one key through
+ * `frontmatter.ts`. An app-side writer once replaced a block list with a flow
+ * list and left the old `  - a` lines under it, which Obsidian then could not
+ * read.
  *
  * The frontmatter block never enters the editor. `splitNote` cuts it off the
  * front of the note and the Notes widget joins it back on every change, so
@@ -37,86 +44,19 @@ export function splitNote(content: string): SplitNote {
   return { head, body: content.slice(head.length), headLines: head.split("\n").length - 1 };
 }
 
-interface Property {
-  key: string;
-  value: string;
-}
-
-export interface ParsedProperties {
-  /** Properties excluding id, created, and tags */
-  other: Property[];
-  /** The created timestamp if present */
-  created?: string;
-  /** Tags as an array */
-  tags: string[];
-}
-
-/** Display-only: nested values are shown as written rather than re-parsed. */
-function readFrontmatter(content: string): Property[] {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!match?.[1]) return [];
-
-  const properties: Property[] = [];
-  let pending: Property | null = null;
-
-  for (const raw of match[1].split(/\r?\n/)) {
-    if (!raw.trim() || raw.trimStart().startsWith("#")) continue;
-
-    const indented =
-      raw.startsWith(" ") || raw.startsWith("\t") || raw.trimStart().startsWith("- ");
-    if (indented && pending) {
-      pending.value = pending.value
-        ? `${pending.value}, ${raw.trim().replace(/^-\s*/, "")}`
-        : raw.trim();
-      continue;
-    }
-
-    const pair = raw.match(/^([^:]+):\s*(.*)$/);
-    if (!pair?.[1]) continue;
-    pending = { key: pair[1].trim(), value: (pair[2] ?? "").trim().replace(/^["']|["']$/g, "") };
-    properties.push(pending);
+/**
+ * How one frontmatter value reads in the properties row. The value arrives
+ * already parsed, in `Note.properties`; this only formats it.
+ */
+export function formatProperty(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (Array.isArray(value)) return value.map(formatProperty).join(", ");
+  if (typeof value === "object") {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([key, nested]) => `${key}: ${formatProperty(nested)}`)
+      .join(", ");
   }
-
-  return properties;
-}
-
-export function parseProperties(content: string): ParsedProperties {
-  const properties = readFrontmatter(content);
-  const parsed: ParsedProperties = { other: [], tags: [] };
-
-  for (const prop of properties) {
-    const key = prop.key.toLowerCase();
-    if (key === "id") {
-      // Skip id entirely
-      continue;
-    }
-    if (key === "created") {
-      parsed.created = prop.value;
-      continue;
-    }
-    if (key === "tags") {
-      // Parse tags - could be comma-separated or array
-      const tagValue = prop.value.trim();
-      if (tagValue.startsWith("[") && tagValue.endsWith("]")) {
-        // YAML array format
-        try {
-          const parsedArray = JSON.parse(tagValue.replace(/'/g, '"'));
-          if (Array.isArray(parsedArray)) {
-            parsed.tags = parsedArray.map((t: unknown) => String(t).trim()).filter(Boolean);
-          }
-        } catch {
-          parsed.tags = tagValue.slice(1, -1).split(",").map(t => t.trim()).filter(Boolean);
-        }
-      } else {
-        // Comma-separated
-        parsed.tags = tagValue.split(",").map(t => t.trim()).filter(Boolean);
-      }
-      continue;
-    }
-    parsed.other.push(prop);
-  }
-
-  return parsed;
+  return String(value);
 }
 
 /**
@@ -134,62 +74,30 @@ export function parseTagInput(input: string): string[] {
 }
 
 /**
- * The note with its frontmatter `tags:` line set to `tags`, and every other
- * line of the note left exactly as it was.
- *
- * A note without frontmatter gains a block holding only the tags, so a tag
- * can be added to any note, a Daily Note included. Clearing the tags removes
- * the line, and removes the block too when the tags were all it held, so the
- * file is no different from one that never had a tag.
- */
-export function withTags(content: string, tags: readonly string[]): string {
-  const tagsLine = tags.length > 0 ? `tags: [${tags.map((tag) => `"${tag}"`).join(", ")}]` : null;
-  const block = content.match(/^---\r?\n([\s\S]*?)\r?\n---[^\S\r\n]*(\r?\n|$)/);
-
-  if (!block) {
-    return tagsLine ? `---\n${tagsLine}\n---\n${content}` : content;
-  }
-
-  const newline = block[0].includes("\r\n") ? "\r\n" : "\n";
-  const lines = (block[1] ?? "").split(/\r?\n/);
-  const at = lines.findIndex((line) => /^tags\s*:/.test(line));
-  if (at >= 0) {
-    // A YAML list form (`tags:` then `  - a` lines) is replaced whole.
-    let end = at + 1;
-    while (end < lines.length && /^\s+-|^\s*-\s/.test(lines[end] ?? "")) end += 1;
-    lines.splice(at, end - at, ...(tagsLine ? [tagsLine] : []));
-  } else if (tagsLine) {
-    lines.push(tagsLine);
-  }
-
-  const rest = content.slice(block[0].length);
-  if (lines.every((line) => line.trim() === "")) return rest;
-  return `---${newline}${lines.join(newline)}${newline}---${block[2] ? newline : ""}${rest}`;
-}
-
-/**
  * The tags field above the editor. It is a plain input rather than text in
  * the note, so select-all in the editor never picks the tags up, and it is
  * set a shade lighter than the note so it reads as a label, not as prose.
  *
- * The field edits a draft of its own and writes the note on Enter or when it
- * loses focus; Escape puts back what the note says. Writing on every key would
- * rewrite the frontmatter, and save the note, once per letter typed.
+ * The field edits a draft of its own and commits on Enter or when it loses
+ * focus; Escape puts back what the note says. Committing on every key would
+ * rewrite the frontmatter once per letter typed. It works the same on a note
+ * with no tags, or no frontmatter at all: the Service adds the block.
  */
 export function TagsField({
-  content,
-  onChange,
+  tags,
+  onCommit,
 }: {
-  content: string;
-  onChange: (content: string) => void;
+  /** The note's tags as the Service read them, without `#`. */
+  tags: readonly string[];
+  /** Called with the new tags, deduplicated, only when they changed. */
+  onCommit: (tags: string[]) => void;
 }) {
-  const tags = useMemo(() => parseProperties(content).tags, [content]);
   const shown = tags.map((tag) => `#${tag}`).join(" ");
   const [draft, setDraft] = useState(shown);
   const [editing, setEditing] = useState(false);
   // A blur that arrives while the field is being torn down, because another
-  // note opened, must not write: `content` here is still the old note's, and
-  // `onChange` now writes to the new one.
+  // note opened, must not write: `tags` here are still the old note's, and
+  // `onCommit` now writes to the new one.
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -199,7 +107,7 @@ export function TagsField({
   }, []);
 
   // Follow the note while the field is not being typed in: another note
-  // opening, or the frontmatter edited by hand in the editor.
+  // opening, or the frontmatter edited outside Ascend and read back.
   useEffect(() => {
     if (!editing) setDraft(shown);
   }, [shown, editing]);
@@ -212,7 +120,7 @@ export function TagsField({
       setDraft(shown);
       return;
     }
-    onChange(withTags(content, next));
+    onCommit(next);
   };
 
   return (

@@ -8,7 +8,7 @@ import { dailyNotePath, localDateString } from "@ascend/shared";
 import { Check, Clock, CornerDownRight, Link as LinkIcon, Trash2 } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
 import { relativeLink } from "./media";
-import { TagsField, parseProperties, splitNote } from "./notes/Properties";
+import { TagsField, formatProperty, splitNote } from "./notes/Properties";
 import { NoteStatus } from "./notes/NoteTabs";
 import type { LinkTarget, TaskToggle } from "./decorations";
 import type { Extension } from "@codemirror/state";
@@ -66,11 +66,11 @@ function useNoteEditorHeight() {
 
 // ---------------------------------------------------------------- helpers
 
-/** Extract the created date from frontmatter for display at bottom of note widget */
-function getCreatedDate(content: string): string | undefined {
-  const parsed = parseProperties(content);
-  return parsed.created;
-}
+/**
+ * Keys the properties row leaves out: `id` is Ascend's bookkeeping, `tags`
+ * has its own field, and `created` is shown under the note.
+ */
+const HIDDEN_PROPERTIES = new Set(["id", "tags", "created"]);
 
 /** Format ISO date string for display (e.g., "Nov 12, 2026") */
 function formatCreatedDate(isoString: string): string {
@@ -91,6 +91,7 @@ export function NotesWidget({
   saveState,
   pinned,
   onChange,
+  onTags,
   onAction,
   onFollow,
   highlightLine,
@@ -105,6 +106,8 @@ export function NotesWidget({
   saveState: SaveState;
   pinned: boolean;
   onChange: (value: string) => void;
+  /** Sets the open note's tags; the Service rewrites its frontmatter. */
+  onTags: (tags: string[]) => void;
   onAction: (change: TaskToggle) => void;
   onFollow: (link: LinkTarget) => void;
   highlightLine: number | undefined;
@@ -134,8 +137,11 @@ export function NotesWidget({
     );
   }
 
-  // Extract created date for display at bottom of note widget
-  const createdDate = getCreatedDate(draft);
+  // Properties and tags come from the Service's parse of the note, never from
+  // the draft: the editor never holds the frontmatter, so the two agree.
+  const noteProperties = note.properties ?? {};
+  const created = noteProperties.created;
+  const createdDate = typeof created === "string" && created !== "" ? created : undefined;
 
   // The editor holds the body only; the frontmatter block stays out here and
   // is joined back on every change, so select-all in the note copies the
@@ -143,7 +149,9 @@ export function NotesWidget({
   // boundary in both directions: a ticked line reports an editor line, and
   // the Service counts file lines.
   const { head, body, headLines } = splitNote(draft);
-  const properties = parseProperties(draft).other;
+  const properties = Object.entries(noteProperties).filter(
+    ([key]) => !HIDDEN_PROPERTIES.has(key.toLowerCase()),
+  );
   const editorLine = highlightLine === undefined ? undefined : Math.max(1, highlightLine - headLines);
 
   return (
@@ -163,13 +171,14 @@ export function NotesWidget({
             Keyed per note, with a key of its own: it is a sibling of the
             editor below, and two siblings sharing a key make React keep stale
             copies of both, leaving the old note on screen. */}
-        <TagsField key={`tags:${selectedPath}`} content={draft} onChange={onChange} />
-        {/* The rest of the frontmatter, read-only and outside the editor. */}
+        <TagsField key={`tags:${selectedPath}`} tags={note.tags ?? []} onCommit={onTags} />
+        {/* The rest of the frontmatter, read-only and outside the editor.
+            Keys of one map are unique, so they key the row safely. */}
         {properties.length > 0 && (
           <div className="note-properties">
-            {properties.map((property) => (
-              <span key={property.key}>
-                <span className="note-property-key">{property.key}</span> {property.value || "—"}
+            {properties.map(([key, value]) => (
+              <span key={key}>
+                <span className="note-property-key">{key}</span> {formatProperty(value)}
               </span>
             ))}
           </div>
