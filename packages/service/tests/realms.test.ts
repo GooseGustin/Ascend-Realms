@@ -95,6 +95,20 @@ describe("renameRealm", () => {
       "---\nrealm: Studying\nkind: realm\n---\n\n# Studying\n\nNotes here.\n",
     );
   });
+
+  // A source outside its Realm is refused on write, so one left naming the
+  // old folder would make the Layout unsaveable as well as empty.
+  test("carries the Realm's widget sources to the new name", async () => {
+    const configPath = path.join(vault, "Studying", ".realm.md");
+    await writeFile(
+      configPath,
+      "---\nrealm: Studying\nwidgets:\n  - id: flashcards\n    key: notes\n    source: Studying/Notes.md\n---\n",
+    );
+    await renameRealm({ vault, database }, "Studying", "Reading");
+    expect(await readFile(path.join(vault, "Reading", ".realm.md"), "utf8")).toBe(
+      "---\nrealm: Reading\nwidgets:\n  - id: flashcards\n    key: notes\n    source: Reading/Notes.md\n---\n",
+    );
+  });
 });
 
 describe("deleteRealm", () => {

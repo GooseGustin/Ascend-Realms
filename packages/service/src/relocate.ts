@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { locateFrontmatter } from "./frontmatter.js";
 import { isNotFound, listMarkdownFiles, statIfExists, writeFileAtomic } from "./vault.js";
+import { remapWidgetSources } from "./widgets.js";
 import { assertPlainName, resolveVaultEntry } from "./vault-path.js";
 import { type PathMove, rewriteMovedLinks } from "./links.js";
 import { withFileLocks } from "./write-lock.js";
@@ -115,11 +116,28 @@ export async function moveEntry(
   }
   // A save to the note mid-move would recreate it at the old path.
   await withFileLocks([sourcePath, targetPath], () => rename(sourcePath, targetPath));
-
-  // Rewrite inbound wiki links
-  const rewritten = await rewriteInboundLinks(vault, from, toRelative(vault, targetPath));
-  
+  const rewritten = await rewriteOrMoveBack(vault, from, sourcePath, targetPath);
   return { from, to: toRelative(vault, targetPath), rewritten };
+}
+
+/**
+ * Rewrites what pointed at `from` now that it lives at `targetPath`, or, if
+ * that fails, moves the entry back to `sourcePath` before rethrowing. The
+ * rewrite has already restored every file it wrote, so the vault is left as
+ * it was before the rename (ADR-0030: all-or-nothing).
+ */
+async function rewriteOrMoveBack(
+  vault: string,
+  from: string,
+  sourcePath: string,
+  targetPath: string,
+): Promise<Array<{ path: string; count: number }>> {
+  try {
+    return await rewriteInboundLinks(vault, from, toRelative(vault, targetPath));
+  } catch (error) {
+    await withFileLocks([sourcePath, targetPath], () => rename(targetPath, sourcePath));
+    throw error;
+  }
 }
 
 /**
@@ -172,10 +190,7 @@ export async function renameEntry(
   await withFileLocks([resolvedSource.absolute, target.absolute], () =>
     rename(resolvedSource.absolute, target.absolute),
   );
-
-  // Rewrite inbound wiki links
-  const rewritten = await rewriteInboundLinks(vault, from, target.relative);
-
+  const rewritten = await rewriteOrMoveBack(vault, from, resolvedSource.absolute, target.absolute);
   return { from, to: target.relative, rewritten };
 }
 
@@ -186,7 +201,8 @@ async function isSameEntry(a: string, b: string): Promise<boolean> {
 }
 
 /**
- * Rewrites inbound `[[wiki links]]` after `from` became `to` on disk (ADR-0030).
+ * Rewrites inbound `[[wiki links]]` after `from` became `to` on disk (ADR-0030),
+ * and every Realm's widget `source:` that named it (ADR-0035).
  * `from` may be a note or a folder; a folder moves every note beneath it.
  *
  * The listing is read after the rename, so the vault as it was before is
@@ -199,14 +215,16 @@ export async function rewriteInboundLinks(
   from: string,
   to: string,
 ): Promise<Array<{ path: string; count: number }>> {
-  const after = (await listMarkdownFiles(vault)).filter(
-    (file) => !file.split("/").some((part) => part.startsWith(".")),
-  );
+  const listed = await listMarkdownFiles(vault);
+  const after = listed.filter((file) => !file.split("/").some((part) => part.startsWith(".")));
+  // Each Realm's `.realm.md` may name what moved as a widget `source:`
+  // (ADR-0035). It is rewritten in this same pass, so a failure undoes it
+  // with the links rather than leaving a Layout pointing at nothing.
+  const configs = new Set(listed.filter((file) => /^[^./][^/]*\/\.realm\.md$/.test(file)));
   const moved = (file: string) => file === to || file.startsWith(`${to}/`);
   const moves: PathMove[] = after
     .filter(moved)
     .map((file) => ({ from: `${from}${file.slice(to.length)}`, to: file }));
-  if (moves.length === 0) return [];
   const before = after.map((file) => (moved(file) ? `${from}${file.slice(to.length)}` : file));
 
   type Change = { path: string; original: string; next: string; count: number };
@@ -214,7 +232,9 @@ export async function rewriteInboundLinks(
     const found: Change[] = [];
     for (const file of files) {
       const original = await readFile(path.join(vault, file), "utf8");
-      const { content, count } = rewriteMovedLinks(original, moves, before, after);
+      const { content, count } = configs.has(file)
+        ? remapWidgetSources(original, from, to)
+        : rewriteMovedLinks(original, moves, before, after);
       if (count > 0) found.push({ path: file, original, next: content, count });
     }
     return found;
@@ -222,7 +242,8 @@ export async function rewriteInboundLinks(
 
   // The notes that link in are found first, then locked together and read
   // again under the lock, so a tick or a save landing in between is kept.
-  const linking = (await rewrite(after)).map((change) => change.path);
+  const candidates = moves.length === 0 ? [...configs] : [...after, ...configs];
+  const linking = (await rewrite(candidates)).map((change) => change.path);
   if (linking.length === 0) return [];
   const changes = await withFileLocks(
     linking.map((file) => path.join(vault, file)),
