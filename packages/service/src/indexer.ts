@@ -968,6 +968,26 @@ export function queryCards(database: Database, query: CardQuery): IndexedCard[] 
   }));
 }
 
+/**
+ * What a Card `source` names in the index: the note path itself when a note
+ * has that exact path, otherwise the folder, written with its trailing `/`,
+ * when any note lies under it. A folder typed without its `/` is accepted,
+ * because a widget option such as `Studying/Biology` plainly means the folder.
+ * Returns undefined when the source names neither, so the caller can refuse a
+ * mistyped source instead of answering with an empty deck.
+ */
+export function resolveCardSource(database: Database, source: string): string | undefined {
+  const folder = source.endsWith("/") ? source : `${source}/`;
+  if (!source.endsWith("/")) {
+    const note = database.query("SELECT 1 FROM notes WHERE path = ?1").get(source);
+    if (note) return source;
+  }
+  const underFolder = database
+    .query("SELECT 1 FROM notes WHERE substr(path, 1, length(?1)) = ?1 LIMIT 1")
+    .get(folder);
+  return underFolder ? folder : undefined;
+}
+
 export function queryRealms(database: Database): Realm[] {
   const rows = database
     .query("SELECT path, name, config_json FROM realms ORDER BY (name = 'Core') DESC, name")
