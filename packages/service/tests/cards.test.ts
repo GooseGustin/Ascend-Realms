@@ -1,0 +1,169 @@
+import { describe, expect, test } from "bun:test";
+import { findCards, nextClozeNumber, parseCardLine } from "@ascend/shared";
+
+describe("parseCardLine: question and answer", () => {
+  test("`front :: back` is one Card, front to back", () => {
+    expect(parseCardLine("Capital of France :: Paris")).toEqual({
+      blockId: undefined,
+      cards: [{ side: "fwd", front: "Capital of France", back: "Paris" }],
+    });
+  });
+
+  test("`front ::: back` is two Cards, one each way", () => {
+    expect(parseCardLine("hund ::: dog").cards).toEqual([
+      { side: "fwd", front: "hund", back: "dog" },
+      { side: "rev", front: "dog", back: "hund" },
+    ]);
+  });
+
+  test("a list marker, a checkbox and a quote marker are not part of the front", () => {
+    expect(parseCardLine("- Mitochondria :: powerhouse").cards[0]?.front).toBe("Mitochondria");
+    expect(parseCardLine("  1. one :: uno").cards[0]?.front).toBe("one");
+    expect(parseCardLine("- [ ] term :: definition").cards[0]?.front).toBe("term");
+    expect(parseCardLine("> quoted :: answer").cards[0]?.front).toBe("quoted");
+  });
+
+  test("only the first separator splits; the rest stays in the back", () => {
+    expect(parseCardLine("a :: b :: c").cards).toEqual([{ side: "fwd", front: "a", back: "b :: c" }]);
+  });
+
+  test("an empty side makes no Card", () => {
+    expect(parseCardLine("Nothing after :: ").cards).toEqual([]);
+    expect(parseCardLine(":: nothing before").cards).toEqual([]);
+  });
+
+  test("the separator must stand between whitespace, so `std::vector` and `a::b` are prose", () => {
+    expect(parseCardLine("Use std::vector for this").cards).toEqual([]);
+    expect(parseCardLine("front::back").cards).toEqual([]);
+    expect(parseCardLine("a :::: b").cards).toEqual([]);
+  });
+
+  test("a URL containing `::` is never a Card", () => {
+    expect(parseCardLine("See http://[::1]:8080/status for the probe").cards).toEqual([]);
+    expect(parseCardLine("https://example.com/a::b").cards).toEqual([]);
+    expect(parseCardLine("[docs](https://example.com/Foo::Bar)").cards).toEqual([]);
+  });
+
+  test("a URL may still sit on either side of a real separator", () => {
+    expect(parseCardLine("Bun docs :: https://bun.sh/docs::api").cards).toEqual([
+      { side: "fwd", front: "Bun docs", back: "https://bun.sh/docs::api" },
+    ]);
+  });
+
+  test("`::` inside inline code is not a separator", () => {
+    expect(parseCardLine("Write `a :: b` to make a Card").cards).toEqual([]);
+    expect(parseCardLine("Use ``x :: y`` here").cards).toEqual([]);
+  });
+
+  test("inline code is kept in a Card's text", () => {
+    expect(parseCardLine("`Array.prototype.at` :: indexes from the end").cards).toEqual([
+      { side: "fwd", front: "`Array.prototype.at`", back: "indexes from the end" },
+    ]);
+  });
+
+  test("a trailing block id is the Card's identity, not its text", () => {
+    expect(parseCardLine("front :: back ^a1b2c3")).toEqual({
+      blockId: "a1b2c3",
+      cards: [{ side: "fwd", front: "front", back: "back" }],
+    });
+  });
+
+  test("a heading is never a Card", () => {
+    expect(parseCardLine("## Terms :: and definitions").cards).toEqual([]);
+  });
+});
+
+describe("parseCardLine: clozes", () => {
+  test("one cloze makes one Card with the blank on the front", () => {
+    expect(parseCardLine("The {{c1::axillary}} nerve wraps the humerus").cards).toEqual([
+      {
+        side: "c1",
+        front: "The [...] nerve wraps the humerus",
+        back: "The axillary nerve wraps the humerus",
+      },
+    ]);
+  });
+
+  test("several clozes on one line make one Card per distinct number", () => {
+    const { cards } = parseCardLine("{{c1::Paris}} is in {{c2::France}}, on the {{c1::Seine}}");
+    expect(cards).toEqual([
+      { side: "c1", front: "[...] is in France, on the [...]", back: "Paris is in France, on the Seine" },
+      { side: "c2", front: "Paris is in [...], on the Seine", back: "Paris is in France, on the Seine" },
+    ]);
+  });
+
+  test("a hint shows in the blank", () => {
+    expect(parseCardLine("{{c1::Ottawa::city}} is the capital").cards).toEqual([
+      { side: "c1", front: "[city] is the capital", back: "Ottawa is the capital" },
+    ]);
+  });
+
+  test("sides are ordered by number, not by first appearance", () => {
+    const sides = parseCardLine("{{c10::j}} {{c2::b}} {{c1::a}}").cards.map((card) => card.side);
+    expect(sides).toEqual(["c1", "c2", "c10"]);
+  });
+
+  test("a cloze line is not also a question and answer", () => {
+    expect(parseCardLine("{{c1:: spaced }} :: back").cards.map((card) => card.side)).toEqual(["c1"]);
+  });
+
+  test("a cloze inside inline code is not a Card", () => {
+    expect(parseCardLine("Anki writes `{{c1::answer}}`").cards).toEqual([]);
+  });
+
+  test("c0 is not a cloze number", () => {
+    expect(parseCardLine("{{c0::zero}}").cards).toEqual([]);
+  });
+
+  test("`==text==` is a highlight, never a Card", () => {
+    expect(parseCardLine("The ==axillary== nerve").cards).toEqual([]);
+  });
+});
+
+describe("findCards", () => {
+  test("line numbers are 1-based and count every line", () => {
+    const found = findCards(["# Title", "", "front :: back"]);
+    expect(found.map((card) => card.line)).toEqual([3]);
+  });
+
+  test("skips fenced code, with backticks or tildes", () => {
+    const lines = ["```ts", "const a = b :: c", "```", "~~~", "x :: y", "~~~", "real :: card"];
+    expect(findCards(lines).map((card) => card.front)).toEqual(["real"]);
+  });
+
+  test("a longer fence is not closed by a shorter one", () => {
+    const lines = ["````", "```", "inside :: fence", "````", "outside :: fence"];
+    expect(findCards(lines).map((card) => card.front)).toEqual(["outside"]);
+  });
+
+  test("an unclosed fence hides the rest of the note, as a renderer would", () => {
+    expect(findCards(["```", "a :: b"])).toEqual([]);
+  });
+
+  test("skips lines before `startIndex`, such as frontmatter", () => {
+    const lines = ["---", "title: a :: b", "---", "c :: d"];
+    expect(findCards(lines, 3).map((card) => card.front)).toEqual(["c"]);
+  });
+
+  test("records the trail of headings above each Card", () => {
+    const lines = ["# Anatomy", "## Upper limb", "a :: b", "## Lower limb", "### Nerves", "c :: d", "# Other", "e :: f"];
+    expect(findCards(lines).map((card) => card.headings)).toEqual([
+      ["Anatomy", "Upper limb"],
+      ["Anatomy", "Lower limb", "Nerves"],
+      ["Other"],
+    ]);
+  });
+
+  test("keeps the raw line text, which identifies a Card that has no block id", () => {
+    const [card] = findCards(["- term :: definition  "]);
+    expect(card?.text).toBe("- term :: definition  ");
+    expect(card?.blockId).toBeUndefined();
+  });
+});
+
+describe("nextClozeNumber", () => {
+  test("is one past the highest number on the line", () => {
+    expect(nextClozeNumber("no clozes")).toBe(1);
+    expect(nextClozeNumber("{{c1::a}} and {{c3::b}}")).toBe(4);
+  });
+});
