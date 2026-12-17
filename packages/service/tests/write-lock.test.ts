@@ -15,7 +15,7 @@ import { createAuthState } from "../src/auth.js";
 import { rebuildIndex, scanVault } from "../src/indexer.js";
 import { migrateDatabase } from "../src/migrate.js";
 import { carryTask, completeTask } from "../src/tasks.js";
-import { bootstrapVault, createTask, readNote, saveNote, StaleNoteError } from "../src/vault.js";
+import { bootstrapVault, commitTask, createTask, readNote, saveNote, StaleNoteError } from "../src/vault.js";
 import { withFileLock, withFileLocks } from "../src/write-lock.js";
 
 const PORT = 45998;
@@ -317,6 +317,52 @@ describe("PUT /api/notes with a base version", () => {
     expect(body.code).toBe("note_conflict");
     expect(body.details?.current?.content).toBe(outside);
     expect(await read("Core/Draft.md")).toBe(outside);
+  });
+
+  test("a stale save cannot undo the Service's own block id stamp", async () => {
+    // The Service writes to notes the editor may hold open: committing an
+    // unstamped task appends a `^blockid` to its line, as stamping a Card will
+    // (#83). The editor's next save still quotes the version it loaded, so it
+    // must be refused rather than write the line back without its id.
+    await write("Core/Draft.md", "---\nid: d1\n---\n# Draft\n- [ ] Ship it\n");
+    const loaded = (await (await call("GET", route)).json()) as { version?: string };
+    await commitTask(vault, { path: "Core/Draft.md", line: 5 }, "2026-09-22");
+    const stamped = await read("Core/Draft.md");
+    expect(stamped).toMatch(/- \[ \] Ship it \^[0-9a-z]+/);
+
+    const response = await call("PUT", route, {
+      content: "---\nid: d1\n---\n# Draft\n- [ ] Ship it\nTyped in Ascend\n",
+      baseVersion: loaded.version,
+    });
+
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { details?: { current?: { content: string; version?: string } } };
+    expect(body.details?.current?.content).toBe(stamped);
+    expect(await read("Core/Draft.md")).toBe(stamped);
+
+    // Quoting the version the 409 handed back is how a client settles it.
+    const retried = await call("PUT", route, {
+      content: `${stamped}Typed in Ascend\n`,
+      baseVersion: body.details?.current?.version,
+    });
+    expect(retried.status).toBe(200);
+  });
+
+  test("a Service write that leaves the text unchanged does not refuse the next save", async () => {
+    // The version is a content hash, not a modification time, so a rewrite
+    // that changes nothing (a commit of an already-stamped, already-planned
+    // task) must not turn the editor's next save into a conflict.
+    await write("Core/Draft.md", "---\nid: d1\n---\n# Draft\n- [ ] Ship it ^abc123\n");
+    await commitTask(vault, { path: "Core/Draft.md", blockId: "abc123" }, "2026-09-22");
+    const loaded = (await (await call("GET", route)).json()) as { version?: string };
+    await commitTask(vault, { path: "Core/Draft.md", blockId: "abc123" }, "2026-09-22");
+    await write("Core/Draft.md", await read("Core/Draft.md"));
+
+    const response = await call("PUT", route, {
+      content: "---\nid: d1\n---\n# Draft\n- [ ] Ship it ^abc123\nMore\n",
+      baseVersion: loaded.version,
+    });
+    expect(response.status).toBe(200);
   });
 
   test("a save based on a note that was deleted since is a 409 too", async () => {
