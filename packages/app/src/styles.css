@@ -731,17 +731,26 @@ button, input, textarea { font: inherit; color: inherit; }
   min-width: 0;
   background: var(--realm-bg-base);
   transition: background .3s ease;
+  /* The widget grid answers to the page's own width, not the window's: the
+     explorer and the Right Panel take their share before the page gets any. */
+  container: page / inline-size;
 }
-/* One continuous, centred stream (max-w-4xl, space-y-10). Widgets follow one
-   another down the page, separated only by a hairline, so a widget's `span`
-   no longer places it in a column. */
+/* A centred column (max-w-4xl) of transparent widgets separated by hairlines,
+   laid on a six-column grid: a widget's `span` (ADR-0035) takes six, three or
+   two columns, so half and third widgets sit side by side. Widgets in one row
+   stretch to the same height, so their hairlines line up across the row. */
 .page-inner {
   max-width: 56rem;
   margin: 0 auto;
   padding: 28px 24px 96px;
-  display: flex;
-  flex-direction: column;
-  gap: 40px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 40px 32px;
+}
+.page-inner > .widget { grid-column: span var(--widget-columns, 6); }
+/* Too narrow for columns: back to the single stream, every widget full width. */
+@container page (max-width: 44rem) {
+  .page-inner > .widget { grid-column: 1 / -1; }
 }
 
 .widget {

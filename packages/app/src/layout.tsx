@@ -71,7 +71,18 @@ export function withWidgetCollapsed(
   return { ...collapsed, [realm]: { ...widgets, [key]: isCollapsed } };
 }
 
-const SPANS: Record<Span, string> = { full: "span 6", half: "span 3", third: "span 2" };
+/** How many of the page's six grid columns each span takes. */
+const SPAN_COLUMNS: Record<Span, number> = { full: 6, half: 3, third: 2 };
+
+/** The grid columns a span takes: six for `full`, three for `half`, two for `third`. */
+export function spanColumns(span: Span): number {
+  return SPAN_COLUMNS[span];
+}
+
+/** A `span:` value as a span; anything that is not one reads as `full`, as the page shows it. */
+export function spanOf(value: unknown): Span {
+  return WIDGET_SPANS.includes(value as WidgetSpan) ? (value as WidgetSpan) : "full";
+}
 
 /** A non-empty string option, or undefined for anything else. */
 function textOption(value: unknown): string | undefined {
@@ -301,7 +312,11 @@ export function Widget({
   return (
     <section
       className={`widget ${open ? "" : "collapsed"} ${head ? "headless" : ""}`}
-      style={{ gridColumn: SPANS[span] }}
+      // The column count goes in as a custom property rather than an inline
+      // `grid-column`, so the stylesheet can still put every widget across
+      // the whole grid when the page is too narrow for columns.
+      data-span={span}
+      style={{ "--widget-columns": spanColumns(span) } as CSSProperties}
     >
       {head ? (
         head({ open, toggle })
