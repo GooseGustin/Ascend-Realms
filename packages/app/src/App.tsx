@@ -220,6 +220,12 @@ export function App() {
             setGapRevision((count) => count + 1);
             return;
           }
+          // A Pending Removal landing changes what is enforced without
+          // touching any file, so the rules event is the only sign of it.
+          if (event.type === "blocking.rules") {
+            setPresetRevision((count) => count + 1);
+            return;
+          }
           if (event.type !== "notice.raised" || !isNotice(event.payload)) return;
           const toast = noticeToast(event.payload, Date.now());
           if (toast) setToasts((current) => addToast(current, toast));

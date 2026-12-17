@@ -60,7 +60,7 @@ const WELCOME_NOTE = `# Welcome to Ascend\n\nAscend is organised around **Realms
 const presets = `---\npresets:\n  - name: Deep\n    allowlist: []\n    blocklist:\n      - facebook.com\n      - instagram.com\n      - pinterest.com\n      - x.com\n      - reddit.com\n      - youtube.com\n    hard: [facebook.com, instagram.com, pinterest.com]\n    soft: [reddit.com, x.com]\n    phrase: "I am choosing distraction over my goal"\n    suggested-duration-minutes: 50\n---\n`;
 // The Always-Blocked List (ADR-0032). The file is a request: adding a line
 // blocks the site at once, deleting one does not unblock it.
-const BLOCKLIST_NOTE = `---\nsites: []\ncategories: []\n---\n\n# Always-Blocked List\n\nSites listed under \`sites:\` are blocked at all times, in or out of a Dungeon, and no Preset\nor Realm allowlist reopens them. Adding a site here, or in Focus settings, applies at once.\nDeleting a line does not unblock the site: Ascend keeps enforcing it.\n`;
+const BLOCKLIST_NOTE = `---\nsites: []\ncategories: []\n---\n\n# Always-Blocked List\n\nSites listed under \`sites:\` are blocked at all times, in or out of a Dungeon, and no Preset\nor Realm allowlist reopens them. Adding a site here, or in Focus settings, applies at once.\nDeleting a line does not unblock the site at once: it becomes a Pending Removal in Focus settings,\nwhich needs the Lock Passphrase and then waits 24 hours.\n`;
 const taskLinePattern = /^(\s*)([-*+]|\d+[.)])\s+\[([ xX>])\]\s+(.*)$/;
 const blockIdPattern = /\s+\^([A-Za-z0-9]{6})(?=\s|$)/;
 const carriedPattern = /\s+%%carried:(\d+)%%(?=\s|$)/;

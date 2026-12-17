@@ -16,17 +16,20 @@ import {
   handleMessage,
   type ProtocolContext,
 } from "../src/protocol.js";
-import { refreshAlwaysBlocked } from "../src/blocking.js";
+import { refreshAlwaysBlocked, tickAlwaysBlocked } from "../src/blocking.js";
+import { type CredentialStore, memoryCredentialStore } from "../src/credentials.js";
 
-// The Always-Blocked List through the Service's protocol seam (issue #15):
-// a real bootstrapped vault, an in-memory cache and a hand-moved clock. What
-// is asserted is what a browser or the user could observe — the rules each
-// extension is pushed or can ask for, the list Focus settings shows, and
-// Core/Blocklist.md itself.
+// The Always-Blocked List through the Service's protocol seam (issues #15 and
+// #16): a real bootstrapped vault, an in-memory cache, a fake credential
+// store and a hand-moved clock. What is asserted is what a browser or the
+// user could observe — the rules each extension is pushed or can ask for,
+// the list Focus settings shows, and Core/Blocklist.md itself.
 
 const SCHEMA_DIR = path.join(import.meta.dirname, "..", "src", "db", "schema");
 const START = new Date(2026, 10, 28, 14, 32, 0).getTime();
 const BLOCKLIST = "Core/Blocklist.md";
+const DAY = 24 * 60 * 60 * 1000;
+const PASSPHRASE = "correct horse battery";
 
 const CODING_REALM = `---
 realm: Coding
@@ -48,6 +51,7 @@ let vault: string;
 let database: Database;
 let context: ProtocolContext;
 let clock: number;
+let credentials: CredentialStore;
 let commandId = 0;
 
 function protocolContext(): ProtocolContext {
@@ -61,6 +65,7 @@ function protocolContext(): ProtocolContext {
     describe: () => ({ vault, environment: "development", port: 0 }),
     snapshot: () => serviceState({ vault, database }, { port: 0, environment: "development", startedAt: 0 }),
     now: () => clock,
+    credentials,
   };
 }
 
@@ -74,6 +79,7 @@ beforeEach(async () => {
   await migrateDatabase(database, SCHEMA_DIR);
   await rebuildIndex(database, vault);
   clock = START;
+  credentials = memoryCredentialStore();
   context = protocolContext();
 });
 
@@ -137,7 +143,7 @@ describe("Core/Blocklist.md", () => {
 describe("adding a site", () => {
   test("writes it to the file and blocks it at once, with no Dungeon running", async () => {
     const list = await ok<AlwaysBlockedList>("blocklist.add", { site: "https://www.Reddit.com/r/all" }, APP);
-    expect(list).toEqual({ sites: ["www.reddit.com"], removedFromFile: [] });
+    expect(list).toEqual({ sites: ["www.reddit.com"], pending: [], passphrase: { set: false } });
     expect(await readBlocklist()).toMatch(/^sites:\n {2}- www\.reddit\.com$/m);
     expect(await readBlocklist()).toMatch(/^categories: \[\]$/m);
 
@@ -171,13 +177,14 @@ describe("adding a site", () => {
     expect(pushedRules().at(-1)?.alwaysBlocked.sites).toEqual(["reddit.com", "x.com"]);
     expect(await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).toEqual({
       sites: ["reddit.com", "x.com"],
-      removedFromFile: [],
+      pending: [],
+      passphrase: { set: false },
     });
   });
 });
 
-describe("removing a site has no effect yet", () => {
-  test("deleting the line by hand leaves the site enforced, and the list says so", async () => {
+describe("a hand edit never unblocks", () => {
+  test("deleting the line leaves the site enforced, as a Pending Removal awaiting the passphrase", async () => {
     await ok("blocklist.add", { site: "reddit.com" }, APP);
     await ok("blocklist.add", { site: "x.com" }, APP);
     await handEdit("---\nsites: [x.com]\ncategories: []\n---\n");
@@ -186,8 +193,14 @@ describe("removing a site has no effect yet", () => {
     expect(pushedRules().at(-1)?.alwaysBlocked.sites).toEqual(["reddit.com", "x.com"]);
     expect(await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).toEqual({
       sites: ["reddit.com", "x.com"],
-      removedFromFile: ["reddit.com"],
+      pending: [{ kind: "site", entry: "reddit.com", requestedAt: clock }],
+      passphrase: { set: false },
     });
+
+    // However long it waits, a removal nobody authorised never applies.
+    clock += 30 * DAY;
+    await tickAlwaysBlocked(dungeonContext(context));
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.sites).toEqual(["reddit.com", "x.com"]);
   });
 
   test("emptying or deleting the file unblocks nothing", async () => {
@@ -203,18 +216,235 @@ describe("removing a site has no effect yet", () => {
     await ok("blocklist.add", { site: "reddit.com" }, APP);
     await handEdit("---\nsites: []\ncategories: [adult]\n---\n");
     const list = await ok<AlwaysBlockedList>("blocklist.add", { site: "reddit.com" }, APP);
-    expect(list.removedFromFile).toEqual([]);
+    expect(list.pending).toEqual([]);
     const content = await readBlocklist();
     expect(content).toContain("reddit.com");
     // The categories the user wrote are kept, untouched.
     expect(content).toMatch(/^categories: \[adult\]$/m);
   });
 
-  test("there is no command that removes a site", async () => {
+  test("writing a deleted line back by hand drops its Pending Removal", async () => {
     await ok("blocklist.add", { site: "reddit.com" }, APP);
-    const reply = await send("blocklist.remove", { site: "reddit.com" }, APP);
-    expect((reply.payload as { code: string }).code).toBe("unknown_command");
+    await handEdit("---\nsites: []\ncategories: []\n---\n");
+    expect((await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).pending).toHaveLength(1);
+    await handEdit("---\nsites: [reddit.com]\ncategories: []\n---\n");
+    expect((await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).pending).toEqual([]);
+  });
+});
+
+describe("the Lock Passphrase", () => {
+  test("is kept only as a hash in the credential store, never in the vault or SQLite", async () => {
+    const list = await ok<AlwaysBlockedList>("passphrase.set", { passphrase: PASSPHRASE, holder: "self" }, APP);
+    expect(list.passphrase).toEqual({ set: true, holder: "self" });
+
+    const hash = await credentials.get();
+    expect(hash).toMatch(/^\$argon2id\$/);
+    expect(hash).not.toContain(PASSPHRASE);
+    expect(await Bun.password.verify(PASSPHRASE, hash!)).toBe(true);
+
+    // Nothing the Service writes carries it: not the database, not the vault.
+    const dump = JSON.stringify(
+      database
+        .query("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all()
+        .flatMap((row) => database.query(`SELECT * FROM "${(row as { name: string }).name}"`).all()),
+    );
+    expect(dump).not.toContain(PASSPHRASE);
+    expect(dump).not.toContain(hash!);
+    expect(await readBlocklist()).not.toContain(PASSPHRASE);
+  });
+
+  test("records a trusted person as the holder", async () => {
+    const list = await ok<AlwaysBlockedList>("passphrase.set", { passphrase: PASSPHRASE, holder: "trusted" }, APP);
+    expect(list.passphrase).toEqual({ set: true, holder: "trusted" });
+  });
+
+  test("cannot be changed or replaced once set", async () => {
+    await ok("passphrase.set", { passphrase: PASSPHRASE, holder: "trusted" }, APP);
+    const before = await credentials.get();
+    const reply = await send("passphrase.set", { passphrase: "something-else", holder: "self" }, APP);
+    expect((reply.payload as { code: string }).code).toBe("lock_already_set");
+    expect(await credentials.get()).toBe(before);
+  });
+
+  test("refuses one that is too short, or a holder it does not know", async () => {
+    expect(((await send("passphrase.set", { passphrase: "short", holder: "self" }, APP)).payload as { code: string }).code).toBe(
+      "invalid_passphrase",
+    );
+    expect(((await send("passphrase.set", { passphrase: PASSPHRASE, holder: "me" }, APP)).payload as { code: string }).code).toBe(
+      "invalid_payload",
+    );
+    expect(await credentials.get()).toBeUndefined();
+  });
+
+  test("is never set or used by the extension", async () => {
+    const reply = await send("passphrase.set", { passphrase: PASSPHRASE, holder: "self" }, CHROME);
+    expect((reply.payload as { code: string }).code).toBe("forbidden");
+    expect(await credentials.get()).toBeUndefined();
+  });
+});
+
+describe("removing a site", () => {
+  beforeEach(async () => {
+    await ok("passphrase.set", { passphrase: PASSPHRASE, holder: "self" }, APP);
+    await ok("blocklist.add", { site: "reddit.com" }, APP);
+    await ok("blocklist.add", { site: "x.com" }, APP);
+  });
+
+  test("needs the passphrase, then applies 24 hours later; until then the site stays enforced", async () => {
+    const list = await ok<AlwaysBlockedList>("blocklist.remove", { site: "reddit.com", passphrase: PASSPHRASE }, APP);
+    expect(list.pending).toEqual([{ kind: "site", entry: "reddit.com", requestedAt: clock, effectiveAt: clock + DAY }]);
+    expect(list.sites).toEqual(["reddit.com", "x.com"]);
+    // The file no longer asks for it: the vault records the request.
+    expect(await readBlocklist()).not.toContain("reddit.com");
+    expect(await readBlocklist()).toContain("x.com");
+
+    clock += DAY - 1_000;
+    await tickAlwaysBlocked(dungeonContext(context));
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.sites).toEqual(["reddit.com", "x.com"]);
+
+    clock += 1_000;
+    const pushes = pushedRules().length;
+    expect(await tickAlwaysBlocked(dungeonContext(context))).toEqual({ removed: ["reddit.com"], recovered: false });
+    expect(pushedRules()).toHaveLength(pushes + 1);
+    expect(pushedRules().at(-1)?.alwaysBlocked.sites).toEqual(["x.com"]);
+    expect(await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).toEqual({
+      sites: ["x.com"],
+      pending: [],
+      passphrase: { set: true, holder: "self" },
+    });
+
+    // The rescan after it lands sees nothing to do.
+    await handEdit(await readBlocklist());
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.sites).toEqual(["x.com"]);
+  });
+
+  test("a wrong passphrase changes nothing, not even the file", async () => {
+    const before = await readBlocklist();
+    const reply = await send("blocklist.remove", { site: "reddit.com", passphrase: "not the passphrase" }, APP);
+    expect((reply.payload as { code: string }).code).toBe("wrong_passphrase");
+    expect(await readBlocklist()).toBe(before);
+    expect((await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).pending).toEqual([]);
+  });
+
+  test("is refused for a site that is not on the list", async () => {
+    const reply = await send("blocklist.remove", { site: "example.com", passphrase: PASSPHRASE }, APP);
+    expect((reply.payload as { code: string }).code).toBe("not_blocked");
+  });
+
+  test("asking twice never moves the time it lands", async () => {
+    await ok("blocklist.remove", { site: "reddit.com", passphrase: PASSPHRASE }, APP);
+    const first = clock;
+    clock += 60 * 60 * 1000;
+    const list = await ok<AlwaysBlockedList>("blocklist.remove", { site: "reddit.com", passphrase: PASSPHRASE }, APP);
+    expect(list.pending[0]?.effectiveAt).toBe(first + DAY);
+  });
+
+  test("is the app's alone", async () => {
+    const reply = await send("blocklist.remove", { site: "reddit.com", passphrase: PASSPHRASE }, CHROME);
+    expect((reply.payload as { code: string }).code).toBe("forbidden");
+  });
+
+  test("a hand-deleted line waits for the passphrase, and its 24 hours start only once it is entered", async () => {
+    await handEdit("---\nsites: [x.com]\ncategories: []\n---\n");
+    const seen = clock;
+    expect((await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).pending).toEqual([
+      { kind: "site", entry: "reddit.com", requestedAt: seen },
+    ]);
+
+    clock += 2 * DAY;
+    await tickAlwaysBlocked(dungeonContext(context));
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.sites).toContain("reddit.com");
+
+    const authorised = clock;
+    const list = await ok<AlwaysBlockedList>("blocklist.remove", { site: "reddit.com", passphrase: PASSPHRASE }, APP);
+    expect(list.pending).toEqual([
+      { kind: "site", entry: "reddit.com", requestedAt: seen, effectiveAt: authorised + DAY },
+    ]);
+    clock = authorised + DAY;
+    await tickAlwaysBlocked(dungeonContext(context));
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.sites).toEqual(["x.com"]);
+  });
+
+  test("with no passphrase set, a removal is refused until one is", async () => {
+    await credentials.clear();
+    const reply = await send("blocklist.remove", { site: "reddit.com", passphrase: PASSPHRASE }, APP);
+    expect((reply.payload as { code: string }).code).toBe("lock_not_set");
+    expect(await readBlocklist()).toContain("reddit.com");
+  });
+});
+
+describe("cancelling a Pending Removal", () => {
+  beforeEach(async () => {
+    await ok("passphrase.set", { passphrase: PASSPHRASE, holder: "self" }, APP);
+    await ok("blocklist.add", { site: "reddit.com" }, APP);
+  });
+
+  test("restores the entry to the file and drops the removal, which then never lands", async () => {
+    await ok("blocklist.remove", { site: "reddit.com", passphrase: PASSPHRASE }, APP);
+    clock += DAY / 2;
+    const list = await ok<AlwaysBlockedList>("blocklist.cancel", { site: "reddit.com" }, APP);
+    expect(list.pending).toEqual([]);
+    expect(await readBlocklist()).toMatch(/^ {2}- reddit\.com$/m);
+
+    clock += DAY;
+    expect(await tickAlwaysBlocked(dungeonContext(context))).toEqual({ removed: [], recovered: false });
     expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.sites).toEqual(["reddit.com"]);
+  });
+
+  test("works on a hand-deleted line too, and needs no passphrase", async () => {
+    await handEdit("---\nsites: []\ncategories: [adult]\n---\n");
+    const list = await ok<AlwaysBlockedList>("blocklist.cancel", { site: "reddit.com" }, APP);
+    expect(list.pending).toEqual([]);
+    const content = await readBlocklist();
+    expect(content).toContain("reddit.com");
+    expect(content).toMatch(/^categories: \[adult\]$/m);
+  });
+
+  test("is refused for a site with no Pending Removal", async () => {
+    const reply = await send("blocklist.cancel", { site: "reddit.com" }, APP);
+    expect((reply.payload as { code: string }).code).toBe("not_pending");
+  });
+});
+
+describe("recovering a forgotten passphrase", () => {
+  beforeEach(async () => {
+    await ok("passphrase.set", { passphrase: PASSPHRASE, holder: "trusted" }, APP);
+    await ok("blocklist.add", { site: "reddit.com" }, APP);
+  });
+
+  test("starts a 7-day wait, shown in the list, then clears the passphrase so a new one can be set", async () => {
+    const started = clock;
+    const list = await ok<AlwaysBlockedList>("passphrase.recover", {}, APP);
+    expect(list.passphrase).toEqual({ set: true, holder: "trusted", recoveryEndsAt: started + 7 * DAY });
+
+    // Asking again never moves the end, and the old passphrase works meanwhile.
+    clock += DAY;
+    await ok("passphrase.recover", {}, APP);
+    expect((await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).passphrase.recoveryEndsAt).toBe(started + 7 * DAY);
+
+    clock = started + 7 * DAY - 1_000;
+    expect((await tickAlwaysBlocked(dungeonContext(context))).recovered).toBe(false);
+    expect(await credentials.get()).toBeDefined();
+    const early = await send("passphrase.set", { passphrase: "a new passphrase", holder: "self" }, APP);
+    expect((early.payload as { code: string }).code).toBe("lock_already_set");
+
+    clock += 1_000;
+    expect((await tickAlwaysBlocked(dungeonContext(context))).recovered).toBe(true);
+    expect(await credentials.get()).toBeUndefined();
+    expect((await ok<AlwaysBlockedList>("blocklist.list", {}, APP)).passphrase).toEqual({ set: false });
+
+    // Recovery unblocks nothing by itself; a removal still needs a passphrase and 24 hours.
+    expect((await ok<BlockingRules>("blocking.rules", {}, CHROME)).alwaysBlocked.sites).toEqual(["reddit.com"]);
+    await ok("passphrase.set", { passphrase: "a new passphrase", holder: "self" }, APP);
+    const removal = await ok<AlwaysBlockedList>("blocklist.remove", { site: "reddit.com", passphrase: "a new passphrase" }, APP);
+    expect(removal.pending[0]?.effectiveAt).toBe(clock + DAY);
+  });
+
+  test("is refused when there is no passphrase to recover", async () => {
+    await credentials.clear();
+    const reply = await send("passphrase.recover", {}, APP);
+    expect((reply.payload as { code: string }).code).toBe("lock_not_set");
   });
 });
 

@@ -67,6 +67,20 @@ import { isDungeonCommand, runDungeonCommand } from "./dungeon.js";
 import { isPresetCommand, runPresetCommand } from "./presets.js";
 import { listProtectionGaps } from "./protection-gaps.js";
 import { runBlockingCommand } from "./blocking.js";
+import type { CredentialStore } from "./credentials.js";
+
+/**
+ * The Always-Blocked List's HTTP routes, each the socket command it runs.
+ * Only the list is a GET; everything else is a POST with the command's payload.
+ */
+const BLOCKLIST_ROUTES: Readonly<Record<string, string>> = {
+  "/api/blocklist": ALWAYS_BLOCKED_MESSAGES.list,
+  "/api/blocklist/add": ALWAYS_BLOCKED_MESSAGES.add,
+  "/api/blocklist/remove": ALWAYS_BLOCKED_MESSAGES.remove,
+  "/api/blocklist/cancel": ALWAYS_BLOCKED_MESSAGES.cancel,
+  "/api/blocklist/passphrase": ALWAYS_BLOCKED_MESSAGES.setPassphrase,
+  "/api/blocklist/passphrase/recover": ALWAYS_BLOCKED_MESSAGES.recoverPassphrase,
+};
 
 /** Everything a route needs, passed in explicitly by `server.ts`. */
 export interface RequestContext {
@@ -87,6 +101,8 @@ export interface RequestContext {
   onRescan?: (() => void) | undefined;
   /** Pushes an event to every socket; the Dungeon announces its state through it. */
   publish?: ((type: string, payload: unknown) => void) | undefined;
+  /** Where the Lock Passphrase's hash lives; without it the passphrase routes refuse. */
+  credentials?: CredentialStore | undefined;
   appDistDirectory: string;
   /** The extensions connected over the socket, for `GET /api/extensions`. */
   extensions: ExtensionRegistry;
@@ -947,11 +963,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
       }
     }
 
-    // The Always-Blocked List: GET reads it as enforced, POST
-    // /api/blocklist/add runs the socket's `blocklist.add`, writing
-    // Core/Blocklist.md and pushing the rules to every browser.
-    if (url.pathname === "/api/blocklist" || url.pathname === "/api/blocklist/add") {
-      const isRead = url.pathname === "/api/blocklist";
+    // The Always-Blocked List: GET reads it as enforced, and each POST runs
+    // the socket command of the same name, so both transports share one
+    // implementation. Every answer is the whole list.
+    const blocklistRoute = BLOCKLIST_ROUTES[url.pathname];
+    if (blocklistRoute) {
+      const isRead = blocklistRoute === ALWAYS_BLOCKED_MESSAGES.list;
       if (request.method === (isRead ? "GET" : "POST")) {
         const body = isRead ? {} : await readBody<unknown>(request);
         const payload =
@@ -963,8 +980,9 @@ export async function handleRequest(request: Request, context: RequestContext): 
           database: context.database,
           onChange: context.onChange,
           publish: context.publish,
+          credentials: context.credentials,
         };
-        const type = isRead ? ALWAYS_BLOCKED_MESSAGES.list : ALWAYS_BLOCKED_MESSAGES.add;
+        const type = blocklistRoute;
         return sendJson(
           await runBlockingCommand(blocking, type, payload, { client: "app", browser: undefined }),
           {},

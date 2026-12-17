@@ -32,6 +32,18 @@ clean. If the numbers below disagree with the repo, the repo is right — ask fo
 > `blocking.ts`). A line deleted from the file stays enforced; there is no removal yet (#16).
 > The list rides `blocking.rules` as `alwaysBlocked.sites`, with no end time, and compiles at
 > priority 300 with or without a run. `categories:` is kept in the file but not enforced yet (#17).
+>
+> **Lock Passphrase and Pending Removals (#16).** Removing a site is `blocklist.remove { site,
+> passphrase }` (`POST /api/blocklist/remove`): the passphrase is checked, the line leaves the
+> file, and a Pending Removal (`pending_removals`, `010_pending_removals.sql`, not rebuildable)
+> lands 24 hours later on the Service's one-second clock (`tickAlwaysBlocked`). A line deleted
+> by hand becomes a Pending Removal with no `effective_at`, awaiting the passphrase; its 24 hours
+> start when the passphrase is entered. `blocklist.cancel { site }` writes the line back and
+> drops the removal. The passphrase (`passphrase.set { passphrase, holder }`) is stored only as
+> an argon2id hash in the OS credential store via `Bun.secrets` (`service/src/credentials.ts`,
+> `CredentialStore`; tests use `memoryCredentialStore`). It cannot be changed while set;
+> `passphrase.recover` starts a 7-day wait, after which the hash is cleared. Loosening commands
+> are refused to the extension. A category removal (#17) reuses `pending_removals.kind`.
 
 ---
 

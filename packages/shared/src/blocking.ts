@@ -37,17 +37,76 @@ export const BLOCKING_MESSAGES = {
 export const BLOCKLIST_PATH = "Core/Blocklist.md";
 
 /**
- * The socket messages of the Always-Blocked List (issue #15). Both answer
- * with an `AlwaysBlockedList`. There is no removal yet: a site taken off the
- * list needs the Lock Passphrase and a 24-hour wait (ADR-0032), which a later
- * ticket adds as its own command.
+ * The socket messages of the Always-Blocked List (issues #15 and #16). Each
+ * answers with an `AlwaysBlockedList`, so the Focus settings page redraws
+ * from one reply whatever it asked.
+ *
+ * Tightening is instant and loosening is slow (ADR-0032): `add` applies at
+ * once, while `remove` needs the Lock Passphrase and queues a Pending Removal
+ * that applies 24 hours later. `cancel` takes a Pending Removal back and needs
+ * nothing, since it only tightens.
  */
 export const ALWAYS_BLOCKED_MESSAGES = {
   /** Command: the list as the Service enforces it. */
   list: "blocklist.list",
   /** Command: `{ site }` added to `Core/Blocklist.md` and enforced at once. */
   add: "blocklist.add",
+  /**
+   * Command: `{ site, passphrase }`. Takes the site out of `Core/Blocklist.md`
+   * and queues its Pending Removal, or authorises one a hand edit started.
+   * Errors: `lock_not_set`, `wrong_passphrase`, `not_blocked`.
+   */
+  remove: "blocklist.remove",
+  /** Command: `{ site }`. Drops the Pending Removal and writes the site back to the file. */
+  cancel: "blocklist.cancel",
+  /**
+   * Command: `{ passphrase, holder }`. Sets the Lock Passphrase; refused with
+   * `lock_already_set` while one is set. Only its hash is kept, in the OS
+   * credential store.
+   */
+  setPassphrase: "passphrase.set",
+  /** Command: starts the 7-day wait that clears a forgotten Lock Passphrase. */
+  recoverPassphrase: "passphrase.recover",
 } as const;
+
+/** How long a Pending Removal waits once the Lock Passphrase authorises it (ADR-0032). */
+export const PENDING_REMOVAL_MS = 24 * 60 * 60 * 1000;
+
+/** How long recovering a forgotten Lock Passphrase waits (ADR-0032). */
+export const PASSPHRASE_RECOVERY_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The shortest Lock Passphrase the Service accepts. */
+export const PASSPHRASE_MIN_LENGTH = 8;
+
+/**
+ * Who holds the Lock Passphrase: the user, or a trusted person who set it so
+ * the user never knows it. Recorded only so Focus settings can say which.
+ */
+export type PassphraseHolder = "self" | "trusted";
+
+/**
+ * A site taken off the Always-Blocked List that is still enforced. A removal
+ * asked for in Focus settings is authorised when it is queued; one a hand
+ * edit to `Core/Blocklist.md` started waits for the Lock Passphrase, and its
+ * 24 hours start only once that is entered.
+ */
+export interface PendingRemoval {
+  /** `site` only for now; bundled categories (ADR-0033) will add `category`. */
+  kind: "site";
+  entry: string;
+  /** When the removal was asked for, or first seen missing from the file. Epoch ms. */
+  requestedAt: number;
+  /** When it stops being enforced; absent while it awaits the Lock Passphrase. Epoch ms. */
+  effectiveAt?: number | undefined;
+}
+
+/** Whether the Lock Passphrase is set, by whom, and any recovery under way. */
+export interface PassphraseStatus {
+  set: boolean;
+  holder?: PassphraseHolder | undefined;
+  /** When a recovery started from Focus settings clears the passphrase. Epoch ms. */
+  recoveryEndsAt?: number | undefined;
+}
 
 /**
  * The Always-Blocked List's share of the rules: blocked at all times, with no
@@ -65,13 +124,15 @@ export interface AlwaysBlockedRules {
 
 /** What the Focus settings page shows of the Always-Blocked List. */
 export interface AlwaysBlockedList {
-  /** Every site the Service enforces, sorted. */
+  /** Every site the Service enforces, sorted, Pending Removals included. */
   sites: string[];
   /**
-   * Enforced sites no longer in `Core/Blocklist.md`. Deleting a line does not
-   * unblock the site, so the page says so rather than hiding the divergence.
+   * Enforced sites on their way off the list, sorted by entry. Every
+   * enforced site missing from `Core/Blocklist.md` is one, so the page shows
+   * where the file and the enforced list differ rather than hiding it.
    */
-  removedFromFile: string[];
+  pending: PendingRemoval[];
+  passphrase: PassphraseStatus;
 }
 
 /** How long one pass keeps a Soft Block open (CONTEXT.md, "Soft Block"). */

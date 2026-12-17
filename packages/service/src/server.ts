@@ -24,7 +24,8 @@ import { connectionClosed, createNoticeDispatcher, raiseNotice, stopNotices } fr
 import * as trash from "./trash.js";
 import { createAuthState } from "./auth.js";
 import { type DungeonContext, recordHeartbeat, recoverDungeon, tickDungeon } from "./dungeon.js";
-import { refreshAlwaysBlocked } from "./blocking.js";
+import { refreshAlwaysBlocked, tickAlwaysBlocked } from "./blocking.js";
+import { type CredentialStore, osCredentialStore } from "./credentials.js";
 import { describeGitState, serviceState } from "./operations.js";
 import {
   authorizeUpgrade,
@@ -79,6 +80,8 @@ export interface StartServiceOptions {
   autoCommitInterval?: number;
   vault?: string;
   bootstrap?: boolean;
+  /** Replaces the OS credential store, so a test never touches the real one. */
+  credentials?: CredentialStore;
 }
 
 /**
@@ -254,6 +257,9 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     database: database.database,
     onChange,
     publish: (type, payload) => publishEvent(events, type, payload),
+    // The Lock Passphrase's hash lives in the OS credential store, never in
+    // the vault or SQLite (ADR-0016, ADR-0032).
+    credentials: options.credentials ?? osCredentialStore(environment),
   };
   refreshBlocklist = () => {
     try {
@@ -303,6 +309,17 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     void tickDungeon(dungeon).catch((error: unknown) =>
       logger.log("warn", `Dungeon tick failed: ${error instanceof Error ? error.message : String(error)}`),
     );
+    // Pending Removals and a passphrase recovery land on the same beat, so a
+    // removal applies on time with no tab open. Counts only: the log never
+    // carries what the user chose to block.
+    void tickAlwaysBlocked(dungeon)
+      .then(async ({ removed, recovered }) => {
+        if (removed.length > 0) await logger.log("info", `Always-Blocked List: ${removed.length} site(s) removed`);
+        if (recovered) await logger.log("info", "Lock Passphrase cleared after its 7-day recovery");
+      })
+      .catch((error: unknown) =>
+        logger.log("warn", `Always-Blocked List tick failed: ${error instanceof Error ? error.message : String(error)}`),
+      );
   }, 1_000);
 
   // Reads the git status the last refresh left on the context; the refresh
@@ -465,6 +482,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
       refreshBlocklist();
     },
     publish: dungeon.publish,
+    credentials: dungeon.credentials,
     appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
     extensions,
     getPort: () => server?.port ?? 0,
@@ -484,6 +502,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     extensions,
     notices,
     protectionGaps,
+    credentials: dungeon.credentials,
   };
 
   try {

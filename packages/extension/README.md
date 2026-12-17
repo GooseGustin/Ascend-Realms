@@ -17,9 +17,11 @@ Preset or Realm allowlist reopens them (ADR-0032).
 
 1. The Service keeps the sites it last enforced in SQLite. After every rescan and every write it
    compares `sites:` in the file with that list and enforces any site the file adds. A line
-   deleted from the file stays enforced, and Focus settings marks it "Removed from
-   Core/Blocklist.md, still blocked". There is no removal in this slice: it will need the Lock
-   Passphrase and a 24-hour wait.
+   deleted from the file stays enforced as a Pending Removal awaiting the Lock Passphrase.
+   A removal from Focus settings (`blocklist.remove { site, passphrase }`) needs the
+   passphrase and lands 24 hours later; until then the site stays in `alwaysBlocked.sites`.
+   When it lands, the Service pushes `blocking.rules` without it. The extension does nothing
+   new for this: it only ever enforces the list it is sent, and it can never loosen it.
 2. Focus settings adds a site with `blocklist.add { site }` (or `POST /api/blocklist/add`), after
    an inline confirmation. The Service writes the file first, then enforces the site.
 3. The list rides every `blocking.rules` as `alwaysBlocked.sites`, beside `dungeon`. It is

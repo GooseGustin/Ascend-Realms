@@ -7,6 +7,7 @@ import type {
   InboxDestination,
   InboxItem,
   Note,
+  PassphraseHolder,
   Preset,
   Project,
   ProtectionGap,
@@ -134,6 +135,10 @@ function dungeonCommand(action: string, body: Record<string, unknown> = {}): Pro
 /** Every Preset change is a POST that answers with the whole list. */
 function presetCommand(action: string, body: Record<string, unknown>): Promise<{ presets: Preset[] }> {
   return request<{ presets: Preset[] }>(`/api/presets/${action}`, { method: "POST", body: JSON.stringify(body) });
+}
+
+function blocklistCommand(action: string, body: Record<string, unknown>): Promise<AlwaysBlockedList> {
+  return request<AlwaysBlockedList>(`/api/blocklist/${action}`, { method: "POST", body: JSON.stringify(body) });
 }
 
 export const api = {
@@ -401,13 +406,18 @@ export const api = {
     remove: (name: string) => presetCommand("delete", { name }),
   },
 
-  // The Always-Blocked List, in Core/Blocklist.md. Both calls answer with the
-  // list as the Service enforces it. There is no remove: loosening the list
-  // needs the Lock Passphrase and a 24-hour wait (ADR-0032).
+  // The Always-Blocked List, in Core/Blocklist.md. Every call answers with
+  // the list as the Service enforces it. Adding applies at once; removing
+  // needs the Lock Passphrase and becomes a Pending Removal that lands 24
+  // hours later (ADR-0032).
   alwaysBlocked: {
     list: () => request<AlwaysBlockedList>("/api/blocklist"),
-    add: (site: string) =>
-      request<AlwaysBlockedList>("/api/blocklist/add", { method: "POST", body: JSON.stringify({ site }) }),
+    add: (site: string) => blocklistCommand("add", { site }),
+    remove: (site: string, passphrase: string) => blocklistCommand("remove", { site, passphrase }),
+    cancel: (site: string) => blocklistCommand("cancel", { site }),
+    setPassphrase: (passphrase: string, holder: PassphraseHolder) =>
+      blocklistCommand("passphrase", { passphrase, holder }),
+    recoverPassphrase: () => blocklistCommand("passphrase/recover", {}),
   },
 
   // Git

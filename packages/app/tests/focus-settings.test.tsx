@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { Preset } from "@ascend/shared";
+import type { AlwaysBlockedList, Preset } from "@ascend/shared";
 import { ApiError } from "../src/api";
+import type { AlwaysBlockedClient } from "../src/focus/AlwaysBlocked";
 import { FocusSettings, freshPresetName, type PresetClient } from "../src/focus/FocusSettings";
 
 afterEach(cleanup);
@@ -58,9 +59,14 @@ function fakeClient(initial: Preset[] = [DEEP, SKIM]) {
 }
 
 /** The Always-Blocked List behind its seam, so the page never reaches for a Service. */
-const alwaysBlockedClient = {
-  list: async () => ({ sites: ["bad.com"], removedFromFile: [] }),
-  add: async (site: string) => ({ sites: ["bad.com", site], removedFromFile: [] }),
+const blocklist = (sites: string[]): AlwaysBlockedList => ({ sites, pending: [], passphrase: { set: true, holder: "self" } });
+const alwaysBlockedClient: AlwaysBlockedClient = {
+  list: async () => blocklist(["bad.com"]),
+  add: async (site: string) => blocklist(["bad.com", site]),
+  remove: async () => blocklist(["bad.com"]),
+  cancel: async () => blocklist(["bad.com"]),
+  setPassphrase: async () => blocklist(["bad.com"]),
+  recoverPassphrase: async () => blocklist(["bad.com"]),
 };
 
 function lastUpdate(client: ReturnType<typeof fakeClient>): [string, Preset] {

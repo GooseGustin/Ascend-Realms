@@ -44,6 +44,7 @@ import {
 import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
 import { BLOCKING_COMMANDS, isBlockingCommand, runBlockingCommand } from "./blocking.js";
+import type { CredentialStore } from "./credentials.js";
 import {
   listProtectionGaps,
   PROTECTION_GAP_EVENT,
@@ -222,6 +223,8 @@ export interface ProtocolContext extends OperationContext {
    * unrelated test needs none; the Service always passes one.
    */
   protectionGaps?: ProtectionGapContext | undefined;
+  /** Where the Lock Passphrase's hash lives (ADR-0032); the Service passes the OS credential store. */
+  credentials?: CredentialStore | undefined;
   now?: (() => number) | undefined;
 }
 
@@ -285,6 +288,7 @@ export function dungeonContext(context: ProtocolContext): DungeonContext {
     onChange: context.onChange,
     now: context.now,
     publish: (type, payload) => publishEvent(context.events, type, payload),
+    credentials: context.credentials,
   };
 }
 

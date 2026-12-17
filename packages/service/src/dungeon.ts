@@ -20,6 +20,7 @@ import {
   resolveEffectiveRules,
 } from "@ascend/shared";
 import { enforcedSites } from "./always-blocked.js";
+import type { CredentialStore } from "./credentials.js";
 import { queryRealms, reindexNote } from "./indexer.js";
 import { type OperationContext, OperationError } from "./operations.js";
 import { loadPresets } from "./presets.js";
@@ -52,6 +53,12 @@ export interface DungeonContext extends OperationContext {
   now?: (() => number) | undefined;
   /** Pushes an event to every socket. */
   publish?: ((type: string, payload: unknown) => void) | undefined;
+  /**
+   * Where the Lock Passphrase's hash lives (ADR-0032). The Always-Blocked
+   * List shares this context; without a store, setting or checking the
+   * passphrase is refused and the list reports it unset.
+   */
+  credentials?: CredentialStore | undefined;
 }
 
 /** Events the Dungeon pushes. */
