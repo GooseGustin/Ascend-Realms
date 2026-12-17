@@ -210,6 +210,18 @@ export interface Note {
    * note read from disk carries it; one built from the index does not.
    */
   version?: string | undefined;
+  /**
+   * The note's frontmatter as the Service's parser reads it, the same parser
+   * the index uses, so the app never parses Markdown to show properties.
+   * Only a note read from disk carries it, alongside `version`.
+   */
+  properties?: Record<string, unknown> | undefined;
+  /**
+   * The note's tags, read from `properties.tags` in any shape Obsidian
+   * accepts, without `#`, repeats or empties. Only a note read from disk
+   * carries them.
+   */
+  tags?: string[] | undefined;
 }
 
 export interface Task {

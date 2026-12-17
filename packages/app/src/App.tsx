@@ -601,6 +601,26 @@ export function App() {
       await load(selectedRealm, path);
     }, "Unable to save note");
 
+  /**
+   * The tags field committed. Whatever was typed is saved first, so the tag
+   * write is based on the note as the user left it; then the Service rewrites
+   * the `tags:` key and the note it answers with becomes the new baseline,
+   * exactly as if it had just been opened.
+   */
+  const saveTags = (path: string, tags: string[]) =>
+    void guard(async () => {
+      await flushDraft();
+      const base = savedContent.current.path === path ? savedContent.current.version : undefined;
+      const next = await api.setNoteTags(path, tags, base);
+      // Another note may have opened while the request was out.
+      if (savedContent.current.path !== path) return;
+      setNote(next);
+      setDraft(next.content);
+      pendingDraft.current = next.content;
+      savedContent.current = { path, content: next.content, version: next.version };
+      setSaveState("saved");
+    }, "Unable to save the tags");
+
   const createRealm = (event: FormEvent) => {
     event.preventDefault();
     const name = realmDraft.name.trim();
@@ -904,6 +924,7 @@ export function App() {
               saveState={saveState}
               pinned={selectedPath ? pins.includes(selectedPath) : false}
               onChange={setDraft}
+              onTags={(tags) => selectedPath && saveTags(selectedPath, tags)}
               onAction={(change) => selectedPath && persistToggle(selectedPath, change)}
               onFollow={followLink}
               highlightLine={highlightLine}

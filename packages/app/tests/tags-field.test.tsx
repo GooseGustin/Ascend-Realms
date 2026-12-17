@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { parseTagInput, splitNote, TagsField, withTags } from "../src/notes/Properties";
+import { formatProperty, parseTagInput, splitNote, TagsField } from "../src/notes/Properties";
 
 afterEach(cleanup);
 
@@ -11,68 +11,65 @@ describe("parseTagInput", () => {
   });
 });
 
-describe("withTags", () => {
-  test("replaces the tags line and leaves every other line alone", () => {
-    const note = "---\nid: 1\ntags: [a]\ncreated: 2026-12-01\n---\nBody\n";
-    expect(withTags(note, ["a", "b"])).toBe(
-      '---\nid: 1\ntags: ["a", "b"]\ncreated: 2026-12-01\n---\nBody\n',
-    );
-  });
-
-  test("replaces a YAML list form whole", () => {
-    const note = "---\ntags:\n  - a\n  - b\nstatus: draft\n---\nBody";
-    expect(withTags(note, ["c"])).toBe('---\ntags: ["c"]\nstatus: draft\n---\nBody');
-  });
-
-  test("adds a tags line to frontmatter that has none", () => {
-    expect(withTags("---\nid: 1\n---\nBody", ["x"])).toBe('---\nid: 1\ntags: ["x"]\n---\nBody');
-  });
-
-  test("gives a note without frontmatter a block holding only the tags", () => {
-    expect(withTags("# 2026-12-14\n", ["daily"])).toBe('---\ntags: ["daily"]\n---\n# 2026-12-14\n');
-  });
-
-  test("clearing the tags removes the line, and the block when nothing else is in it", () => {
-    expect(withTags('---\nid: 1\ntags: ["a"]\n---\nBody', [])).toBe("---\nid: 1\n---\nBody");
-    expect(withTags('---\ntags: ["a"]\n---\nBody', [])).toBe("Body");
-    expect(withTags("Body", [])).toBe("Body");
-  });
-
-  test("keeps CRLF line endings", () => {
-    expect(withTags("---\r\nid: 1\r\n---\r\nBody", ["x"])).toBe(
-      '---\r\nid: 1\r\ntags: ["x"]\r\n---\r\nBody',
-    );
-  });
-});
-
+// Tags arrive from the Service and leave as a list for it to write; the
+// field never sees, parses or rewrites the note's frontmatter (#45).
 describe("TagsField", () => {
-  test("shows the note's tags, and writes the note once, when it loses focus", () => {
-    const writes: string[] = [];
-    const { getByLabelText } = render(
-      <TagsField content={'---\ntags: ["a"]\n---\nBody'} onChange={(next) => writes.push(next)} />,
-    );
+  test("shows the note's tags, and commits once, when it loses focus", () => {
+    const commits: string[][] = [];
+    const { getByLabelText } = render(<TagsField tags={["a"]} onCommit={(next) => commits.push(next)} />);
     const input = getByLabelText("Tags") as HTMLInputElement;
     expect(input.value).toBe("#a");
 
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "#a, b" } });
-    expect(writes).toEqual([]);
+    expect(commits).toEqual([]);
     fireEvent.blur(input);
 
-    expect(writes).toEqual(['---\ntags: ["a", "b"]\n---\nBody']);
+    expect(commits).toEqual([["a", "b"]]);
   });
 
-  test("does not write the note when the tags did not change", () => {
-    const writes: string[] = [];
-    const { getByLabelText } = render(
-      <TagsField content="Body" onChange={(next) => writes.push(next)} />,
-    );
+  test("adds a first tag to a note that has none", () => {
+    const commits: string[][] = [];
+    const { getByLabelText } = render(<TagsField tags={[]} onCommit={(next) => commits.push(next)} />);
+    const input = getByLabelText("Tags") as HTMLInputElement;
+    expect(input.value).toBe("");
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "first" } });
+    fireEvent.blur(input);
+    expect(commits).toEqual([["first"]]);
+  });
+
+  test("never commits a tag twice, however often it is typed", () => {
+    const commits: string[][] = [];
+    const { getByLabelText } = render(<TagsField tags={["a"]} onCommit={(next) => commits.push(next)} />);
+    const input = getByLabelText("Tags");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "#a a new new #new" } });
+    fireEvent.blur(input);
+    expect(commits).toEqual([["a", "new"]]);
+  });
+
+  test("does not commit when the tags did not change", () => {
+    const commits: string[][] = [];
+    const { getByLabelText } = render(<TagsField tags={[]} onCommit={(next) => commits.push(next)} />);
     const input = getByLabelText("Tags");
     fireEvent.focus(input);
     fireEvent.blur(input);
-    expect(writes).toEqual([]);
+    expect(commits).toEqual([]);
   });
 });
+
+describe("formatProperty", () => {
+  test("formats a parsed value without reading any Markdown", () => {
+    expect(formatProperty("draft")).toBe("draft");
+    expect(formatProperty(3)).toBe("3");
+    expect(formatProperty(null)).toBe("—");
+    expect(formatProperty(["a", "b"])).toBe("a, b");
+    expect(formatProperty({ accent: "red", size: 2 })).toBe("accent: red, size: 2");
+  });
+});
+
 
 describe("splitNote", () => {
   test("cuts the block and the blank lines after it off the front, losslessly", () => {

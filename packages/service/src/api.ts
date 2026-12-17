@@ -61,6 +61,7 @@ import {
   OperationError,
   removeTaskAndIndex,
   saveNoteAndIndex,
+  setNoteTags,
   setRealmViewAndIndex,
   serviceStatus,
   tailLogs,
@@ -580,6 +581,20 @@ export async function handleRequest(request: Request, context: RequestContext): 
     if (url.pathname === "/api/reset-cache" && request.method === "POST") {
       const result = await rebuildIndex(context.database, context.vault);
       return sendJson({ ok: true, ...result }, {}, request, port);
+    }
+
+    // A note's tags are a mutation of their own, not a whole-note save: the
+    // editor never holds the frontmatter, and the Service is the only thing
+    // that writes it, through frontmatter.ts.
+    const tagsMatch = url.pathname.match(/^\/api\/notes\/([^/]+)\/tags$/);
+    if (tagsMatch && request.method === "PUT") {
+      const body = await readBody<{ tags?: unknown; baseVersion?: unknown }>(request);
+      return sendJson(
+        await setNoteTags(context, decodePath(tagsMatch[1]!), body.tags, body.baseVersion),
+        {},
+        request,
+        port,
+      );
     }
 
     const noteMatch = url.pathname.match(/^\/api\/notes\/([^/]+)$/);

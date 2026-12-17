@@ -219,6 +219,16 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ content, ...(baseVersion === undefined ? {} : { baseVersion }) }),
     }),
+  /**
+   * Sets a note's tags. The Service rewrites only the `tags:` key of its
+   * frontmatter and answers with the note as it now is. A stale
+   * `baseVersion` is a 409, as for a save.
+   */
+  setNoteTags: (path: string, tags: string[], baseVersion: string | undefined) =>
+    request<Note>(`/api/notes/${encodeURIComponent(path)}/tags`, {
+      method: "PUT",
+      body: JSON.stringify({ tags, ...(baseVersion === undefined ? {} : { baseVersion }) }),
+    }),
   deleteNote: (path: string) =>
     request<{ ok: true }>(`/api/notes/${encodeURIComponent(path)}`, { method: "DELETE" }),
   tasks: (realm: string) => request<{ tasks: Task[] }>(withRealm("/api/tasks", realm)),
