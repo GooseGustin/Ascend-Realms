@@ -27,6 +27,7 @@ import { tags } from "@lezer/highlight";
 import { livePreview, reminderHighlights, type LinkTarget, type TaskToggle } from "./decorations";
 import { imageDropAndPaste, imageResolver, imageUploader, resolverFor } from "./media";
 import { insertFootnote, selectionToolbar, toggleHighlight } from "./annotations";
+import { cardKey } from "./cardButton";
 import { inTable, insertTable, nextCell, previousCell, tableEnter } from "./tables";
 import { InsertBar } from "./InsertBar";
 
@@ -187,6 +188,7 @@ function baseExtensions(
         { key: "Mod-Alt-t", run: (view) => (insertTable(view, 2, 3), true) },
         { key: "Mod-Shift-h", run: toggleHighlight },
         { key: "Mod-Alt-f", run: insertFootnote },
+        cardKey,
       ]),
     ),
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),

@@ -1,6 +1,7 @@
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, type EditorState, type Extension } from "@codemirror/state";
 import { EditorView, showTooltip, WidgetType, type Tooltip } from "@codemirror/view";
+import { cardDraft, openCardPopover } from "./cardButton";
 
 /**
  * Highlights and footnotes: the two ways of marking up a note while studying.
@@ -297,10 +298,11 @@ export function insertFootnote(view: EditorView): boolean {
   return true;
 }
 
-/** The small bar above a selection: highlight it, or footnote it. */
+/** The small bar above a selection: highlight it, footnote it, or make it a Card. */
 function selectionTools(state: EditorState): readonly Tooltip[] {
   const range = state.selection.main;
-  if (range.empty || state.selection.ranges.length > 1) return [];
+  // While the Card popover is open, the bar would float over the same text.
+  if (range.empty || state.selection.ranges.length > 1 || state.field(cardDraft)) return [];
   return [
     {
       pos: range.from,
@@ -323,11 +325,18 @@ function selectionTools(state: EditorState): readonly Tooltip[] {
         };
         button("Highlight", "Highlight (Ctrl+Shift+H)", toggleHighlight);
         button("Footnote", "Add a footnote (Ctrl+Alt+F)", insertFootnote);
+        button("Card", "Make a Card from the selection (Ctrl+Alt+C)", openCardPopover);
         return { dom };
       },
     },
   ];
 }
 
-/** The floating highlight and footnote buttons over a selection. */
-export const selectionToolbar: Extension = showTooltip.computeN(["selection"], selectionTools);
+/**
+ * The floating highlight, footnote and Card buttons over a selection, with
+ * the Card popover the last one opens.
+ */
+export const selectionToolbar: Extension = [
+  cardDraft,
+  showTooltip.computeN(["selection", cardDraft], selectionTools),
+];

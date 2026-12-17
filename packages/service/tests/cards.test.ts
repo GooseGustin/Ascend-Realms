@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { findCards, nextClozeNumber, parseCardLine } from "@ascend/shared";
+import { findCards, findClozeSpans, nextClozeNumber, parseCardLine } from "@ascend/shared";
 
 describe("parseCardLine: question and answer", () => {
   test("`front :: back` is one Card, front to back", () => {
@@ -204,5 +204,15 @@ describe("nextClozeNumber", () => {
   test("is one past the highest number on the line", () => {
     expect(nextClozeNumber("no clozes")).toBe(1);
     expect(nextClozeNumber("{{c1::a}} and {{c3::b}}")).toBe(4);
+  });
+});
+
+describe("findClozeSpans", () => {
+  test("gives each cloze's offsets, answer and hint, skipping inline code", () => {
+    const line = "The {{c1::axillary}} nerve, `{{c9::code}}`, {{c2::C5::root}}";
+    expect(findClozeSpans(line)).toEqual([
+      { number: 1, from: 4, to: 20, answer: "axillary", hint: undefined },
+      { number: 2, from: 44, to: 60, answer: "C5", hint: "root" },
+    ]);
   });
 });

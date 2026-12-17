@@ -162,6 +162,18 @@ interface Cloze {
   hint: string | undefined;
 }
 
+/** One `{{cN::answer}}` or `{{cN::answer::hint}}` in a line, with where it sits. */
+export interface ClozeSpan {
+  /** The `N` of `cN`. */
+  number: number;
+  /** Offset of the opening `{{` in the line. */
+  from: number;
+  /** Offset just past the closing `}}`. */
+  to: number;
+  answer: string;
+  hint: string | undefined;
+}
+
 function findClozes(content: string): Cloze[] {
   const masked = maskInlineCode(content);
   const clozes: Cloze[] = [];
@@ -333,6 +345,21 @@ export function findCards(lines: readonly string[], startIndex = 0): FoundCard[]
   });
 
   return found;
+}
+
+/**
+ * Every cloze in one line, with its offsets, skipping inline code. The editor's
+ * live preview draws each as a pill from this, so what the preview shows as a
+ * cloze is exactly what the indexer counts as one.
+ */
+export function findClozeSpans(line: string): ClozeSpan[] {
+  return findClozes(line).map((cloze) => ({
+    number: cloze.number,
+    from: cloze.start,
+    to: cloze.end,
+    answer: cloze.answer,
+    hint: cloze.hint,
+  }));
 }
 
 /**

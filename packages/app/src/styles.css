@@ -346,6 +346,47 @@ button, input, textarea { font: inherit; color: inherit; }
   font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 6px;
 }
 .cm-selection-tools button:hover { background: var(--realm-wash-hover); color: var(--realm-accent-text); }
+/* A cloze off the cursor: its answer in an accent pill. */
+.cm-cloze {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--realm-accent-text); border-radius: 999px; padding: 0 7px;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+/* The Card popover, opened from the selection bar or Mod+Alt+C. It holds
+   focus while open, so unlike the bar it does not hide with the editor's. */
+.cm-tooltip.cm-card-popover {
+  display: flex; flex-direction: column; gap: 8px; width: 280px; padding: 10px;
+  border-radius: 10px; font-size: 12px; color: var(--ink);
+  background: var(--realm-bg-elevated); border: 1px solid var(--realm-hairline-strong);
+  box-shadow: 0 8px 24px rgb(0 0 0 / .32);
+}
+.cm-card-modes { display: flex; gap: 2px; }
+.cm-card-modes button, .cm-card-actions button {
+  border: none; background: none; cursor: pointer; color: var(--ink);
+  font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 6px;
+}
+.cm-card-modes button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--realm-accent-text);
+}
+.cm-card-modes button:hover, .cm-card-actions button:hover { background: var(--realm-wash-hover); }
+.cm-card-section { display: flex; flex-direction: column; gap: 6px; }
+.cm-card-section[hidden] { display: none; }
+.cm-card-field { display: flex; flex-direction: column; gap: 3px; color: var(--ink-dim); }
+.cm-card-field input {
+  font: inherit; color: var(--ink); background: var(--realm-wash);
+  border: 1px solid var(--realm-hairline); border-radius: 6px; padding: 5px 7px;
+}
+.cm-card-field input:focus {
+  outline: none; border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.cm-card-check { display: flex; align-items: center; gap: 4px; color: var(--ink-dim); }
+.cm-card-check input { accent-color: var(--accent); }
+.cm-card-error { margin: 0; color: var(--danger); }
+.cm-card-error:empty { display: none; }
+.cm-card-actions { display: flex; justify-content: flex-end; gap: 4px; }
+.cm-card-actions .cm-card-create { background: var(--realm-accent); color: var(--on-accent); }
+.cm-card-actions .cm-card-create:hover { background: var(--accent); }
 /* The Highlights panel's rows. */
 .annotation-row {
   display: flex; gap: 8px; width: 100%; text-align: left; cursor: pointer;

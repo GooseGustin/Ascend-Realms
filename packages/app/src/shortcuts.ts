@@ -46,6 +46,7 @@ export const SHORTCUTS: readonly ShortcutRow[] = [
   { keys: "Arrow keys", description: "Move through the file tree; Left and Right fold folders" },
   { keys: "Mod+Shift+H", description: "Highlight the selection, or remove the highlight it is in" },
   { keys: "Mod+Alt+F", description: "Add a footnote at the cursor and type its note at the end" },
+  { keys: "Mod+Alt+C", description: "Make a Card from the selection: a cloze, or a question and answer" },
   { keys: "Mod+Alt+T", description: "Insert a table" },
 ];
 

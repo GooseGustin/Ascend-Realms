@@ -20,7 +20,7 @@ import {
 import { findImages, ImageWidget, imageResolver } from "./media";
 import { TableWidget } from "./tables";
 import type { SyntaxNode } from "@lezer/common";
-import { parseReminderTime } from "@ascend/shared";
+import { findClozeSpans, parseCardLine, parseReminderTime } from "@ascend/shared";
 
 /**
  * Live-preview decorations, Obsidian's model rather than Notion's.
@@ -180,6 +180,42 @@ class CarriedWidget extends WidgetType {
     badge.textContent = `×${this.count}`;
     badge.title = `Carried ${this.count} times`;
     return badge;
+  }
+}
+
+/**
+ * A `{{cN::answer}}` cloze drawn as a pill showing its answer; hovering names
+ * the cloze and its hint. Clicking it puts the cursor on the line, which
+ * reveals the syntax to edit.
+ */
+export class ClozeWidget extends WidgetType {
+  constructor(
+    readonly number: number,
+    readonly answer: string,
+    readonly hint: string | undefined,
+  ) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return (
+      other instanceof ClozeWidget &&
+      other.number === this.number &&
+      other.answer === this.answer &&
+      other.hint === this.hint
+    );
+  }
+
+  override toDOM(): HTMLElement {
+    const pill = document.createElement("span");
+    pill.className = "cm-cloze";
+    pill.textContent = this.answer;
+    pill.title = this.hint ? `Cloze c${this.number}, hint: ${this.hint}` : `Cloze c${this.number}`;
+    return pill;
+  }
+
+  override ignoreEvent(): boolean {
+    return false;
   }
 }
 
@@ -472,6 +508,26 @@ export function buildPreview(
     if (nearCursor(state, highlight.from, highlight.to, focused)) continue;
     decorations.push(Decoration.replace({}).range(highlight.from, highlight.from + 2));
     decorations.push(Decoration.replace({}).range(highlight.to - 2, highlight.to));
+  }
+  // A cloze off the cursor is a pill holding its answer, so the line reads as
+  // prose with the Card's blanks marked. The shared grammar decides what is a
+  // cloze, and a line it makes no Card of, such as a heading, keeps its text.
+  for (let number = 1; number <= state.doc.lines; number += 1) {
+    const line = state.doc.line(number);
+    if (!line.text.includes("{{c") || nearCursor(state, line.from, line.to, focused)) continue;
+    if (!parseCardLine(line.text).cards.some((card) => card.side.startsWith("c"))) continue;
+    for (const span of findClozeSpans(line.text)) {
+      const from = line.from + span.from;
+      const to = line.from + span.to;
+      if (covered().some((range) => from < range.to && to > range.from)) continue;
+      replaced.push({
+        from,
+        to,
+        decoration: Decoration.replace({
+          widget: new ClozeWidget(span.number, span.answer, span.hint),
+        }).range(from, to),
+      });
+    }
   }
   // A footnote marker is its superscript number, and a definition at the end
   // starts with that number, until the cursor comes to edit either.
