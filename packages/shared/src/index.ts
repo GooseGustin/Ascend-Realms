@@ -196,6 +196,29 @@ export interface Realm {
   config: Record<string, unknown>;
 }
 
+/** How many of the Realm page's six grid columns a widget takes. */
+export type WidgetSpan = "full" | "half" | "third";
+
+/** Every span a `widgets:` entry may name, for validation. */
+export const WIDGET_SPANS: readonly WidgetSpan[] = ["full", "half", "third"];
+
+/**
+ * One entry of a Realm's `widgets:` list in `.realm.md` (ADR-0035). The same
+ * widget `id` may appear more than once; `key` names the instance, defaults
+ * to `id`, and is unique within the Realm. `title` and `source` are options:
+ * `source` is a note path or a folder (recursive) inside the Realm, and
+ * absent means the whole Realm. Options a widget does not understand are
+ * kept in the file and ignored.
+ */
+export interface WidgetEntry {
+  id: string;
+  key?: string | undefined;
+  title?: string | undefined;
+  open?: boolean | undefined;
+  span?: WidgetSpan | undefined;
+  source?: string | undefined;
+}
+
 export interface Note {
   path: string;
   id: string | undefined;
