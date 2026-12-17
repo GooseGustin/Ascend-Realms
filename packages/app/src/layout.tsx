@@ -79,6 +79,13 @@ function textOption(value: unknown): string | undefined {
 }
 
 /**
+ * The Layout of a Realm whose `.realm.md` has no `widgets:` block. The page
+ * shows it and the Layout editor starts from it, so the first edit writes
+ * what the user was already looking at.
+ */
+export const DEFAULT_LAYOUT: readonly WidgetEntry[] = [{ id: "notes" }, { id: "task-pool" }];
+
+/**
  * Reads the widget list out of a Realm's `.realm.md`, with a usable default.
  * Options of the wrong type, and options no widget knows, are ignored. Of two
  * entries sharing a key only the first shows: the second would share its
@@ -86,13 +93,9 @@ function textOption(value: unknown): string | undefined {
  * list, so only a hand edit can produce one.
  */
 export function widgetsFor(realm: SharedRealm | undefined): WidgetConfig[] {
-  const declared = realm?.config.widgets;
-  if (!Array.isArray(declared)) {
-    return [
-      { id: "notes", key: "notes", open: true, span: "full" },
-      { id: "task-pool", key: "task-pool", open: true, span: "full" },
-    ];
-  }
+  const declared: readonly unknown[] = Array.isArray(realm?.config.widgets)
+    ? (realm.config.widgets as unknown[])
+    : DEFAULT_LAYOUT;
   const seen = new Set<string>();
   return declared.flatMap((entry) => {
     if (typeof entry !== "object" || entry === null) return [];

@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Pencil, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 import type { Realm } from "@ascend/shared";
 import { ApiError } from "../api";
+import { LayoutEditor } from "./LayoutEditor";
 import { type TrashClient, TrashSettings } from "./TrashSettings";
+import { WIDGET_CATALOGUE, type CatalogueWidget, type LayoutEntry } from "./widgetCatalogue";
+
+/** The id of a Realm row's Layout panel, for the header's `aria-controls`. */
+function layoutId(realm: string): string {
+  return `realm-layout-${realm.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+}
 
 /** The pages of Settings, as tabs across its header. */
 export type SettingsPage = "realms" | "trash" | "focus";
 
 /**
- * Settings → Realms: rename or delete a Realm.
+ * Settings → Realms: each Realm as a collapsible row. The collapsed row
+ * renames or deletes the Realm; expanding it shows the Realm's Layout
+ * (ADR-0035). One row is expanded at a time, and Settings opens on the
+ * Realm in front.
  *
  * Both act on the Realm's folder through the Service, which carries links,
  * pins and the remembered view across a rename, and sends a deleted Realm to
@@ -30,8 +40,20 @@ export function RealmSettings({
   trash,
   onRestored,
   initialPage = "realms",
+  selectedRealm,
+  onSaveLayout,
+  loadFolders,
+  catalogue = WIDGET_CATALOGUE,
 }: {
   realms: Realm[];
+  /** The Realm in front, whose row opens expanded. */
+  selectedRealm?: string | undefined;
+  /** Writes a Realm's Layout and refreshes the Realm page; rejects with the reason. */
+  onSaveLayout: (realm: string, widgets: LayoutEntry[]) => Promise<void>;
+  /** Every folder in a Realm, empty ones too, for the source picker. */
+  loadFolders: (realm: string) => Promise<string[]>;
+  /** The widgets Add widget offers; the app's own catalogue unless a test supplies one. */
+  catalogue?: readonly CatalogueWidget[] | undefined;
   /** Every vault file, to say how many notes a delete takes with it. */
   files: string[];
   /** Resolves once the rename is written and the workspace reloaded; rejects with the reason. */
@@ -47,6 +69,8 @@ export function RealmSettings({
   initialPage?: "realms" | "trash" | undefined;
 }) {
   const [page, setPage] = useState<"realms" | "trash">(initialPage);
+  /** The one Realm whose Layout is showing; Settings opens on the Realm in front. */
+  const [expanded, setExpanded] = useState<string | null>(selectedRealm ?? null);
   /** The Realm whose row is open for renaming or confirming a delete. */
   const [editing, setEditing] = useState<{ realm: string; mode: "rename" | "delete" } | null>(null);
   const [name, setName] = useState("");
@@ -67,6 +91,20 @@ export function RealmSettings({
       setError(caught instanceof ApiError || caught instanceof Error ? caught.message : "Something went wrong");
     } finally {
       setBusy(false);
+    }
+  };
+
+  /**
+   * Writes one Layout edit. A refusal goes to the dialog's error line, the
+   * one Rename and Delete use, and resolves rather than rejects: the editor
+   * then shows the Realm's Layout as it still is on disk.
+   */
+  const saveLayout = async (realm: string, widgets: LayoutEntry[]) => {
+    setError(null);
+    try {
+      await onSaveLayout(realm, widgets);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save the Layout");
     }
   };
 
@@ -136,16 +174,21 @@ export function RealmSettings({
                 const open = editing?.realm === realm.path ? editing.mode : null;
                 const view = realm.config.view as { background?: unknown; accent?: unknown } | undefined;
                 const notes = files.filter((file) => file.startsWith(`${realm.path}/`)).length;
+                const isExpanded = expanded === realm.path;
+                const swatch = (
+                  <span
+                    className="realm-settings-swatch"
+                    style={{
+                      background: typeof view?.background === "string" ? view.background : undefined,
+                      borderColor: typeof view?.accent === "string" ? view.accent : undefined,
+                    }}
+                    aria-hidden="true"
+                  />
+                );
                 return (
-                  <li key={realm.path} className="realm-settings-row">
-                    <span
-                      className="realm-settings-swatch"
-                      style={{
-                        background: typeof view?.background === "string" ? view.background : undefined,
-                        borderColor: typeof view?.accent === "string" ? view.accent : undefined,
-                      }}
-                      aria-hidden="true"
-                    />
+                  <li key={realm.path} className={`realm-settings-item ${isExpanded ? "expanded" : ""}`}>
+                  <div className="realm-settings-row">
+                    {open !== null && swatch}
                     {open === "rename" ? (
                       <form className="flex items-center gap-2 flex-1" onSubmit={(event) => submitRename(event, realm.path)}>
                         <input
@@ -183,12 +226,29 @@ export function RealmSettings({
                       </div>
                     ) : (
                       <>
-                        <span className="flex-1 min-w-0">
-                          <span className="text-sm text-[var(--ink)] font-medium">{realm.name}</span>
-                          <span className="ml-2 font-mono text-[10px] text-[var(--ink-dim)]">
-                            {notes} {notes === 1 ? "note" : "notes"}
+                        {/* The header toggles the Layout. Rename and Delete sit
+                            beside it, not inside it, so they never toggle it. */}
+                        <button
+                          type="button"
+                          className="realm-settings-toggle"
+                          aria-expanded={isExpanded}
+                          aria-controls={isExpanded ? layoutId(realm.path) : undefined}
+                          aria-label={`${realm.name} (${notes} ${notes === 1 ? "note" : "notes"}), Layout`}
+                          onClick={() => setExpanded(isExpanded ? null : realm.path)}
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          )}
+                          {swatch}
+                          <span className="flex-1 min-w-0 text-left">
+                            <span className="text-sm text-[var(--ink)] font-medium">{realm.name}</span>
+                            <span className="ml-2 font-mono text-[10px] text-[var(--ink-dim)]">
+                              {notes} {notes === 1 ? "note" : "notes"}
+                            </span>
                           </span>
-                        </span>
+                        </button>
                         {core ? (
                           <span className="text-[11px] text-[var(--ink-dim)]">Holds the Daily Notes and Inbox</span>
                         ) : (
@@ -220,6 +280,18 @@ export function RealmSettings({
                         )}
                       </>
                     )}
+                  </div>
+                  {isExpanded && (
+                    <div id={layoutId(realm.path)}>
+                      <LayoutEditor
+                        realm={realm}
+                        files={files}
+                        catalogue={catalogue}
+                        loadFolders={loadFolders}
+                        onSave={(widgets) => saveLayout(realm.path, widgets)}
+                      />
+                    </div>
+                  )}
                   </li>
                 );
               })}
