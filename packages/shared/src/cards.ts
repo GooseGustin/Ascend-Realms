@@ -365,10 +365,11 @@ export function findClozeSpans(line: string): ClozeSpan[] {
 /**
  * The number a new cloze on this line should take: one past the highest
  * already there, so the Card button adds `c2` beside an existing `c1` rather
- * than folding the new blank into the old Card.
+ * than folding the new blank into the old Card. A cloze written inside inline
+ * code is not one, so it is skipped the way the indexer skips it.
  */
 export function nextClozeNumber(line: string): number {
   let highest = 0;
-  for (const match of line.matchAll(CLOZE)) highest = Math.max(highest, Number(match[1]));
+  for (const cloze of findClozes(line)) highest = Math.max(highest, cloze.number);
   return highest + 1;
 }
