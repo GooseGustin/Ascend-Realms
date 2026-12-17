@@ -111,6 +111,7 @@ function Launcher({
   realm,
   realms,
   presets,
+  alwaysBlocked,
   focusRequest,
   chosenPreset,
   busy,
@@ -120,6 +121,8 @@ function Launcher({
   realm: string;
   realms: Realm[];
   presets: Preset[];
+  /** The Always-Blocked List as enforced, so the summary resolves the rules as a start would. */
+  alwaysBlocked: string[];
   focusRequest: number;
   /** A Preset picked on the Focus settings page; a new object each time, so picking twice still lands. */
   chosenPreset: { name: string } | undefined;
@@ -158,7 +161,7 @@ function Launcher({
     startButton.current?.focus();
   }, [focusRequest]);
 
-  const rules = resolveEffectiveRules(stringList(realmEntry?.config.allowlist), selected);
+  const rules = resolveEffectiveRules(stringList(realmEntry?.config.allowlist), selected, alwaysBlocked);
   const blocked = rules.hard.length + rules.soft.length + rules.alwaysBlocked.length;
   // A Preset picked on the Focus settings page shows as a chip even when the
   // Realm does not surface it, so the selection is never invisible.
@@ -548,6 +551,7 @@ export function DungeonPanel({
   const [chosenPreset, setChosenPreset] = useState<{ name: string } | undefined>(undefined);
   const [state, setState] = useState<DungeonState | undefined>(undefined);
   const [presets, setPresets] = useState<Preset[]>([]);
+  const [alwaysBlocked, setAlwaysBlocked] = useState<string[]>([]);
   const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -563,6 +567,7 @@ export function DungeonPanel({
       const overview = await client.state();
       accept(overview);
       setPresets(overview.presets);
+      setAlwaysBlocked(overview.alwaysBlocked);
       setLoadError(undefined);
     } catch (caught) {
       setLoadError(messageOf(caught));
@@ -638,6 +643,7 @@ export function DungeonPanel({
             realm={realm}
             realms={realms}
             presets={presets}
+            alwaysBlocked={alwaysBlocked}
             focusRequest={focusRequest}
             chosenPreset={chosenPreset}
             busy={busy}

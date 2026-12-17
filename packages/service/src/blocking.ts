@@ -1,4 +1,16 @@
-import { BLOCKING_MESSAGES, type BlockingRules, blockingRulesFor } from "@ascend/shared";
+import {
+  ALWAYS_BLOCKED_MESSAGES,
+  type AlwaysBlockedList,
+  BLOCKING_MESSAGES,
+  type BlockingRules,
+  blockingRulesFor,
+} from "@ascend/shared";
+import {
+  addAlwaysBlockedSite,
+  alwaysBlockedList,
+  enforcedSites,
+  syncAlwaysBlocked,
+} from "./always-blocked.js";
 import { type DungeonContext, dungeonState, passSoftBlock, recordBlockedAttempts } from "./dungeon.js";
 import { OperationError } from "./operations.js";
 
@@ -17,8 +29,11 @@ import { OperationError } from "./operations.js";
  * browser: a pass typed in Chrome opens the site in Edge as well, and it ends
  * on the Service clock (`tickDungeon`), which pushes the rules again.
  *
- * The Always-Blocked List (issue #15) joins `currentBlockingRules` as a
- * second source; nothing else here needs to change for it.
+ * The Always-Blocked List (issue #15) is the second source in
+ * `currentBlockingRules`. Its sites are blocked with no end time, so they are
+ * pushed whether or not a Dungeon runs, and every change to the list, from
+ * Focus settings or from a rescan of `Core/Blocklist.md`, pushes the rules
+ * again.
  */
 
 /** The socket commands this module answers. */
@@ -26,6 +41,8 @@ export const BLOCKING_COMMANDS = [
   BLOCKING_MESSAGES.rules,
   BLOCKING_MESSAGES.attempts,
   BLOCKING_MESSAGES.pass,
+  ALWAYS_BLOCKED_MESSAGES.list,
+  ALWAYS_BLOCKED_MESSAGES.add,
 ] as const;
 
 /** Whether a command type belongs to this module. */
@@ -42,7 +59,31 @@ export interface BlockingCaller {
 
 /** The rules every browser should be enforcing right now. */
 export function currentBlockingRules(context: DungeonContext): BlockingRules {
-  return blockingRulesFor(dungeonState(context).run);
+  return blockingRulesFor(dungeonState(context).run, enforcedSites(context.database));
+}
+
+function announceRules(context: DungeonContext): void {
+  context.publish?.(BLOCKING_MESSAGES.rules, currentBlockingRules(context));
+}
+
+/**
+ * Brings the Always-Blocked List up to date with `Core/Blocklist.md`, as the
+ * index now has it, and pushes the rules to every browser when that blocked
+ * anything new. The Service calls it after every rescan and every write, so
+ * a site typed into the file in Obsidian is blocked as soon as it is seen.
+ * Returns the sites newly enforced.
+ */
+export function refreshAlwaysBlocked(context: DungeonContext): string[] {
+  const added = syncAlwaysBlocked(context);
+  if (added.length > 0) announceRules(context);
+  return added;
+}
+
+/** Adds a site to the Always-Blocked List and, if it was not blocked already, tells every browser. */
+async function addSite(context: DungeonContext, site: unknown): Promise<AlwaysBlockedList> {
+  const added = await addAlwaysBlockedSite(context, site);
+  if (added.length > 0) announceRules(context);
+  return alwaysBlockedList(context.database);
 }
 
 type Payload = Record<string, unknown>;
@@ -60,19 +101,25 @@ function requireExtension(caller: BlockingCaller, what: string): void {
 }
 
 /**
- * Runs one `blocking.*` command. `blocking.rules` is open to any client, since
- * the rules are what the launcher already shows; reporting blocked attempts
- * and passing a Soft Block are the extension's alone.
+ * Runs one `blocking.*` or `blocklist.*` command. `blocking.rules` is open to
+ * any client, since the rules are what the launcher already shows; reporting
+ * blocked attempts and passing a Soft Block are the extension's alone. Adding
+ * to the Always-Blocked List is open to any client too: it only ever
+ * tightens, which is safe to apply at once whoever asks.
  */
-export function runBlockingCommand(
+export async function runBlockingCommand(
   context: DungeonContext,
   type: string,
   payload: Payload,
   caller: BlockingCaller,
-): unknown {
+): Promise<unknown> {
   switch (type) {
     case BLOCKING_MESSAGES.rules:
       return currentBlockingRules(context);
+    case ALWAYS_BLOCKED_MESSAGES.list:
+      return alwaysBlockedList(context.database);
+    case ALWAYS_BLOCKED_MESSAGES.add:
+      return addSite(context, payload.site);
     case BLOCKING_MESSAGES.attempts: {
       requireExtension(caller, "blocked attempts");
       const { runId, count } = payload;

@@ -30,8 +30,9 @@ export interface Preset {
 
 /**
  * The rules a Dungeon runs under, resolved once at start. `alwaysBlocked` is
- * the Always-Blocked List (ADR-0032), which no allowlist reopens; it is empty
- * until that list ships.
+ * the Always-Blocked List (ADR-0032) as it stood then, which no allowlist
+ * reopens. The list also travels on its own in `BlockingRules`, with no end
+ * time, so a site added mid-run is blocked at once.
  */
 export interface EffectiveRules {
   alwaysBlocked: string[];
@@ -95,9 +96,14 @@ export interface DungeonState {
   last: SessionRecord | undefined;
 }
 
-/** The state plus the Presets, which the launcher needs and state events do not carry. */
+/** The state plus what the launcher needs and state events do not carry. */
 export interface DungeonOverview extends DungeonState {
   presets: Preset[];
+  /**
+   * The Always-Blocked List's sites as the Service enforces them, so the
+   * launcher's summary resolves the rules exactly as a start would.
+   */
+  alwaysBlocked: string[];
 }
 
 function hostList(values: string[]): string[] {

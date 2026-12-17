@@ -19,6 +19,7 @@ function rulesFor(
   passes: SoftPass[] = [],
 ): BlockingRules {
   return {
+    alwaysBlocked: { sites: [] },
     dungeon: {
       runId,
       endsAt,
@@ -37,7 +38,7 @@ function fakeBrowser() {
   let now = NOW;
   let online = false;
   let refuseRules: string | undefined;
-  let serviceRules: BlockingRules = { dungeon: undefined };
+  let serviceRules: BlockingRules = { alwaysBlocked: { sites: [] }, dungeon: undefined };
   const requests: Array<{ type: string; payload: Record<string, unknown> }> = [];
   const expiries: Array<number | undefined> = [];
   const errors: string[] = [];
@@ -121,7 +122,7 @@ describe("the enforcer", () => {
     const browser = fakeBrowser();
     const enforcer = browser.wake();
     await enforcer.receive(rulesFor("run-1", ["facebook.com"]));
-    await enforcer.receive({ dungeon: undefined });
+    await enforcer.receive({ alwaysBlocked: { sites: [] }, dungeon: undefined });
     expect(browser.dynamic()).toEqual([]);
     expect(browser.expiries.at(-1)).toBeUndefined();
   });
@@ -147,7 +148,7 @@ describe("the enforcer", () => {
     const browser = fakeBrowser();
     await browser.wake().receive(rulesFor("run-1", ["youtube.com"]));
     browser.setOnline(true);
-    browser.setServiceRules({ dungeon: undefined });
+    browser.setServiceRules({ alwaysBlocked: { sites: [] }, dungeon: undefined });
     await browser.wake().connected();
     expect(browser.dynamic()).toEqual([]);
   });
@@ -163,6 +164,29 @@ describe("the enforcer", () => {
     browser.setNow(ENDS + 1_000);
     await browser.wake().reconcile();
     expect(browser.dynamic()).toEqual([]);
+  });
+
+  test("keeps the Always-Blocked List with no Service and no end time, through the run's end", async () => {
+    const browser = fakeBrowser();
+    await browser.wake().receive({ ...rulesFor("run-1", ["facebook.com"]), alwaysBlocked: { sites: ["reddit.com"] } });
+    expect(blockedHosts(browser.dynamic())).toEqual(["facebook.com", "reddit.com"]);
+    // The Service is gone; the run's end-time alarm wakes the worker.
+    browser.setNow(ENDS + 1_000);
+    await browser.wake().reconcile();
+    expect(blockedHosts(browser.dynamic())).toEqual(["reddit.com"]);
+    expect(browser.expiries.at(-1)).toBeUndefined();
+    // A year on, after any number of wakes, it is still there.
+    browser.setNow(ENDS + 365 * 24 * 60 * 60_000);
+    await browser.wake().reconcile();
+    expect(blockedHosts(browser.dynamic())).toEqual(["reddit.com"]);
+  });
+
+  test("a message with a malformed Always-Blocked List is ignored, never read as an empty one", async () => {
+    const browser = fakeBrowser();
+    const enforcer = browser.wake();
+    await enforcer.receive({ alwaysBlocked: { sites: ["reddit.com"] }, dungeon: undefined });
+    await enforcer.receive({ alwaysBlocked: { sites: "everything" }, dungeon: undefined });
+    expect(blockedHosts(browser.dynamic())).toEqual(["reddit.com"]);
   });
 
   test("does not rewrite rules that are already right", async () => {
@@ -292,7 +316,7 @@ describe("Soft Block passes", () => {
   test("ending with the run reloads nothing: the site is simply open", async () => {
     const browser = fakeBrowser();
     await browser.wake().receive(passed());
-    await browser.wake().receive({ dungeon: undefined });
+    await browser.wake().receive({ alwaysBlocked: { sites: [] }, dungeon: undefined });
     expect(browser.dynamic()).toEqual([]);
     expect(browser.closed).toEqual([]);
   });

@@ -19,6 +19,7 @@ import {
   PASS_MINUTES,
   resolveEffectiveRules,
 } from "@ascend/shared";
+import { enforcedSites } from "./always-blocked.js";
 import { queryRealms, reindexNote } from "./indexer.js";
 import { type OperationContext, OperationError } from "./operations.js";
 import { loadPresets } from "./presets.js";
@@ -190,7 +191,16 @@ export function dungeonState(context: DungeonContext): DungeonState {
 
 /** The state plus the Presets, which the launcher needs and events do not carry. */
 export function dungeonOverview(context: DungeonContext): DungeonOverview {
-  return { ...dungeonState(context), presets: loadPresets(context) };
+  return {
+    ...dungeonState(context),
+    presets: loadPresets(context),
+    alwaysBlocked: enforcedSites(context.database),
+  };
+}
+
+/** The rules to push for a run: its own, and the Always-Blocked List's, which have no end time. */
+function rulesFor(context: DungeonContext, run: DungeonRun | undefined) {
+  return blockingRulesFor(run, enforcedSites(context.database));
 }
 
 /**
@@ -201,7 +211,7 @@ export function dungeonOverview(context: DungeonContext): DungeonOverview {
  */
 function announce(context: DungeonContext): DungeonState {
   const state = dungeonState(context);
-  context.publish?.(BLOCKING_MESSAGES.rules, blockingRulesFor(state.run));
+  context.publish?.(BLOCKING_MESSAGES.rules, rulesFor(context, state.run));
   context.publish?.(DUNGEON_EVENTS.state, state);
   return state;
 }
@@ -252,7 +262,10 @@ export function startDungeon(context: DungeonContext, input: StartInput): Dungeo
     overrides: 0,
     blockedAttempts: 0,
     needsPhrase: preset?.phrase !== undefined,
-    rules: resolveEffectiveRules(stringList(realm.config.allowlist), preset),
+    // The Always-Blocked List as enforced now, so the run's allowlist never
+    // names a site that list blocks; a site added mid-run reaches the
+    // browsers through the list's own field, which has no end time.
+    rules: resolveEffectiveRules(stringList(realm.config.allowlist), preset, enforcedSites(context.database)),
     passes: [],
     phrase: preset?.phrase,
     seenAt: now,
@@ -428,11 +441,17 @@ export function passSoftBlock(
   if (host === undefined || !soft.has(host)) {
     throw new OperationError("not_soft_block", `"${input.host}" is not a Soft Block in this Dungeon`, 400);
   }
+  // A site put on the Always-Blocked List mid-run stays a Soft Block in the
+  // run's fixed rules, but the list outranks it in every browser. A pass
+  // would open nothing and still count an Override, so none is granted.
+  if (enforcedSites(context.database).some((site) => host === site || host.endsWith(`.${site}`))) {
+    throw new OperationError("always_blocked", `"${host}" is on the Always-Blocked List`, 400);
+  }
   checkPhrase(run, input.phrase);
   const now = clock(context);
   const passes = openPasses(run, now);
   const existing = passes.find((pass) => pass.host === host);
-  if (existing) return { pass: existing, rules: blockingRulesFor(publicRun({ ...run, passes })) };
+  if (existing) return { pass: existing, rules: rulesFor(context, publicRun({ ...run, passes })) };
 
   const pass: SoftPass = { host, until: now + PASS_MINUTES * 60_000 };
   writeSlot(context, "run", {
@@ -442,7 +461,7 @@ export function passSoftBlock(
     seenAt: now,
   } satisfies StoredRun);
   const state = announce(context);
-  return { pass, rules: blockingRulesFor(state.run) };
+  return { pass, rules: rulesFor(context, state.run) };
 }
 
 /** Clears the ended summary, returning the panel to its launcher. */

@@ -57,6 +57,12 @@ function fakeClient(initial: Preset[] = [DEEP, SKIM]) {
   return client;
 }
 
+/** The Always-Blocked List behind its seam, so the page never reaches for a Service. */
+const alwaysBlockedClient = {
+  list: async () => ({ sites: ["bad.com"], removedFromFile: [] }),
+  add: async (site: string) => ({ sites: ["bad.com", site], removedFromFile: [] }),
+};
+
 function lastUpdate(client: ReturnType<typeof fakeClient>): [string, Preset] {
   const calls = client.update.mock.calls;
   return calls[calls.length - 1] as [string, Preset];
@@ -68,7 +74,7 @@ function presetList() {
 
 describe("FocusSettings — listing", () => {
   test("lists every Preset and opens the first", async () => {
-    render(<FocusSettings onClose={() => undefined} client={fakeClient()} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={fakeClient()} />);
     expect(await presetList().findByRole("button", { name: /Deep/ })).toBeTruthy();
     expect(presetList().getByRole("button", { name: /Skim/ })).toBeTruthy();
     const editor = screen.getByRole("group", { name: "Edit Deep" });
@@ -81,18 +87,20 @@ describe("FocusSettings — listing", () => {
     expect(within(reddit).getByRole("button", { name: "Soft" }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  test("leaves room for the Always-Blocked List", async () => {
-    render(<FocusSettings onClose={() => undefined} client={fakeClient()} />);
+  test("shows the Always-Blocked List beside the Presets", async () => {
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={fakeClient()} />);
     await presetList().findByRole("button", { name: /Deep/ });
-    expect(screen.getByRole("region", { name: /Always-Blocked List/ })).toBeTruthy();
+    const always = within(screen.getByRole("region", { name: /Always-Blocked List/ }));
+    expect(await always.findByText("bad.com")).toBeTruthy();
+    expect(always.getByLabelText("Always block a site")).toBeTruthy();
   });
 
   test("reads the file again when the revision moves, so a hand edit shows up", async () => {
     const client = fakeClient();
-    const view = render(<FocusSettings revision={0} onClose={() => undefined} client={client} />);
+    const view = render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} revision={0} onClose={() => undefined} client={client} />);
     await presetList().findByRole("button", { name: /Deep/ });
     client.handEdit([DEEP, SKIM, { ...SKIM, name: "Obsidian" }]);
-    view.rerender(<FocusSettings revision={1} onClose={() => undefined} client={client} />);
+    view.rerender(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} revision={1} onClose={() => undefined} client={client} />);
     expect(await presetList().findByRole("button", { name: /Obsidian/ })).toBeTruthy();
   });
 });
@@ -101,7 +109,7 @@ describe("FocusSettings — editing", () => {
   test("switching a site from Hard to Soft writes at once", async () => {
     const client = fakeClient();
     const onChanged = mock(() => undefined);
-    render(<FocusSettings onClose={() => undefined} onChanged={onChanged} client={client} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} onChanged={onChanged} client={client} />);
     const youtube = await screen.findByRole("group", { name: "How youtube.com is blocked" });
     fireEvent.click(within(youtube).getByRole("button", { name: "Soft" }));
     await waitFor(() => expect(client.update).toHaveBeenCalledTimes(1));
@@ -115,7 +123,7 @@ describe("FocusSettings — editing", () => {
 
   test("adding a blocked site normalises it and blocks it Hard", async () => {
     const client = fakeClient();
-    render(<FocusSettings onClose={() => undefined} client={client} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={client} />);
     const input = await screen.findByLabelText("Block a site");
     fireEvent.change(input, { target: { value: "https://News.YCombinator.com/news" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -127,7 +135,7 @@ describe("FocusSettings — editing", () => {
 
   test("a site that is not a hostname is refused before anything is written", async () => {
     const client = fakeClient();
-    render(<FocusSettings onClose={() => undefined} client={client} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={client} />);
     const input = await screen.findByLabelText("Allow a site");
     fireEvent.change(input, { target: { value: "not a site" } });
     fireEvent.click(within(screen.getByRole("region", { name: "Allowed sites" })).getByRole("button", { name: "Add" }));
@@ -137,7 +145,7 @@ describe("FocusSettings — editing", () => {
 
   test("removing an allowed site writes at once", async () => {
     const client = fakeClient();
-    render(<FocusSettings onClose={() => undefined} client={client} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Stop allowing docs.rs" }));
     await waitFor(() => expect(client.update).toHaveBeenCalledTimes(1));
     expect(lastUpdate(client)[1].allowlist).toEqual([]);
@@ -145,7 +153,7 @@ describe("FocusSettings — editing", () => {
 
   test("text fields save when left, and a rename keeps the Preset open", async () => {
     const client = fakeClient();
-    render(<FocusSettings onClose={() => undefined} client={client} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={client} />);
     const editor = await screen.findByRole("group", { name: "Edit Deep" });
     const name = within(editor).getByLabelText("Name");
     fireEvent.change(name, { target: { value: "Deep Work" } });
@@ -164,7 +172,7 @@ describe("FocusSettings — editing", () => {
 
   test("a name another Preset holds is refused inline", async () => {
     const client = fakeClient();
-    render(<FocusSettings onClose={() => undefined} client={client} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={client} />);
     const editor = await screen.findByRole("group", { name: "Edit Deep" });
     const name = within(editor).getByLabelText("Name");
     fireEvent.change(name, { target: { value: "skim" } });
@@ -175,7 +183,7 @@ describe("FocusSettings — editing", () => {
 
   test("New Preset creates one at once under a free name and opens it", async () => {
     const client = fakeClient();
-    render(<FocusSettings onClose={() => undefined} client={client} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "New Preset" }));
     await waitFor(() => expect(client.create).toHaveBeenCalledTimes(1));
     expect(client.create.mock.calls[0]![0].name).toBe("New Preset");
@@ -186,7 +194,7 @@ describe("FocusSettings — editing", () => {
   test("deleting asks inline, never through a browser dialog", async () => {
     const confirmSpy = spyOn(window, "confirm");
     const client = fakeClient();
-    render(<FocusSettings onClose={() => undefined} client={client} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={client} />);
     await screen.findByRole("group", { name: "Edit Deep" });
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(client.remove).not.toHaveBeenCalled();
@@ -203,7 +211,7 @@ describe("FocusSettings — editing", () => {
     client.update.mockImplementationOnce(async () => {
       throw new ApiError(400, "A phrase cannot hold both ' and \", or ' and a backslash");
     });
-    render(<FocusSettings onClose={() => undefined} client={client} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Stop allowing docs.rs" }));
     expect((await screen.findByRole("alert")).textContent).toContain("A phrase cannot hold");
   });
@@ -212,7 +220,7 @@ describe("FocusSettings — editing", () => {
 describe("FocusSettings — from the launcher", () => {
   test("offers to use the open Preset in the launcher", async () => {
     const onChoose = mock((_name: string) => undefined);
-    render(<FocusSettings onClose={() => undefined} onChoose={onChoose} client={fakeClient()} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={() => undefined} onChoose={onChoose} client={fakeClient()} />);
     fireEvent.click(await presetList().findByRole("button", { name: /Skim/ }));
     fireEvent.click(screen.getByRole("button", { name: "Use in the launcher" }));
     expect(onChoose).toHaveBeenCalledWith("Skim");
@@ -220,7 +228,7 @@ describe("FocusSettings — from the launcher", () => {
 
   test("Escape closes the page", async () => {
     const onClose = mock(() => undefined);
-    render(<FocusSettings onClose={onClose} client={fakeClient()} />);
+    render(<FocusSettings alwaysBlockedClient={alwaysBlockedClient} onClose={onClose} client={fakeClient()} />);
     await presetList().findByRole("button", { name: /Deep/ });
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Focus settings" }), { key: "Escape" });
     expect(onClose).toHaveBeenCalled();

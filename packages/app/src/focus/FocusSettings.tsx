@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Plus, ShieldBan, Trash2, X } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
 import type { Preset, PresetBlock, ProtectionGap } from "@ascend/shared";
-import { normaliseHost, presetBlocks } from "@ascend/shared";
+import { presetBlocks } from "@ascend/shared";
 import { api, ApiError } from "../api";
+import { AddSite, inputClass } from "./AddSite";
+import { AlwaysBlocked, type AlwaysBlockedClient } from "./AlwaysBlocked";
 import { ProtectionGaps } from "./ProtectionGaps";
 import { SettingsTabs } from "../settings/RealmSettings";
 
@@ -19,9 +21,10 @@ import { SettingsTabs } from "../settings/RealmSettings";
  * up after a rescan.
  *
  * Deleting asks inline, never through a browser dialog (HANDOFF.md §6.4).
- * The Always-Blocked List gets its own section beside the Presets when it
- * ships; the space for it is already here. Protection Gaps (issue #22) sit
- * below both, across the page, because they report on every rule at once.
+ * The Always-Blocked List (issue #15) has its own section beside the
+ * Presets, so the difference between instant and delayed rules is visible on
+ * one page. Protection Gaps (issue #22) sit below both, across the page,
+ * because they report on every rule at once.
  */
 
 /** The slice of the client this page uses; a seam for tests. */
@@ -58,67 +61,7 @@ export function freshPresetName(presets: Preset[]): string {
   }
 }
 
-const inputClass =
-  "w-full rounded border border-[var(--ink-line)] bg-[var(--page-2)] text-[var(--ink)] text-xs px-2 py-1.5";
 const labelClass = "flex flex-col gap-1 text-[10px] uppercase tracking-wide text-[var(--ink-dim)]";
-
-/** An input that adds one site to a list, rejecting what is not a hostname. */
-function AddSite({
-  label,
-  disabled,
-  onAdd,
-}: {
-  label: string;
-  disabled: boolean;
-  onAdd: (host: string) => boolean;
-}) {
-  const [value, setValue] = useState("");
-  const [error, setError] = useState<string | undefined>(undefined);
-  const submit = () => {
-    if (!value.trim()) return;
-    const host = normaliseHost(value);
-    if (!host) {
-      setError(`"${value.trim()}" is not a site`);
-      return;
-    }
-    if (onAdd(host)) {
-      setValue("");
-      setError(undefined);
-    } else {
-      setError(`${host} is already listed`);
-    }
-  };
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="flex gap-1.5">
-        <input
-          aria-label={label}
-          value={value}
-          placeholder="example.com"
-          disabled={disabled}
-          onChange={(event) => setValue(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              submit();
-            }
-          }}
-          className={`${inputClass} font-mono`}
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <button type="button" className="ghost-button compact shrink-0" onClick={submit} disabled={disabled}>
-          Add
-        </button>
-      </div>
-      {error && (
-        <p role="alert" className="text-[11px] text-[var(--danger)]">
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
 
 /** One Preset's editor. Keyed by name, so switching Preset starts its drafts afresh. */
 function PresetEditor({
@@ -401,8 +344,11 @@ export function FocusSettings({
   client = api.presets,
   gapRevision = 0,
   loadGaps,
+  alwaysBlockedClient,
   onShowPage,
 }: {
+  /** Reads and adds to the Always-Blocked List; a seam for tests, defaulting to the Service. */
+  alwaysBlockedClient?: AlwaysBlockedClient | undefined;
   /** Present when opened from the gear: shows the Settings tabs, and switches to another page. */
   onShowPage?: ((page: "realms" | "trash") => void) | undefined;
   /** Moves on every `protection.gap` event, so the Protection Gaps list reads again. */
@@ -574,21 +520,7 @@ export function FocusSettings({
             </div>
           </section>
 
-          {/* The Always-Blocked List (ADR-0032) lands here, beside the
-              Presets, so the difference between instant and delayed rules is
-              visible on one page. */}
-          <section aria-labelledby="focus-always-blocked" className="focus-settings-always">
-            <h3
-              id="focus-always-blocked"
-              className="text-[10px] uppercase tracking-wide text-[var(--ink-dim)] inline-flex items-center gap-1"
-            >
-              <ShieldBan className="w-3.5 h-3.5" /> Always-Blocked List
-            </h3>
-            <p className="mt-1 text-[11px] text-[var(--ink-dim)] leading-relaxed">
-              Sites and categories blocked at all times, in or out of a Dungeon. Adding applies at
-              once; removing waits for the Lock Passphrase and 24 hours. Not built yet.
-            </p>
-          </section>
+          <AlwaysBlocked revision={revision} {...(alwaysBlockedClient ? { client: alwaysBlockedClient } : {})} />
 
           <ProtectionGaps revision={gapRevision} {...(loadGaps ? { load: loadGaps } : {})} />
         </div>

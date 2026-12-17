@@ -24,6 +24,7 @@ import { connectionClosed, createNoticeDispatcher, raiseNotice, stopNotices } fr
 import * as trash from "./trash.js";
 import { createAuthState } from "./auth.js";
 import { type DungeonContext, recordHeartbeat, recoverDungeon, tickDungeon } from "./dungeon.js";
+import { refreshAlwaysBlocked } from "./blocking.js";
 import { describeGitState, serviceState } from "./operations.js";
 import {
   authorizeUpgrade,
@@ -231,10 +232,16 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
       );
     }
   };
+  // Compares Core/Blocklist.md, as the index now has it, with the
+  // Always-Blocked List the Service enforces, and pushes the rules when the
+  // file added a site (ADR-0032). Bound once the Dungeon's context exists
+  // below, since the rules it pushes carry the run as well.
+  let refreshBlocklist = (): void => undefined;
   // Mutations from either transport report the files they wrote here.
   const onChange = (paths: string[]): void => {
     publishEvent(events, EVENTS.indexChanged, { paths, changed: paths.length, removed: 0 });
     rescheduleReminders();
+    refreshBlocklist();
   };
   // A Reminder whose time passed while the Service was down fires now, late.
   rescheduleReminders();
@@ -248,6 +255,21 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     onChange,
     publish: (type, payload) => publishEvent(events, type, payload),
   };
+  refreshBlocklist = () => {
+    try {
+      const added = refreshAlwaysBlocked(dungeon);
+      // A count only: the log never carries what the user chose to block.
+      if (added.length > 0) void logger.log("info", `Always-Blocked List: ${added.length} site(s) added`);
+    } catch (error) {
+      void logger.log(
+        "warn",
+        `Always-Blocked List refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
+  // Sites added to the file while the Service was down, or every site in it
+  // when the cache was lost, are enforced before any browser asks.
+  refreshBlocklist();
   try {
     const recovered = await recoverDungeon(dungeon);
     if (recovered !== "none") await logger.log("info", `Dungeon ${recovered} after restart`);
@@ -305,6 +327,9 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     // scan means the rewritten Inbox.md is indexed in the same tick.
     await sweepReviewed(inboxContext);
     const scan = await scanVault(database.database, vault);
+    // Straight after the scan, before git is asked anything slow, so a site
+    // typed into Core/Blocklist.md is blocked as soon as it is seen.
+    refreshBlocklist();
     await git.gitStatus(gitContext);
     const current = observe();
     publishObservation(events, lastObservation, current, scan);
@@ -435,7 +460,10 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     auth,
     startedAt,
     onChange,
-    onRescan: rescheduleReminders,
+    onRescan: () => {
+      rescheduleReminders();
+      refreshBlocklist();
+    },
     publish: dungeon.publish,
     appDistDirectory: path.resolve(import.meta.dirname, "../../app/dist"),
     extensions,

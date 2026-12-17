@@ -24,6 +24,14 @@ clean. If the numbers below disagree with the repo, the repo is right — ask fo
 > `requestDomains` matches subdomains, so the priority order (always-blocked > allowed now >
 > Hard > open pass > Soft) is what stops a pass on `google.com` from reopening a Hard
 > `mail.google.com`. Change a priority only with `tests/rules.test.ts` open.
+>
+> **Always-Blocked List, add only (#15).** `Core/Blocklist.md` (`sites:`, `categories:`) is
+> seeded on bootstrap. The Service keeps the sites it enforces in SQLite (`always_blocked`,
+> `009_always_blocked.sql`, not rebuildable) and, after every rescan and every write, enforces
+> any site the file adds (`service/src/always-blocked.ts`, `refreshAlwaysBlocked` in
+> `blocking.ts`). A line deleted from the file stays enforced; there is no removal yet (#16).
+> The list rides `blocking.rules` as `alwaysBlocked.sites`, with no end time, and compiles at
+> priority 300 with or without a run. `categories:` is kept in the file but not enforced yet (#17).
 
 ---
 
@@ -329,6 +337,7 @@ and `logs` — the routes work; nothing in the UI calls them yet.
 ├── Tasks.md                ├── Daily/           YYYY-MM-DD.md, no frontmatter
 ├── Inbox.md                ├── Sessions/        YYYY-MM-DD.md
 ├── Projects/               ├── Presets.md
+│                           ├── Blocklist.md     the Always-Blocked List (ADR-0032)
 └── free-form notes         ├── Profile.md, Schedule.md, Goals.md
                             ├── Inbox.md         the ONE inbox (ADR-0025)
                             └── Tasks.md, Welcome.md, Projects/

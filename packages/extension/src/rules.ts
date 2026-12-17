@@ -58,6 +58,12 @@ export const RULE_PRIORITY = {
 /** Where a blocked page load is sent instead: a page saying why, which counts the attempt. */
 export const BLOCKED_PAGE = "/blocked.html";
 
+/**
+ * Added to the blocked page's query for a site on the Always-Blocked List, so
+ * the page says why it is closed: not until a Dungeon ends, but at all times.
+ */
+export const ALWAYS_BLOCKED_QUERY = "&list=always";
+
 /** Where a Soft Block page load is sent: the challenge that takes the Preset's phrase. */
 export const CHALLENGE_PAGE = "/challenge.html";
 
@@ -120,31 +126,22 @@ function chunks(hosts: string[]): string[][] {
  * that is how the extension keeps enforcing through a Service that went away,
  * and still lets go when the run was due to end. A Soft Block pass stops at
  * its own `until` the same way, so a pass the Service could not take back
- * still closes after its ten minutes.
+ * still closes after its ten minutes. The Always-Blocked List has no end
+ * time: its rules stay for as long as the browser holds the list.
  */
 export function compileRules(blocking: BlockingRules | undefined, now: number): DnrRule[] {
-  const dungeon = blocking?.dungeon;
-  if (!dungeon || now >= dungeon.endsAt) return [];
-
-  const always = validHosts(dungeon.rules.alwaysBlocked);
-  const alwaysSet = new Set(always);
-  const hard = validHosts(dungeon.rules.hard).filter((host) => !alwaysSet.has(host));
-  const hardSet = new Set(hard);
-  const soft = validHosts(dungeon.rules.soft).filter((host) => !alwaysSet.has(host) && !hardSet.has(host));
-  if (always.length === 0 && hard.length === 0 && soft.length === 0) return [];
-  const allowed = validHosts(dungeon.rules.allowlist).filter((host) => !alwaysSet.has(host));
-  // Only a pass on a site this run challenges opens anything; a pass for any
-  // other host would be an allow rule the Service never meant.
-  const softSet = new Set(soft);
-  const passed = validHosts(
-    dungeon.passes.filter((pass) => pass.until > now).map((pass) => pass.host),
-  ).filter((host) => softSet.has(host));
-
+  const listed = blocking?.alwaysBlocked.sites ?? [];
+  const running = blocking?.dungeon;
+  const dungeon = running && now < running.endsAt ? running : undefined;
+  // The Always-Blocked List has no end time, so it is compiled whether or not
+  // a run is in force. The run's own copy of it, fixed at start, is merged in
+  // rather than trusted to match: a site on either is always blocked.
+  const always = validHosts([...listed, ...(dungeon?.rules.alwaysBlocked ?? [])]);
   const rules: DnrRule[] = [];
   const add = (rule: Omit<DnrRule, "id">): void => {
     rules.push({ id: rules.length + 1, ...rule });
   };
-  const block = (hosts: string[], priority: number, page = BLOCKED_PAGE): void => {
+  const block = (hosts: string[], priority: number, page: string = BLOCKED_PAGE, query = ""): void => {
     // Each page load gets a redirect to the blocked page, which names the site
     // and is how the attempt is counted. Frames are blocked outright: a
     // blocked embed is not a visit the user tried to make.
@@ -154,7 +151,7 @@ export function compileRules(blocking: BlockingRules | undefined, now: number): 
         priority,
         action: {
           type: "redirect",
-          redirect: { extensionPath: `${page}?host=${encodeURIComponent(host)}` },
+          redirect: { extensionPath: `${page}?host=${encodeURIComponent(host)}${query}` },
         },
         condition: { requestDomains: [host], resourceTypes: ["main_frame"] },
       });
@@ -167,7 +164,21 @@ export function compileRules(blocking: BlockingRules | undefined, now: number): 
     }
   };
 
-  block(always, RULE_PRIORITY.alwaysBlocked);
+  block(always, RULE_PRIORITY.alwaysBlocked, BLOCKED_PAGE, ALWAYS_BLOCKED_QUERY);
+  if (!dungeon) return rules;
+
+  const alwaysSet = new Set(always);
+  const hard = validHosts(dungeon.rules.hard).filter((host) => !alwaysSet.has(host));
+  const hardSet = new Set(hard);
+  const soft = validHosts(dungeon.rules.soft).filter((host) => !alwaysSet.has(host) && !hardSet.has(host));
+  const allowed = validHosts(dungeon.rules.allowlist).filter((host) => !alwaysSet.has(host));
+  // Only a pass on a site this run challenges opens anything; a pass for any
+  // other host would be an allow rule the Service never meant.
+  const softSet = new Set(soft);
+  const passed = validHosts(
+    dungeon.passes.filter((pass) => pass.until > now).map((pass) => pass.host),
+  ).filter((host) => softSet.has(host));
+
   if (hard.length > 0 || soft.length > 0) {
     for (const group of chunks(allowed)) {
       add({

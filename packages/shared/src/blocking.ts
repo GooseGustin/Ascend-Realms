@@ -33,6 +33,47 @@ export const BLOCKING_MESSAGES = {
   pass: "blocking.pass",
 } as const;
 
+/** Where the Always-Blocked List lives, vault-relative (ADR-0032). */
+export const BLOCKLIST_PATH = "Core/Blocklist.md";
+
+/**
+ * The socket messages of the Always-Blocked List (issue #15). Both answer
+ * with an `AlwaysBlockedList`. There is no removal yet: a site taken off the
+ * list needs the Lock Passphrase and a 24-hour wait (ADR-0032), which a later
+ * ticket adds as its own command.
+ */
+export const ALWAYS_BLOCKED_MESSAGES = {
+  /** Command: the list as the Service enforces it. */
+  list: "blocklist.list",
+  /** Command: `{ site }` added to `Core/Blocklist.md` and enforced at once. */
+  add: "blocklist.add",
+} as const;
+
+/**
+ * The Always-Blocked List's share of the rules: blocked at all times, with no
+ * end time, in or out of a Dungeon. These are the sites the Service last
+ * enforced, not whatever `Core/Blocklist.md` says now: a line deleted from
+ * the file is still here until its removal is allowed (ADR-0032).
+ *
+ * Categories (ADR-0033) are not carried yet. They will join as their own
+ * field, which enables a static ruleset, so the extension never mistakes a
+ * category name for a hostname.
+ */
+export interface AlwaysBlockedRules {
+  sites: string[];
+}
+
+/** What the Focus settings page shows of the Always-Blocked List. */
+export interface AlwaysBlockedList {
+  /** Every site the Service enforces, sorted. */
+  sites: string[];
+  /**
+   * Enforced sites no longer in `Core/Blocklist.md`. Deleting a line does not
+   * unblock the site, so the page says so rather than hiding the divergence.
+   */
+  removedFromFile: string[];
+}
+
 /** How long one pass keeps a Soft Block open (CONTEXT.md, "Soft Block"). */
 export const PASS_MINUTES = 10;
 
@@ -81,22 +122,29 @@ export interface DungeonBlocking {
 /**
  * Everything the extension enforces. One field per source of blocking, so a
  * source can be added without changing the meaning of another: the
- * Always-Blocked List (issue #15) joins as its own field with no end time,
- * and Soft Block passes (issue #13) ride on the run they were granted in,
- * since a pass means nothing once its Dungeon is over.
+ * Always-Blocked List (issue #15) is its own field with no end time, and
+ * Soft Block passes (issue #13) ride on the run they were granted in, since
+ * a pass means nothing once its Dungeon is over.
  */
 export interface BlockingRules {
+  /** Blocked at all times, whether or not a Dungeon runs. */
+  alwaysBlocked: AlwaysBlockedRules;
   /** The run in progress, or `undefined` when no Dungeon runs. */
   dungeon: DungeonBlocking | undefined;
 }
 
 /**
- * The rules a run implies. A Preset-less run carries empty lists, so it
- * blocks nothing per run, but it is still sent: the run's end time is what
- * the extension counts blocked attempts against.
+ * The rules in force: the Always-Blocked List's sites, and the run's. A
+ * Preset-less run carries empty lists, so it blocks nothing per run, but it
+ * is still sent: the run's end time is what the extension counts blocked
+ * attempts against.
  */
-export function blockingRulesFor(run: DungeonRun | undefined): BlockingRules {
+export function blockingRulesFor(
+  run: DungeonRun | undefined,
+  alwaysBlocked: readonly string[] = [],
+): BlockingRules {
   return {
+    alwaysBlocked: { sites: [...alwaysBlocked] },
     dungeon: run
       ? {
           runId: run.id,
@@ -138,29 +186,40 @@ function passArray(value: unknown): SoftPass[] {
  * Returns `undefined` for anything malformed, so a bad message is ignored
  * rather than clearing the rules the browser is enforcing.
  *
- * The fields issue #13 added are read leniently. Rules an older extension
- * stored before an upgrade lack them, and refusing those would leave the
- * browser enforcing nothing until it next reached the Service. A missing
- * pass list reads as no passes, which is the closed side.
+ * The fields issues #13 and #15 added are read leniently. Rules an older
+ * extension stored before an upgrade lack them, and refusing those would
+ * leave the browser enforcing nothing until it next reached the Service. A
+ * missing pass list reads as no passes, which is the closed side; a missing
+ * Always-Blocked List reads as empty, since a browser that stored none was
+ * never sent one. A list that is present but malformed refuses the whole
+ * message, so a bad payload never shrinks the list in force.
  */
 export function parseBlockingRules(value: unknown): BlockingRules | undefined {
   if (!isRecord(value)) return undefined;
+  let alwaysBlocked: AlwaysBlockedRules = { sites: [] };
+  if (value.alwaysBlocked !== undefined) {
+    if (!isRecord(value.alwaysBlocked)) return undefined;
+    const sites = hostArray(value.alwaysBlocked.sites);
+    if (!sites) return undefined;
+    alwaysBlocked = { sites };
+  }
   const dungeon = value.dungeon;
-  if (dungeon === undefined || dungeon === null) return { dungeon: undefined };
+  if (dungeon === undefined || dungeon === null) return { alwaysBlocked, dungeon: undefined };
   if (!isRecord(dungeon) || !isRecord(dungeon.rules)) return undefined;
   const { runId, endsAt, rules } = dungeon;
   if (typeof runId !== "string" || runId.length === 0) return undefined;
   if (typeof endsAt !== "number" || !Number.isFinite(endsAt)) return undefined;
-  const alwaysBlocked = hostArray(rules.alwaysBlocked);
+  const runAlwaysBlocked = hostArray(rules.alwaysBlocked);
   const allowlist = hostArray(rules.allowlist);
   const hard = hostArray(rules.hard);
   const soft = hostArray(rules.soft);
-  if (!alwaysBlocked || !allowlist || !hard || !soft) return undefined;
+  if (!runAlwaysBlocked || !allowlist || !hard || !soft) return undefined;
   return {
+    alwaysBlocked,
     dungeon: {
       runId,
       endsAt,
-      rules: { alwaysBlocked, allowlist, hard, soft },
+      rules: { alwaysBlocked: runAlwaysBlocked, allowlist, hard, soft },
       realm: typeof dungeon.realm === "string" ? dungeon.realm : "",
       preset: typeof dungeon.preset === "string" ? dungeon.preset : undefined,
       // Unknown means ask: a phrase field the Service then ignores costs nothing.

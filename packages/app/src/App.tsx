@@ -13,7 +13,7 @@ import type {
   Realm as SharedRealm,
   Task as SharedTask,
 } from "@ascend/shared";
-import { isLightColour, PRESETS_PATH } from "@ascend/shared";
+import { BLOCKLIST_PATH, isLightColour, PRESETS_PATH } from "@ascend/shared";
 import { api, ApiError, describeError, type ErrorReport, type ViewState } from "./api";
 import { toWebp } from "./media";
 import { FocusSettings } from "./focus/FocusSettings";
@@ -128,7 +128,10 @@ export function App() {
   } | null>(null);
   /** Settings → Realms, when open. The gear opens it; its tab switches to Focus settings. */
   const [realmSettings, setRealmSettings] = useState<"realms" | "trash" | null>(null);
-  /** Moves when Core/Presets.md may have changed, so every view of the Presets reads them again. */
+  /**
+   * Moves when Core/Presets.md or Core/Blocklist.md may have changed, so every
+   * view of the Presets and the Always-Blocked List reads them again.
+   */
   const [presetRevision, setPresetRevision] = useState(0);
   /** Moves on each `protection.gap` event, so an open Focus settings page re-reads its gaps. */
   const [gapRevision, setGapRevision] = useState(0);
@@ -195,11 +198,12 @@ export function App() {
       connectServiceEvents({
         presence: documentPresence(),
         onEvent: (event) => {
-          // A write or a poll that touched Core/Presets.md, from this tab,
-          // another one, or a hand edit the 30 s rescan found.
+          // A write or a poll that touched Core/Presets.md or
+          // Core/Blocklist.md, from this tab, another one, or a hand edit the
+          // 30 s rescan found. Focus settings and the launcher read both.
           if (event.type === "index.changed") {
             const paths = (event.payload as { paths?: unknown } | undefined)?.paths;
-            if (!Array.isArray(paths) || paths.includes(PRESETS_PATH)) {
+            if (!Array.isArray(paths) || paths.includes(PRESETS_PATH) || paths.includes(BLOCKLIST_PATH)) {
               setPresetRevision((count) => count + 1);
             }
             // A Preset rename rewrites the `.realm.md` files that name it;

@@ -1,4 +1,5 @@
 import type {
+  AlwaysBlockedList,
   DungeonOverview,
   DungeonState,
   ExtensionConnection,
@@ -398,6 +399,15 @@ export const api = {
     create: (preset: Preset) => presetCommand("create", { preset }),
     update: (name: string, preset: Preset) => presetCommand("update", { name, preset }),
     remove: (name: string) => presetCommand("delete", { name }),
+  },
+
+  // The Always-Blocked List, in Core/Blocklist.md. Both calls answer with the
+  // list as the Service enforces it. There is no remove: loosening the list
+  // needs the Lock Passphrase and a 24-hour wait (ADR-0032).
+  alwaysBlocked: {
+    list: () => request<AlwaysBlockedList>("/api/blocklist"),
+    add: (site: string) =>
+      request<AlwaysBlockedList>("/api/blocklist/add", { method: "POST", body: JSON.stringify({ site }) }),
   },
 
   // Git

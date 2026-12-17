@@ -58,6 +58,9 @@ const realmConfiguration = `---\nrealm: Core\nkind: core\nnumber: 1\npurpose: "E
 const WELCOME_NOTE = `# Welcome to Ascend\n\nAscend is organised around **Realms** — areas of work, each with its own notes, its own\nlook and its own widgets. The tabs along the top switch between them; **Core** is the one\nabove them all, and holds the things that outlive any single Realm.\n\nA few things worth knowing:\n\n- Every note is a Markdown file you own. Open the vault in Obsidian and it all still works.\n- A task is an unchecked line like this one, anywhere in any note:\n  - [ ] Tick this box to see what happens\n- **Inbox** is where captures land. One inbox, above the Realms, so you never have to decide\n  where something goes at the moment you think of it.\n\nThis note is an ordinary note. Edit it, or delete it.`;
 
 const presets = `---\npresets:\n  - name: Deep\n    allowlist: []\n    blocklist:\n      - facebook.com\n      - instagram.com\n      - pinterest.com\n      - x.com\n      - reddit.com\n      - youtube.com\n    hard: [facebook.com, instagram.com, pinterest.com]\n    soft: [reddit.com, x.com]\n    phrase: "I am choosing distraction over my goal"\n    suggested-duration-minutes: 50\n---\n`;
+// The Always-Blocked List (ADR-0032). The file is a request: adding a line
+// blocks the site at once, deleting one does not unblock it.
+const BLOCKLIST_NOTE = `---\nsites: []\ncategories: []\n---\n\n# Always-Blocked List\n\nSites listed under \`sites:\` are blocked at all times, in or out of a Dungeon, and no Preset\nor Realm allowlist reopens them. Adding a site here, or in Focus settings, applies at once.\nDeleting a line does not unblock the site: Ascend keeps enforcing it.\n`;
 const taskLinePattern = /^(\s*)([-*+]|\d+[.)])\s+\[([ xX>])\]\s+(.*)$/;
 const blockIdPattern = /\s+\^([A-Za-z0-9]{6})(?=\s|$)/;
 const carriedPattern = /\s+%%carried:(\d+)%%(?=\s|$)/;
@@ -246,6 +249,7 @@ export async function bootstrapVault(
   await seedNote(path.join(core, "Welcome.md"), WELCOME_NOTE);
   await mkdir(path.join(core, "Projects"), { recursive: true });
   await seedNote(path.join(core, "Presets.md"), presets);
+  await seedNote(path.join(core, "Blocklist.md"), BLOCKLIST_NOTE);
   await seedNote(path.join(core, "Profile.md"), "# Profile\n\n");
   await seedNote(path.join(core, "Schedule.md"), "# Schedule\n\n");
   await seedNote(path.join(core, "Goals.md"), "# Goals\n\n");

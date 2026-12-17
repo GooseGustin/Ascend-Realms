@@ -148,6 +148,7 @@ On first run, `ascend --vault <path>` creates or validates the vault and seeds:
 ├── Daily/
 ├── Sessions/
 ├── Presets.md
+├── Blocklist.md
 ├── Profile.md
 ├── Schedule.md
 └── Goals.md

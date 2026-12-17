@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { blockedHost, isFreshAttempt } from "../src/page";
+import { blockedHost, blockedWords, isFreshAttempt } from "../src/page";
 
 // The two decisions the blocked and challenge pages share: which site to
 // name, and whether this load is a new attempt worth counting.
@@ -16,5 +16,20 @@ describe("the blocked page", () => {
     expect(blockedHost("?host=facebook.com")).toBe("facebook.com");
     expect(blockedHost("?host=")).toBeUndefined();
     expect(blockedHost("")).toBeUndefined();
+  });
+
+  test("says a Hard Block stays closed until the Dungeon ends", () => {
+    const words = blockedWords("?host=facebook.com");
+    expect(words.title).toBe("Blocked during your Dungeon");
+    expect(words.what).toBe("is a Hard Block");
+    expect(words.why).toContain("until your Dungeon ends");
+  });
+
+  test("says an always-blocked site stays closed at all times, whatever the allowlist", () => {
+    const words = blockedWords("?host=reddit.com&list=always");
+    expect(words.title).toBe("Always blocked");
+    expect(words.what).toBe("is on your Always-Blocked List");
+    expect(words.why).toContain("at all times");
+    expect(words.why).not.toContain("ending the Dungeon early");
   });
 });

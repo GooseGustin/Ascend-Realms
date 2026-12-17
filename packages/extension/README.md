@@ -5,9 +5,34 @@ The tracer from issue #10 finds the Service through native messaging (ADR-0019),
 WebSocket and sends a heartbeat every 20 seconds; the app's top bar shows
 "Extension connected: Chrome, Edge". Issue #21 shows Reminders and "Dungeon ended" notices as
 browser notifications (see "Notices" below). Issue #12 enforces a Dungeon's Hard Blocks (see
-"Hard Blocks" below), and issue #13 its Soft Blocks (see "Soft Blocks"). Issue #22 reports in
+"Hard Blocks" below), and issue #13 its Soft Blocks (see "Soft Blocks"). Issue #15 blocks the
+sites on the Always-Blocked List at all times (see "Always-Blocked List"). Issue #22 reports in
 each heartbeat what the Service records as Protection Gaps (see "Protection Gaps" below). The
 side panel comes in a later ticket and builds on this connection.
+
+## Always-Blocked List
+
+Sites listed in `Core/Blocklist.md` are blocked at all times, in or out of a Dungeon, and no
+Preset or Realm allowlist reopens them (ADR-0032).
+
+1. The Service keeps the sites it last enforced in SQLite. After every rescan and every write it
+   compares `sites:` in the file with that list and enforces any site the file adds. A line
+   deleted from the file stays enforced, and Focus settings marks it "Removed from
+   Core/Blocklist.md, still blocked". There is no removal in this slice: it will need the Lock
+   Passphrase and a 24-hour wait.
+2. Focus settings adds a site with `blocklist.add { site }` (or `POST /api/blocklist/add`), after
+   an inline confirmation. The Service writes the file first, then enforces the site.
+3. The list rides every `blocking.rules` as `alwaysBlocked.sites`, beside `dungeon`. It is
+   pushed on every change and fetched on every connection, like the rest of the rules.
+4. The compiler emits it at priority 300 whether or not a run is in force, and it has no end
+   time. The enforcer stores it with the other rules, so it holds through worker suspension,
+   browser restarts and a Service that is not running. A load is redirected to
+   `blocked.html?host=<site>&list=always`, which says the site is always blocked.
+5. A Soft Block that is added to the list mid-run can no longer be passed. The Service answers
+   `always_blocked`, and counts no Override.
+
+`categories:` is kept in the file but not enforced yet. The `adult` category ships as a static
+ruleset in a later ticket (ADR-0033).
 
 ## Hard Blocks
 

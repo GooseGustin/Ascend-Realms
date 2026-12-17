@@ -72,7 +72,12 @@ export function challengeFor(
   const dungeon = blocking?.dungeon;
   if (!dungeon || now >= dungeon.endsAt) return { kind: "open", host };
   const listed = (hosts: readonly string[]) => hosts.some((item) => normaliseHost(item) === host);
-  if (!listed(dungeon.rules.soft) || listed(dungeon.rules.hard) || listed(dungeon.rules.alwaysBlocked)) {
+  if (
+    !listed(dungeon.rules.soft) ||
+    listed(dungeon.rules.hard) ||
+    listed(dungeon.rules.alwaysBlocked) ||
+    listed(blocking?.alwaysBlocked.sites ?? [])
+  ) {
     return { kind: "open", host };
   }
   if (dungeon.passes.some((pass) => pass.host === host && pass.until > now)) return { kind: "open", host };

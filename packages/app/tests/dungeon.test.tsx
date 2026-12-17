@@ -68,7 +68,7 @@ function fakeClient(presets: Preset[] = [DEEP, SKIM, WRITE]) {
     run = undefined;
   };
   const client: DungeonClient = {
-    state: mock(async (): Promise<DungeonOverview> => ({ ...state(), presets })),
+    state: mock(async (): Promise<DungeonOverview> => ({ ...state(), presets, alwaysBlocked: [] })),
     start: mock(async (input) => {
       const preset = presets.find((item) => item.name === input.preset);
       run = {
@@ -264,6 +264,18 @@ describe("DungeonPanel — the launcher", () => {
     expect(screen.getByText("reddit.com")).toBeTruthy();
   });
 
+  test("the summary puts the Always-Blocked List first, and no allowlist reopens a site on it", async () => {
+    const client = fakeClient();
+    const base = client.state;
+    // github.com is on the Realm's allowlist.
+    client.state = mock(async () => ({ ...(await base()), alwaysBlocked: ["github.com"] }));
+    renderPanel(client);
+    const summary = await screen.findByRole("button", { name: /Rules: 1 allowed · 4 blocked/ });
+    fireEvent.click(summary);
+    expect(screen.getByText("Always blocked")).toBeTruthy();
+    expect(screen.getAllByText("github.com")).toHaveLength(1);
+  });
+
   test("No Preset blocks nothing per run", async () => {
     renderPanel(fakeClient());
     fireEvent.click(await screen.findByRole("button", { name: "No Preset" }));
@@ -424,7 +436,7 @@ describe("DungeonPanel — ended", () => {
       path: "Core/Sessions/2026-11-28.md",
     };
     const client = fakeClient();
-    client.state = mock(async () => ({ now: Date.now(), run: undefined, last: record, presets: [DEEP] }));
+    client.state = mock(async () => ({ now: Date.now(), run: undefined, last: record, presets: [DEEP], alwaysBlocked: [] }));
     renderPanel(client);
     await screen.findByText("Dungeon complete");
     expect(screen.getByText("46")).toBeTruthy();
@@ -455,6 +467,7 @@ describe("DungeonPanel — blocked attempts", () => {
       },
       last: undefined,
       presets: [DEEP],
+      alwaysBlocked: [],
     }));
     renderPanel(client);
     await screen.findByRole("timer");
@@ -490,6 +503,7 @@ describe("DungeonPanel — Soft Block passes", () => {
       },
       last: undefined,
       presets: [DEEP],
+      alwaysBlocked: [],
     }));
     renderPanel(client);
     await screen.findByRole("timer");

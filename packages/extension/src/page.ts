@@ -14,3 +14,34 @@ export function blockedHost(search: string): string | undefined {
   const host = new URLSearchParams(search).get("host");
   return host && host.length > 0 ? host : undefined;
 }
+
+/** What the blocked page says: its tab title, what the site is, and why it is closed. */
+export interface BlockedWords {
+  title: string;
+  what: string;
+  why: string;
+  counted: string;
+}
+
+/**
+ * The blocked page's words, from its query. The rule compiler adds
+ * `list=always` for a site on the Always-Blocked List, which no Dungeon
+ * opens or closes, so the page must not tell the user that ending one would
+ * help.
+ */
+export function blockedWords(search: string): BlockedWords {
+  if (new URLSearchParams(search).get("list") === "always") {
+    return {
+      title: "Always blocked",
+      what: "is on your Always-Blocked List",
+      why: "It stays closed at all times, in or out of a Dungeon, and no Preset or Realm allowlist reopens it.",
+      counted: "If a Dungeon is running, this attempt is counted in its Session.",
+    };
+  }
+  return {
+    title: "Blocked during your Dungeon",
+    what: "is a Hard Block",
+    why: "It stays closed until your Dungeon ends. The only way to it is ending the Dungeon early, from Ascend.",
+    counted: "This attempt is counted in your Session.",
+  };
+}

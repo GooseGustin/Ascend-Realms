@@ -2,7 +2,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { ServiceConfig } from "@ascend/shared";
-import { EXTENSION_ORIGIN, localDateString } from "@ascend/shared";
+import { ALWAYS_BLOCKED_MESSAGES, EXTENSION_ORIGIN, localDateString } from "@ascend/shared";
 import { connectedExtensions, type ExtensionRegistry } from "./extensions.js";
 import {
   createDailyNote,
@@ -66,6 +66,7 @@ import {
 import { isDungeonCommand, runDungeonCommand } from "./dungeon.js";
 import { isPresetCommand, runPresetCommand } from "./presets.js";
 import { listProtectionGaps } from "./protection-gaps.js";
+import { runBlockingCommand } from "./blocking.js";
 
 /** Everything a route needs, passed in explicitly by `server.ts`. */
 export interface RequestContext {
@@ -79,7 +80,10 @@ export interface RequestContext {
   startedAt: number;
   /** Told which vault paths a mutation wrote, so the socket can push an event. */
   onChange?: ((paths: string[]) => void) | undefined;
-  /** Told that a rescan ran, so the Reminder schedule can be recomputed from the fresh index. */
+  /**
+   * Told that a rescan ran, so the Reminder schedule can be recomputed from
+   * the fresh index and a site added to Core/Blocklist.md is enforced.
+   */
   onRescan?: (() => void) | undefined;
   /** Pushes an event to every socket; the Dungeon announces its state through it. */
   publish?: ((type: string, payload: unknown) => void) | undefined;
@@ -940,6 +944,33 @@ export async function handleRequest(request: Request, context: RequestContext): 
             ? (body as Record<string, unknown>)
             : {};
         return sendJson(await runPresetCommand(context, type, payload), {}, request, port);
+      }
+    }
+
+    // The Always-Blocked List: GET reads it as enforced, POST
+    // /api/blocklist/add runs the socket's `blocklist.add`, writing
+    // Core/Blocklist.md and pushing the rules to every browser.
+    if (url.pathname === "/api/blocklist" || url.pathname === "/api/blocklist/add") {
+      const isRead = url.pathname === "/api/blocklist";
+      if (request.method === (isRead ? "GET" : "POST")) {
+        const body = isRead ? {} : await readBody<unknown>(request);
+        const payload =
+          typeof body === "object" && body !== null && !Array.isArray(body)
+            ? (body as Record<string, unknown>)
+            : {};
+        const blocking = {
+          vault: context.vault,
+          database: context.database,
+          onChange: context.onChange,
+          publish: context.publish,
+        };
+        const type = isRead ? ALWAYS_BLOCKED_MESSAGES.list : ALWAYS_BLOCKED_MESSAGES.add;
+        return sendJson(
+          await runBlockingCommand(blocking, type, payload, { client: "app", browser: undefined }),
+          {},
+          request,
+          port,
+        );
       }
     }
 

@@ -26,8 +26,14 @@ import {
 const NOW = 1_000_000;
 const ENDS = NOW + 50 * 60_000;
 
-function blocking(rules: Partial<EffectiveRules>, endsAt = ENDS, passes: SoftPass[] = []): BlockingRules {
+function blocking(
+  rules: Partial<EffectiveRules>,
+  endsAt = ENDS,
+  passes: SoftPass[] = [],
+  always: string[] = [],
+): BlockingRules {
   return {
+    alwaysBlocked: { sites: always },
     dungeon: {
       runId: "run-1",
       endsAt,
@@ -84,8 +90,8 @@ describe("compileRules", () => {
       blocking({ alwaysBlocked: ["example.com"], allowlist: ["docs.example.com", "example.com"], hard: ["x.org"] }),
       NOW,
     );
-    expect(outcome(rules, "example.com")).toBe("/blocked.html?host=example.com");
-    expect(outcome(rules, "docs.example.com")).toBe("/blocked.html?host=example.com");
+    expect(outcome(rules, "example.com")).toBe("/blocked.html?host=example.com&list=always");
+    expect(outcome(rules, "docs.example.com")).toBe("/blocked.html?host=example.com&list=always");
     const always = rules.filter((rule) => rule.condition.requestDomains.includes("example.com"));
     expect(always.every((rule) => rule.priority === RULE_PRIORITY.alwaysBlocked)).toBe(true);
   });
@@ -116,7 +122,7 @@ describe("compileRules", () => {
 
   test("is empty with no Dungeon, and with nothing to block", () => {
     expect(compileRules(undefined, NOW)).toEqual([]);
-    expect(compileRules({ dungeon: undefined }, NOW)).toEqual([]);
+    expect(compileRules({ alwaysBlocked: { sites: [] }, dungeon: undefined }, NOW)).toEqual([]);
     expect(compileRules(blocking({ allowlist: ["github.com"] }), NOW)).toEqual([]);
   });
 
@@ -187,7 +193,7 @@ describe("Soft Blocks and their passes", () => {
     );
     expect(outcome(rules, "google.com")).toBe("loads");
     expect(outcome(rules, "mail.google.com")).toBe("/blocked.html?host=mail.google.com");
-    expect(outcome(rules, "ads.google.com")).toBe("/blocked.html?host=ads.google.com");
+    expect(outcome(rules, "ads.google.com")).toBe("/blocked.html?host=ads.google.com&list=always");
   });
 
   test("a Hard Block outranks a Soft Block on its subdomain, so no phrase opens it", () => {
@@ -236,6 +242,58 @@ describe("Soft Blocks and their passes", () => {
     expect(closedPasses(open, shut)).toEqual(["reddit.com"]);
     expect(closedPasses(open, open)).toEqual([]);
     expect(closedPasses(open, [])).toEqual([]);
+  });
+});
+
+describe("the Always-Blocked List", () => {
+  const listOnly = (sites: string[]): BlockingRules => ({ alwaysBlocked: { sites }, dungeon: undefined });
+
+  test("blocks its sites with no Dungeon running, naming the list on the blocked page", () => {
+    const rules = compileRules(listOnly(["reddit.com"]), NOW);
+    expect(outcome(rules, "reddit.com")).toBe("/blocked.html?host=reddit.com&list=always");
+    expect(outcome(rules, "old.reddit.com")).toBe("/blocked.html?host=reddit.com&list=always");
+    expect(outcome(rules, "reddit.com", "sub_frame")).toBe("blocked");
+    expect(outcome(rules, "github.com")).toBe("loads");
+    expect(rules.every((rule) => rule.priority === RULE_PRIORITY.alwaysBlocked)).toBe(true);
+  });
+
+  test("has no end time: it is still in force long after any run would have ended", () => {
+    const far = NOW + 365 * 24 * 60 * 60_000;
+    expect(outcome(compileRules(listOnly(["reddit.com"]), far), "reddit.com")).toBe(
+      "/blocked.html?host=reddit.com&list=always",
+    );
+    expect(nextChange(listOnly(["reddit.com"]), NOW)).toBeUndefined();
+    // A run that has ended lets its own rules go, and the list stays.
+    const ended = compileRules(blocking({ hard: ["facebook.com"] }, ENDS, [], ["reddit.com"]), ENDS + 1);
+    expect(outcome(ended, "facebook.com")).toBe("loads");
+    expect(outcome(ended, "reddit.com")).toBe("/blocked.html?host=reddit.com&list=always");
+  });
+
+  test("comes ahead of any allowlist, even one naming a subdomain or the site itself", () => {
+    const rules = compileRules(
+      blocking({ allowlist: ["youtube.com", "music.youtube.com"], hard: ["x.com"] }, ENDS, [], ["youtube.com"]),
+      NOW,
+    );
+    expect(outcome(rules, "youtube.com")).toBe("/blocked.html?host=youtube.com&list=always");
+    expect(outcome(rules, "music.youtube.com")).toBe("/blocked.html?host=youtube.com&list=always");
+  });
+
+  test("outranks a Soft Block's challenge and an open pass on the same site", () => {
+    const passes = [{ host: "reddit.com", until: NOW + 10 * 60_000 }];
+    const rules = compileRules(blocking({ soft: ["reddit.com"] }, ENDS, passes, ["reddit.com"]), NOW);
+    expect(outcome(rules, "reddit.com")).toBe("/blocked.html?host=reddit.com&list=always");
+  });
+
+  test("a site on both the list and the run is compiled once, at the list's priority", () => {
+    const rules = compileRules(blocking({ alwaysBlocked: ["reddit.com"] }, ENDS, [], ["reddit.com"]), NOW);
+    const main = rules.filter(
+      (rule) => rule.condition.resourceTypes.includes("main_frame") && rule.condition.requestDomains.includes("reddit.com"),
+    );
+    expect(main).toHaveLength(1);
+  });
+
+  test("an empty list with no Dungeon compiles to nothing", () => {
+    expect(compileRules(listOnly([]), NOW)).toEqual([]);
   });
 });
 
