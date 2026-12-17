@@ -29,6 +29,7 @@ import {
   reindexNote,
   queryBacklinkDetail,
   queryBlocks,
+  queryCards,
   rebuildIndex,
   resolveBlock,
   scanVault,
@@ -684,6 +685,21 @@ export async function handleRequest(request: Request, context: RequestContext): 
         request,
         port,
       );
+    }
+    /**
+     * The Cards in one Realm (ADR-0034), optionally narrowed by `source` to a
+     * folder (trailing `/`, recursive) or one note. A source outside the Realm
+     * is refused rather than answered with nothing, so a mistyped widget
+     * `source` shows up as an error instead of a deck that is quietly empty.
+     */
+    if (url.pathname === "/api/cards" && request.method === "GET") {
+      const realm = url.searchParams.get("realm")?.trim().replace(/\/+$/, "");
+      if (!realm) return sendError("A realm is required", 400, undefined, request, port);
+      const source = url.searchParams.get("source")?.trim() || undefined;
+      if (source !== undefined && !source.startsWith(`${realm}/`)) {
+        return sendError("source must lie inside the realm", 400, undefined, request, port);
+      }
+      return sendJson({ cards: queryCards(context.database, { realm, source }) }, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "POST") {
       const body = await readBody<{ path?: string; text: string; heading?: string }>(request);

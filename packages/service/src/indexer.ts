@@ -2,8 +2,9 @@ import type { Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Database } from "bun:sqlite";
-import type { Note, Project, Realm, Task } from "@ascend/shared";
-import { parseReminderTime } from "@ascend/shared";
+import type { IndexedCard, Note, Project, Realm, Task } from "@ascend/shared";
+import { findCards, parseReminderTime } from "@ascend/shared";
+import { locateFrontmatter } from "./frontmatter.js";
 import {
   isRepeating,
   listMarkdownFiles,
@@ -79,6 +80,15 @@ function tasksEnabled(frontmatter: Record<string, unknown>): boolean {
   return frontmatter.tasks !== false;
 }
 
+/**
+ * `cards: false` turns a note's Cards off, as `tasks: false` does its Tasks: a
+ * note that quotes the syntax, such as a page of Anki notes, must be able to
+ * say it holds no Cards (ADR-0034).
+ */
+function cardsEnabled(frontmatter: Record<string, unknown>): boolean {
+  return frontmatter.cards !== false;
+}
+
 function hashContent(content: string): string {
   return Bun.hash(content).toString(16);
 }
@@ -87,6 +97,7 @@ function hashContent(content: string): string {
 
 function deleteNoteRows(database: Database, notePath: string): void {
   database.run("DELETE FROM tasks WHERE note_path = ?", [notePath]);
+  database.run("DELETE FROM cards WHERE note_path = ?", [notePath]);
   database.run("DELETE FROM blocks WHERE note_path = ?", [notePath]);
   database.run("DELETE FROM backlinks WHERE source_path = ?", [notePath]);
   database.run("DELETE FROM notes_fts WHERE path = ?", [notePath]);
@@ -172,6 +183,47 @@ function indexBlocks(database: Database, notePath: string, content: string): num
     count += 1;
   });
   return count;
+}
+
+/**
+ * Every Card in one note (ADR-0034). Only notes inside a Realm other than Core
+ * are searched: Cards are Realm-scoped, and Core holds Daily Notes, Sessions
+ * and the Review Log, whose lines quote Cards rather than make them. Dotfile
+ * notes never reach here; `listIndexableFiles` has already dropped them.
+ *
+ * Read-only by design. A Card with no `^blockid` stays without one until its
+ * first Review writes it; assigning ids here would write to notes on every
+ * scan, the unattended-write class of bug HANDOFF.md §8 records.
+ */
+function indexCards(
+  database: Database,
+  notePath: string,
+  content: string,
+  realmIds: Map<string, string>,
+): void {
+  const realm = notePath.split("/")[0] ?? "";
+  if (realm === "Core" || !notePath.includes("/") || !realmIds.has(realm)) return;
+  // Frontmatter is found the one way every reader must agree on, so a
+  // `key: a :: b` entry is never a Card. Its lines still count toward line
+  // numbers, as they do for Tasks.
+  const bounds = locateFrontmatter(content.replace(/\r\n?/g, "\n"));
+  const startIndex = bounds ? bounds.closing + 1 : 0;
+  for (const card of findCards(content.split(/\r?\n/), startIndex)) {
+    database.run(
+      `INSERT OR REPLACE INTO cards (note_path, line_no, side, block_id, line_text, front, back, headings_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        notePath,
+        card.line,
+        card.side,
+        card.blockId ?? null,
+        card.text,
+        card.front,
+        card.back,
+        JSON.stringify(card.headings),
+      ],
+    );
+  }
 }
 
 function indexBacklinks(
@@ -341,6 +393,7 @@ function writeNoteRows(
     note.content,
   ]);
   indexBlocks(database, note.path, note.content);
+  if (cardsEnabled(frontmatter)) indexCards(database, note.path, note.content, realmIds);
   indexBacklinks(database, note.path, note.content, byBasename);
   return enabled ? indexTaskLines(database, note.path, note.content) : 0;
 }
@@ -446,6 +499,7 @@ export async function rebuildIndex(database: Database, vault: string): Promise<I
 
   const realmCount = database.transaction(() => {
     database.run("DELETE FROM tasks");
+    database.run("DELETE FROM cards");
     database.run("DELETE FROM blocks");
     database.run("DELETE FROM backlinks");
     database.run("DELETE FROM notes_fts");
@@ -860,6 +914,57 @@ export function queryBacklinkDetail(database: Database, notePath: string): Backl
     blockId: row.block_id ?? undefined,
     blockText: row.block_text ?? undefined,
     raw: row.raw,
+  }));
+}
+
+/** Which Cards `queryCards` returns. */
+export interface CardQuery {
+  /** The Realm's folder, such as `Studying`. */
+  realm: string;
+  /**
+   * Narrows to a folder, written with a trailing `/` and searched recursively,
+   * or to one note path. Absent means the whole Realm. Vault-relative, as a
+   * widget's `source` option is (ADR-0035).
+   */
+  source?: string | undefined;
+}
+
+/**
+ * The Cards in one Realm, in note and line order, a line's sides in the order
+ * its grammar gives them (`fwd` before `rev`, clozes by number) — the order
+ * they were inserted, which rowid keeps.
+ *
+ * Prefixes are compared exactly with substr, for the reason queryTasks gives:
+ * LIKE would treat `_` and `%` in a folder name as wildcards.
+ */
+export function queryCards(database: Database, query: CardQuery): IndexedCard[] {
+  const realmPrefix = `${query.realm}/`;
+  const source = query.source ?? realmPrefix;
+  const rows = database
+    .query(
+      `SELECT note_path, line_no, side, block_id, front, back, headings_json
+         FROM cards
+        WHERE substr(note_path, 1, length(?1)) = ?1
+          AND (CASE WHEN ?3 THEN substr(note_path, 1, length(?2)) = ?2 ELSE note_path = ?2 END)
+        ORDER BY note_path, line_no, rowid`,
+    )
+    .all(realmPrefix, source, source.endsWith("/") ? 1 : 0) as {
+    note_path: string;
+    line_no: number;
+    side: IndexedCard["side"];
+    block_id: string | null;
+    front: string;
+    back: string;
+    headings_json: string;
+  }[];
+  return rows.map((row) => ({
+    path: row.note_path,
+    line: row.line_no,
+    blockId: row.block_id ?? undefined,
+    side: row.side,
+    front: row.front,
+    back: row.back,
+    headings: JSON.parse(row.headings_json) as string[],
   }));
 }
 
