@@ -1,0 +1,288 @@
+/**
+ * Card grammar (ADR-0034, CONTEXT.md "Card").
+ *
+ * A Card is a line in an ordinary Note, written in syntax Anki already uses:
+ *
+ * | Line                                   | Cards                         |
+ * |----------------------------------------|-------------------------------|
+ * | `front :: back`                        | one, side `fwd`               |
+ * | `front ::: back`                       | two, sides `fwd` and `rev`    |
+ * | `… {{c1::answer}} … {{c2::ans::hint}}` | one per distinct `cN`         |
+ *
+ * This is the only definition of the grammar. The Service's indexer reads Cards
+ * with it, and the editor's Card button (issue #79) writes them with it, so the
+ * line a user makes from the toolbar is always a line the index will find.
+ *
+ * Rules a reader of the vault needs to know:
+ *
+ * - The `::` or `:::` separator must have whitespace on both sides. That keeps
+ *   prose such as `std::vector`, `Foo::Bar` and every URL out of the index: a URL
+ *   holds no whitespace, so a `::` inside one (`http://[::1]:8080`,
+ *   `https://host/a::b`) can never be a separator. `front::back`, with no
+ *   spaces, is therefore not a Card.
+ * - `==text==` is a highlight and never a cloze; the highlight button and the
+ *   Highlights panel own it.
+ * - Inline code and fenced code are never Cards, so a note can quote the syntax.
+ * - Headings are structure, never Cards; they become a Card's heading context.
+ * - A line with a cloze is a cloze line only; a `::` on it is text.
+ */
+
+import { BLOCK_ID_PATTERN } from "./block-id.js";
+
+/**
+ * Which way round a Card is asked: `fwd` and `rev` for `::` and `:::` lines,
+ * `cN` for the cloze numbered N.
+ */
+export type CardSide = "fwd" | "rev" | `c${number}`;
+
+/** One Card as its line defines it. */
+export interface CardFace {
+  side: CardSide;
+  /** What is asked. A cloze front shows its blank as `[...]`, or `[hint]`. */
+  front: string;
+  /** The answer. A cloze back is the whole line with every answer filled in. */
+  back: string;
+}
+
+/** What one line holds: its block id, when it has one, and its Cards. */
+export interface CardLine {
+  /** The line's six-character `^blockid`, or undefined for a Card not yet reviewed. */
+  blockId: string | undefined;
+  /** Empty when the line is not a Card. */
+  cards: CardFace[];
+}
+
+/** One Card found in a note, with where it sits. */
+export interface FoundCard extends CardFace {
+  /** 1-based, counting every line of the file, frontmatter included. */
+  line: number;
+  /**
+   * The line exactly as written. It is the identity of a Card that has no block
+   * id yet: ADR-0034 keys such a Card by note path plus line text.
+   */
+  text: string;
+  blockId: string | undefined;
+  /** The headings above the Card, outermost first. */
+  headings: string[];
+}
+
+/** One Card as `GET /api/cards` returns it, read from the Service's index. */
+export interface IndexedCard extends CardFace {
+  /** Vault-relative POSIX path of the note holding the Card. */
+  path: string;
+  /** 1-based line number in that note. */
+  line: number;
+  blockId: string | undefined;
+  /** The headings above the Card, outermost first. */
+  headings: string[];
+}
+
+/** The two-way separator. The one-way separator is its first two characters. */
+export const REVERSIBLE_SEPARATOR = ":::";
+/** The one-way separator, `front :: back`. */
+export const SEPARATOR = "::";
+
+/** `{{cN::answer}}` or `{{cN::answer::hint}}`; the `d` flag gives group offsets. */
+const CLOZE = /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/dg;
+/** A separator standing between whitespace, so `a::b` and URLs never match. */
+const SEPARATOR_PATTERN = /(?<=\s)(:{2,3})(?=\s)/;
+/** List bullet or number, optional checkbox, and any blockquote markers before them. */
+const LEADING_MARKER = /^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?)?/;
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * Replaces every inline code span with NUL characters of the same length, so
+ * the grammar cannot see a separator or cloze inside one while every offset
+ * still points at the same character in the original. A span opens on a run of
+ * backticks and closes on the next run of exactly the same length, as in
+ * CommonMark; an unmatched run is literal text.
+ */
+function maskInlineCode(text: string): string {
+  let masked = "";
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] !== "`") {
+      masked += text[index];
+      index += 1;
+      continue;
+    }
+    let run = 0;
+    while (text[index + run] === "`") run += 1;
+    let close = -1;
+    for (let probe = index + run; probe < text.length; ) {
+      if (text[probe] !== "`") {
+        probe += 1;
+        continue;
+      }
+      let length = 0;
+      while (text[probe + length] === "`") length += 1;
+      if (length === run) {
+        close = probe;
+        break;
+      }
+      probe += length;
+    }
+    if (close === -1) {
+      masked += text.slice(index, index + run);
+      index += run;
+      continue;
+    }
+    masked += "\0".repeat(close + run - index);
+    index = close + run;
+  }
+  return masked;
+}
+
+interface Cloze {
+  number: number;
+  start: number;
+  end: number;
+  answer: string;
+  hint: string | undefined;
+}
+
+function findClozes(content: string): Cloze[] {
+  const masked = maskInlineCode(content);
+  const clozes: Cloze[] = [];
+  for (const match of masked.matchAll(CLOZE)) {
+    const number = Number(match[1]);
+    const indices = match.indices;
+    const answerAt = indices?.[2];
+    if (!indices || !answerAt || number < 1 || match.index === undefined) continue;
+    const hintAt = indices[3];
+    clozes.push({
+      number,
+      start: match.index,
+      end: match.index + match[0].length,
+      // Read from the original, not the masked copy, so inline code inside an
+      // answer comes back as written.
+      answer: content.slice(answerAt[0], answerAt[1]),
+      hint: hintAt ? content.slice(hintAt[0], hintAt[1]) : undefined,
+    });
+  }
+  return clozes;
+}
+
+function renderCloze(content: string, clozes: Cloze[], blank: number | undefined): string {
+  let out = "";
+  let cursor = 0;
+  for (const cloze of clozes) {
+    out += content.slice(cursor, cloze.start);
+    out += cloze.number === blank ? `[${cloze.hint || "..."}]` : cloze.answer;
+    cursor = cloze.end;
+  }
+  return (out + content.slice(cursor)).trim();
+}
+
+function clozeCards(content: string, clozes: Cloze[]): CardFace[] {
+  const back = renderCloze(content, clozes, undefined);
+  const numbers = [...new Set(clozes.map((cloze) => cloze.number))].sort((a, b) => a - b);
+  return numbers.map((number) => ({
+    side: `c${number}` as const,
+    front: renderCloze(content, clozes, number),
+    back,
+  }));
+}
+
+function separatorCards(content: string): CardFace[] {
+  const match = SEPARATOR_PATTERN.exec(maskInlineCode(content));
+  if (!match || match.index === undefined) return [];
+  const separator = match[1] ?? SEPARATOR;
+  const front = content.slice(0, match.index).trim();
+  const back = content.slice(match.index + separator.length).trim();
+  if (!front || !back) return [];
+  const forward: CardFace = { side: "fwd", front, back };
+  return separator === REVERSIBLE_SEPARATOR
+    ? [forward, { side: "rev", front: back, back: front }]
+    : [forward];
+}
+
+/** The text of an ATX heading line, or undefined when the line is not one. */
+function headingText(line: string): string | undefined {
+  const match = HEADING.exec(line);
+  if (!match) return undefined;
+  return (match[1] ?? "")
+    .replace(BLOCK_ID_PATTERN, "")
+    .replace(/\s+#+\s*$/, "")
+    .trim();
+}
+
+/**
+ * The Cards one line makes, ignoring whether it sits in a code fence: use
+ * `findCards` for a whole note. A heading makes none.
+ */
+export function parseCardLine(line: string): CardLine {
+  const blockId = BLOCK_ID_PATTERN.exec(line)?.[1];
+  if (headingText(line) !== undefined) return { blockId, cards: [] };
+  const content = line
+    .replace(BLOCK_ID_PATTERN, "")
+    .replace(LEADING_MARKER, "")
+    .trimEnd();
+  const clozes = findClozes(content);
+  return { blockId, cards: clozes.length ? clozeCards(content, clozes) : separatorCards(content) };
+}
+
+/**
+ * Every Card in a note's lines, skipping fenced code and every line before
+ * `startIndex` — the caller passes the index after the frontmatter block, which
+ * it finds with the Service's frontmatter reader so the two never disagree.
+ * Line numbers count from the top of the file all the same, as Tasks do.
+ */
+export function findCards(lines: readonly string[], startIndex = 0): FoundCard[] {
+  const found: FoundCard[] = [];
+  const headings: { level: number; text: string }[] = [];
+  let fence: { marker: string; length: number } | undefined;
+
+  lines.forEach((line, index) => {
+    if (index < startIndex) return;
+    const fenceMatch = FENCE.exec(line);
+    if (fence) {
+      // A fence closes on the same character, at least as long, with nothing after it.
+      if (
+        fenceMatch?.[1]?.[0] === fence.marker &&
+        fenceMatch[1].length >= fence.length &&
+        line.slice(fenceMatch[0].length).trim() === ""
+      ) {
+        fence = undefined;
+      }
+      return;
+    }
+    if (fenceMatch?.[1]) {
+      fence = { marker: fenceMatch[1][0] ?? "`", length: fenceMatch[1].length };
+      return;
+    }
+
+    const heading = headingText(line);
+    if (heading !== undefined) {
+      const level = /#+/.exec(line)?.[0].length ?? 1;
+      while (headings.length && (headings[headings.length - 1]?.level ?? 0) >= level) headings.pop();
+      headings.push({ level, text: heading });
+      return;
+    }
+
+    const { blockId, cards } = parseCardLine(line);
+    for (const card of cards) {
+      found.push({
+        ...card,
+        line: index + 1,
+        text: line,
+        blockId,
+        headings: headings.map((entry) => entry.text),
+      });
+    }
+  });
+
+  return found;
+}
+
+/**
+ * The number a new cloze on this line should take: one past the highest
+ * already there, so the Card button adds `c2` beside an existing `c1` rather
+ * than folding the new blank into the old Card.
+ */
+export function nextClozeNumber(line: string): number {
+  let highest = 0;
+  for (const match of line.matchAll(CLOZE)) highest = Math.max(highest, Number(match[1]));
+  return highest + 1;
+}

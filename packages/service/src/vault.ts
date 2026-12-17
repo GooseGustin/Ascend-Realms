@@ -4,7 +4,7 @@ import type { Stats } from "node:fs";
 import { appendFile, mkdir, readdir, rename, rm, readFile, stat, writeFile } from "node:fs/promises";
 import type { Note, Project, Realm, Task, VaultLayout } from "@ascend/shared";
 import { PALETTES, paletteForName, validateView, sanitizePurpose, type Palette } from "@ascend/shared";
-import { localDateString } from "@ascend/shared";
+import { BLOCK_ID_PATTERN, localDateString } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
 import { locateFrontmatter, parseFrontmatter } from "./frontmatter.js";
 import { assertPlainName, resolveVaultNote, resolveVaultEntry } from "./vault-path.js";
@@ -59,7 +59,8 @@ const WELCOME_NOTE = `# Welcome to Ascend\n\nAscend is organised around **Realms
 
 const presets = `---\npresets:\n  - name: Deep\n    allowlist: []\n    blocklist:\n      - facebook.com\n      - instagram.com\n      - pinterest.com\n      - x.com\n      - reddit.com\n      - youtube.com\n    hard: [facebook.com, instagram.com, pinterest.com]\n    soft: [reddit.com, x.com]\n    phrase: "I am choosing distraction over my goal"\n    suggested-duration-minutes: 50\n---\n`;
 const taskLinePattern = /^(\s*)([-*+]|\d+[.)])\s+\[([ xX>])\]\s+(.*)$/;
-const blockIdPattern = /\s+\^([A-Za-z0-9]{6})(?=\s|$)/;
+// One block id grammar for Tasks and Cards; see BLOCK_ID_PATTERN in the shared package.
+const blockIdPattern = BLOCK_ID_PATTERN;
 const carriedPattern = /\s+%%carried:(\d+)%%(?=\s|$)/;
 
 export interface ParsedTaskLine {
