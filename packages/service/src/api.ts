@@ -17,6 +17,7 @@ import { readVaultImage, saveAttachment } from "./attachments.js";
 import { withFileLock } from "./write-lock.js";
 import { carryTask, deferTask } from "./tasks.js";
 import { copyEntry, moveEntry } from "./relocate.js";
+import { resolveRealmSource } from "./widgets.js";
 import {
   forgetNote,
   queryBacklinks,
@@ -30,7 +31,6 @@ import {
   queryBacklinkDetail,
   queryBlocks,
   queryCards,
-  resolveCardSource,
   rebuildIndex,
   resolveBlock,
   scanVault,
@@ -719,12 +719,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
       const realm = url.searchParams.get("realm")?.trim().replace(/\/+$/, "");
       if (!realm) return sendError("A realm is required", 400, undefined, request, port);
       const requested = url.searchParams.get("source")?.trim() || undefined;
-      if (requested !== undefined && !requested.startsWith(`${realm}/`)) {
-        return sendError("source must lie inside the realm", 400, undefined, request, port);
-      }
-      const source = requested === undefined ? undefined : resolveCardSource(context.database, requested);
-      if (requested !== undefined && source === undefined) {
-        return sendError("source names no note or folder in the realm", 400, undefined, request, port);
+      // The same check a Layout save makes, so a saved source is never refused here.
+      let source: string | undefined;
+      try {
+        source = requested === undefined ? undefined : await resolveRealmSource(context.vault, realm, requested);
+      } catch (error) {
+        return sendError(error instanceof Error ? error.message : "Invalid source", 400, undefined, request, port);
       }
       return sendJson(
         { cards: queryCards(context.database, { realm, ...(source ? { source } : {}) }) },

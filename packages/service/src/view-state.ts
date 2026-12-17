@@ -44,32 +44,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Keeps only the shape the app relies on; anything else is dropped. */
 export function normaliseViewState(input: unknown): ViewState {
   const source = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
-  const notes: Record<string, string> = {};
-  if (typeof source.notes === "object" && source.notes !== null && !Array.isArray(source.notes)) {
-    for (const [realm, path] of Object.entries(source.notes as Record<string, unknown>)) {
-      if (typeof path === "string" && path !== "") notes[realm] = path;
-    }
-  }
-  const tabs: Record<string, string[]> = {};
-  if (typeof source.tabs === "object" && source.tabs !== null && !Array.isArray(source.tabs)) {
-    for (const [realm, list] of Object.entries(source.tabs as Record<string, unknown>)) {
-      if (!Array.isArray(list)) continue;
+  // Every map here is built with Object.fromEntries, never by assignment: a
+  // Realm or widget key is user text, and assigning to `__proto__` would
+  // replace the object's prototype instead of storing an entry.
+  const notes: Record<string, string> = Object.fromEntries(
+    (isRecord(source.notes) ? Object.entries(source.notes) : []).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "",
+    ),
+  );
+  const tabs: Record<string, string[]> = Object.fromEntries(
+    (isRecord(source.tabs) ? Object.entries(source.tabs) : []).flatMap(([realm, list]) => {
+      if (!Array.isArray(list)) return [];
       const paths = [...new Set(list.filter((item): item is string => typeof item === "string" && item !== ""))];
-      if (paths.length > 0) tabs[realm] = paths;
-    }
-  }
-  const collapsed: Record<string, Record<string, boolean>> = {};
-  if (isRecord(source.collapsed)) {
-    for (const [realm, widgets] of Object.entries(source.collapsed)) {
-      if (realm === "" || !isRecord(widgets)) continue;
-      const kept: Record<string, boolean> = {};
-      for (const [key, value] of Object.entries(widgets)) {
-        if (key !== "" && typeof value === "boolean") kept[key] = value;
-      }
+      return paths.length > 0 ? [[realm, paths] as const] : [];
+    }),
+  );
+  const collapsed: Record<string, Record<string, boolean>> = Object.fromEntries(
+    (isRecord(source.collapsed) ? Object.entries(source.collapsed) : []).flatMap(([realm, widgets]) => {
+      if (realm === "" || !isRecord(widgets)) return [];
+      const kept = Object.entries(widgets).filter(
+        (entry): entry is [string, boolean] => entry[0] !== "" && typeof entry[1] === "boolean",
+      );
       // An empty map says nothing, so it is not stored.
-      if (Object.keys(kept).length > 0) collapsed[realm] = kept;
-    }
-  }
+      return kept.length > 0 ? [[realm, Object.fromEntries(kept)] as const] : [];
+    }),
+  );
   return {
     realm: typeof source.realm === "string" && source.realm !== "" ? source.realm : null,
     notes,

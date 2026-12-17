@@ -135,7 +135,29 @@ describe("setRealmWidgetsAndIndex", () => {
     }
   });
 
+  test("accepts a folder that exists but holds no notes yet", async () => {
+    await mkdir(path.join(vault, "Studying", "Biology"), { recursive: true });
+    for (const source of ["Studying/Biology/", "Studying/Biology"]) {
+      await setRealmWidgetsAndIndex(context(), "Studying", [{ id: "flashcards", source }]);
+      expect(await config()).toContain(`source: ${source}\n`);
+    }
+  });
+
+  test("keeps an unknown option holding a scalar or a flat list, and reads it back the same", async () => {
+    const realm = await setRealmWidgetsAndIndex(context(), "Studying", [
+      { id: "chart", series: ["a", 2, true], empty: [], label: "07", none: null },
+    ]);
+    expect(realm.config.widgets).toEqual([
+      { id: "chart", series: ["a", 2, true], empty: [], label: "07", none: null },
+    ]);
+  });
+
   const refusals: Array<[string, unknown, RegExp]> = [
+    ["an unknown option holding a map", [{ id: "chart", query: { source: "x" } }], /query/],
+    ["an unknown option holding an empty map", [{ id: "chart", query: {} }], /query/],
+    ["an unknown option holding a list of maps", [{ id: "chart", rows: [{ a: 1 }] }], /rows/],
+    ["an unknown option holding a nested list", [{ id: "chart", rows: [[1]] }], /rows/],
+    ["a source naming a missing note", [{ id: "flashcards", source: "Studying/Missing.md" }], /names no/],
     ["a duplicate key", [{ id: "flashcards" }, { id: "flashcards" }], /flashcards/],
     [
       "a key that repeats another entry's id",

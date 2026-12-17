@@ -7,7 +7,7 @@ import { type OperationContext, OperationError } from "./operations.js";
 import { rewriteInboundLinks } from "./relocate.js";
 import { moveToTrash } from "./trash.js";
 import { writeFileAtomic } from "./vault.js";
-import { assertPlainName, resolveVaultEntry, resolveVaultNote } from "./vault-path.js";
+import { assertPlainName, remapPath, resolveVaultEntry, resolveVaultNote } from "./vault-path.js";
 import { readPins, readViewState, writePins, writeViewState } from "./view-state.js";
 import { withFileLocks } from "./write-lock.js";
 
@@ -25,11 +25,6 @@ import { withFileLocks } from "./write-lock.js";
  * Those last two live in the SQLite cache, so they are updated here rather
  * than left for the app to notice.
  */
-
-/** A path remapped from one Realm folder to another, or left alone. */
-function remapPath(value: string, from: string, to: string): string {
-  return value === from || value.startsWith(`${from}/`) ? `${to}${value.slice(from.length)}` : value;
-}
 
 /** Whether `value` lies inside the Realm folder `realm`. */
 function inside(value: string, realm: string): boolean {

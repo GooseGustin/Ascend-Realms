@@ -118,6 +118,19 @@ test("a source naming no note and no folder is refused rather than answered empt
   expect((await get("/api/cards?realm=Studying&source=Studying/Missing.md")).status).toBe(400);
 });
 
+test("a folder that exists but holds no notes yet answers empty, not refused", async () => {
+  await mkdir(path.join(vault, "Studying", "Biology"), { recursive: true });
+  expect(await cards("/api/cards?realm=Studying&source=Studying/Biology/")).toEqual([]);
+  expect(await cards("/api/cards?realm=Studying&source=Studying/Biology")).toEqual([]);
+});
+
+test("a source that walks out of the Realm or into a hidden folder is refused", async () => {
+  await mkdir(path.join(vault, "Studying", ".hidden"), { recursive: true });
+  for (const source of ["Studying/../Core/", "Studying/.hidden/", "Studying/.realm.md"]) {
+    expect((await get(`/api/cards?realm=Studying&source=${encodeURIComponent(source)}`)).status).toBe(400);
+  }
+});
+
 test("a note with no Cards answers empty, not refused", async () => {
   await write("Studying/Plain.md", "Just prose.\n");
   await scanVault(database, vault);

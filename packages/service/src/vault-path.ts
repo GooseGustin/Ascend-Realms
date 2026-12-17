@@ -176,3 +176,12 @@ export function assertPlainName(value: unknown, what: string): string {
   }
   return name;
 }
+
+/**
+ * A vault-relative path after `from` moved to `to`: rewritten when it is
+ * `from` or lies beneath it, otherwise returned as it was. `Notes II` is not
+ * beneath `Notes`; only a whole segment matches.
+ */
+export function remapPath(value: string, from: string, to: string): string {
+  return value === from || value.startsWith(`${from}/`) ? `${to}${value.slice(from.length)}` : value;
+}
