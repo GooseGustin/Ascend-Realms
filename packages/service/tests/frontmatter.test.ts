@@ -265,3 +265,21 @@ describe("readTags", () => {
     expect(readTags({})).toEqual([]);
   });
 });
+
+describe("flow list items with an apostrophe inside", () => {
+  test("only a quote at the start of an item opens a quoted item", () => {
+    expect(parseFrontmatter("---\ntags: [don't, todo]\n---\n").frontmatter.tags).toEqual(["don't", "todo"]);
+    expect(parseFrontmatter("---\nsites: [o'reilly.com, x.com]\n---\n").frontmatter.sites).toEqual([
+      "o'reilly.com",
+      "x.com",
+    ]);
+    expect(parseFrontmatter("---\ntags: [ 'a, b', c]\n---\n").frontmatter.tags).toEqual(["a, b", "c"]);
+  });
+});
+
+describe("readTags whatever the key's case", () => {
+  test("reads a `Tags:` key as Obsidian does", () => {
+    expect(readTags({ Tags: ["a", "#b"] })).toEqual(["a", "b"]);
+    expect(readTags({ TAGS: "x y" })).toEqual(["x", "y"]);
+  });
+});

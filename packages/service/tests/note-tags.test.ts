@@ -181,4 +181,14 @@ describe("PUT /api/notes/:path/tags", () => {
     await rm(path.join(vault, NOTE));
     expect((await setTags(["a"])).status).toBe(404);
   });
+
+  test("rewrites a `Tags:` key in its own case rather than adding a second key", async () => {
+    await write(NOTE, "---\nTags: [a]\nstatus: draft\n---\nBody\n");
+    const before = (await (await call("GET", noteRoute)).json()) as Note;
+    expect(before.tags).toEqual(["a"]);
+
+    const note = (await (await setTags(["a", "b"])).json()) as Note;
+    expect(await read(NOTE)).toBe("---\nTags:\n  - a\n  - b\nstatus: draft\n---\nBody\n");
+    expect(note.tags).toEqual(["a", "b"]);
+  });
 });

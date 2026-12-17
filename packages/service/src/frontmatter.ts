@@ -46,6 +46,10 @@ function parseScalar(raw: string): unknown {
 /**
  * Splits the inside of a flow list at its commas, except commas inside a
  * quoted item: `["a, b", c]` is two items, and a plain split made it three.
+ *
+ * A quote opens a quoted item only as the item's first character, as in
+ * YAML. An apostrophe inside a plain item (`[don't, todo]`) is just a letter;
+ * taking it for an opening quote swallowed every comma after it.
  */
 function splitFlowItems(inner: string): string[] {
   const items: string[] = [];
@@ -54,7 +58,7 @@ function splitFlowItems(inner: string): string[] {
   for (const char of inner) {
     if (quote) {
       if (char === quote) quote = undefined;
-    } else if (char === '"' || char === "'") {
+    } else if ((char === '"' || char === "'") && current.trim() === "") {
       quote = char;
     } else if (char === ",") {
       items.push(current);
@@ -216,9 +220,11 @@ export function parseFrontmatter(content: string): ParsedNote {
  * A note's tags as its frontmatter gives them, in the shapes Obsidian accepts:
  * a list, or one string separated by commas or spaces. A leading `#` is
  * dropped, as are empties and repeats, so the list is safe to key a view by.
+ * The key is found whatever its case, as Obsidian finds it (`Tags:`).
  */
 export function readTags(frontmatter: Record<string, unknown>): string[] {
-  const raw = frontmatter.tags;
+  const key = tagsKey(frontmatter);
+  const raw = key === undefined ? undefined : frontmatter[key];
   const items: unknown[] = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[,\s]+/) : [];
   const tags: string[] = [];
   for (const item of items) {
@@ -227,6 +233,15 @@ export function readTags(frontmatter: Record<string, unknown>): string[] {
     if (tag && !tags.includes(tag)) tags.push(tag);
   }
   return tags;
+}
+
+/**
+ * The frontmatter's own spelling of its tags key, whatever its case, or
+ * `undefined` when it has none. A rewrite must reuse it: writing `tags`
+ * beside an existing `Tags` gave the note two tag keys.
+ */
+export function tagsKey(frontmatter: Record<string, unknown>): string | undefined {
+  return Object.keys(frontmatter).find((key) => key.toLowerCase() === "tags");
 }
 
 // ------------------------------------------------------------------ writing

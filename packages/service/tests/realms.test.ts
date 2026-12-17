@@ -76,6 +76,25 @@ describe("renameRealm", () => {
     await expect(renameRealm(context, "Nowhere", "Else")).rejects.toMatchObject({ code: "unknown_realm" });
     expect(await exists("Studying/.realm.md")).toBe(true);
   });
+
+  // The heading match once ended in `\s*$` under the `m` flag, which ran on
+  // across line ends: it ate the blank line after the heading, and with CRLF
+  // left a bare `\n` behind.
+  test("renames the heading and keeps the lines after it exactly", async () => {
+    const configPath = path.join(vault, "Studying", ".realm.md");
+    await writeFile(configPath, "---\r\nrealm: Studying\r\nkind: realm\r\n---\r\n\r\n# Studying\r\n\r\nNotes here.\r\n");
+    await renameRealm({ vault, database }, "Studying", "Reading");
+    expect(await readFile(path.join(vault, "Reading", ".realm.md"), "utf8")).toBe(
+      "---\r\nrealm: Reading\r\nkind: realm\r\n---\r\n\r\n# Reading\r\n\r\nNotes here.\r\n",
+    );
+
+    const lfPath = path.join(vault, "Reading", ".realm.md");
+    await writeFile(lfPath, "---\nrealm: Reading\nkind: realm\n---\n\n# Reading\n\nNotes here.\n");
+    await renameRealm({ vault, database }, "Reading", "Studying");
+    expect(await readFile(path.join(vault, "Studying", ".realm.md"), "utf8")).toBe(
+      "---\nrealm: Studying\nkind: realm\n---\n\n# Studying\n\nNotes here.\n",
+    );
+  });
 });
 
 describe("deleteRealm", () => {

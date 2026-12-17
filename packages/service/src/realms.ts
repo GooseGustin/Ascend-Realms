@@ -92,8 +92,10 @@ export async function renameRealm(
   const configPath = path.join(destination, ".realm.md");
   await withFileLocks([configPath], async () => {
     const content = await readFile(configPath, "utf8");
+    // Trailing space only, never `\s`: under the `m` flag `\s*` ran on across
+    // line ends, ate the blank line after the heading, and split a CRLF.
     const renamed = replaceFrontmatterEntry(content, "realm", to).replace(
-      new RegExp(`^# ${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m"),
+      new RegExp(`^# ${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*(?=\\r?$)`, "m"),
       `# ${to}`,
     );
     if (renamed !== content) await writeFileAtomic(configPath, renamed);
