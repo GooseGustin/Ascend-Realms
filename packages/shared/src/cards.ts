@@ -22,7 +22,8 @@
  *   spaces, is therefore not a Card.
  * - `==text==` is a highlight and never a cloze; the highlight button and the
  *   Highlights panel own it.
- * - Inline code and fenced code are never Cards, so a note can quote the syntax.
+ * - Inline code, fenced code (at any indent) and indented code blocks are
+ *   never Cards, so a note can quote the syntax.
  * - Headings are structure, never Cards; they become a Card's heading context.
  * - A line with a cloze is a cloze line only; a `::` on it is text.
  */
@@ -89,7 +90,26 @@ const SEPARATOR_PATTERN = /(?<=\s)(:{2,3})(?=\s)/;
 /** List bullet or number, optional checkbox, and any blockquote markers before them. */
 const LEADING_MARKER = /^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?)?/;
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+/**
+ * A fence at any indent, after any blockquote markers, so a fence nested in a
+ * list item is still a fence. Group 2 is the rest of the line: the info string
+ * on an opening fence, and nothing but whitespace on a closing one.
+ */
+const FENCE = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})(.*)$/;
+/** A list item's indent, marker and the spaces after it, which together give its content column. */
+const LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
+
+/** The column a run of leading whitespace reaches, a tab advancing to the next multiple of four as in CommonMark. */
+function columnsOf(prefix: string): number {
+  let column = 0;
+  for (const character of prefix) column = character === "\t" ? column + 4 - (column % 4) : column + 1;
+  return column;
+}
+
+/** The column of a line's first non-whitespace character. */
+function indentOf(line: string): number {
+  return columnsOf(/^[ \t]*/.exec(line)?.[0] ?? "");
+}
 
 /**
  * Replaces every inline code span with NUL characters of the same length, so
@@ -224,15 +244,29 @@ export function parseCardLine(line: string): CardLine {
 }
 
 /**
- * Every Card in a note's lines, skipping fenced code and every line before
+ * Every Card in a note's lines, skipping code and every line before
  * `startIndex` — the caller passes the index after the frontmatter block, which
  * it finds with the Service's frontmatter reader so the two never disagree.
  * Line numbers count from the top of the file all the same, as Tasks do.
+ *
+ * Code is never a Card (ADR-0034), so this follows the two CommonMark rules a
+ * note most often uses to hold it. A fence opens at any indent, so one nested
+ * in a list item hides its contents, and closes on the same character at least
+ * as long. An indented code block is a line four columns past where a block
+ * may start, when no paragraph is open for it to continue: at the top level
+ * that is column four, and inside a list it is four past the list item's
+ * content column, so a nested `- term :: definition` stays a Card. A list ends
+ * at a line that is not a list item and starts left of its content, when that
+ * line follows a blank line or is a heading or a fence.
  */
 export function findCards(lines: readonly string[], startIndex = 0): FoundCard[] {
   const found: FoundCard[] = [];
   const headings: { level: number; text: string }[] = [];
   let fence: { marker: string; length: number } | undefined;
+  // The content column of the list item the scan is inside, or undefined at the top level.
+  let listContent: number | undefined;
+  // Whether the previous line was paragraph text, which an indented line continues rather than starting code.
+  let paragraphOpen = false;
 
   lines.forEach((line, index) => {
     if (index < startIndex) return;
@@ -242,24 +276,49 @@ export function findCards(lines: readonly string[], startIndex = 0): FoundCard[]
       if (
         fenceMatch?.[1]?.[0] === fence.marker &&
         fenceMatch[1].length >= fence.length &&
-        line.slice(fenceMatch[0].length).trim() === ""
+        (fenceMatch[2] ?? "").trim() === ""
       ) {
         fence = undefined;
       }
       return;
     }
-    if (fenceMatch?.[1]) {
-      fence = { marker: fenceMatch[1][0] ?? "`", length: fenceMatch[1].length };
+    if (line.trim() === "") {
+      paragraphOpen = false;
       return;
     }
 
+    const indent = indentOf(line);
+    if (!paragraphOpen && indent >= (listContent ?? 0) + 4) return;
+
+    // A backtick fence's info string may not hold a backtick; such a line opens inline code instead.
+    const fenceRun = fenceMatch?.[1];
+    const opensFence =
+      fenceRun !== undefined && !(fenceRun.startsWith("`") && (fenceMatch?.[2] ?? "").includes("`"));
     const heading = headingText(line);
+    const listItem = LIST_ITEM.exec(line);
+    if (listItem) {
+      listContent = columnsOf(listItem[0]);
+    } else if (
+      listContent !== undefined &&
+      indent < listContent &&
+      (!paragraphOpen || heading !== undefined || opensFence)
+    ) {
+      listContent = undefined;
+    }
+
+    if (opensFence && fenceRun !== undefined) {
+      fence = { marker: fenceRun[0] ?? "`", length: fenceRun.length };
+      paragraphOpen = false;
+      return;
+    }
     if (heading !== undefined) {
       const level = /#+/.exec(line)?.[0].length ?? 1;
       while (headings.length && (headings[headings.length - 1]?.level ?? 0) >= level) headings.pop();
       headings.push({ level, text: heading });
+      paragraphOpen = false;
       return;
     }
+    paragraphOpen = true;
 
     const { blockId, cards } = parseCardLine(line);
     for (const card of cards) {

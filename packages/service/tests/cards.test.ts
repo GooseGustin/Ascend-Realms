@@ -140,6 +140,45 @@ describe("findCards", () => {
     expect(findCards(["```", "a :: b"])).toEqual([]);
   });
 
+  test("skips a fence at any indent, such as one nested in a list item", () => {
+    const lines = ["1. Step", "", "    ```hs", "    foo :: Int -> Int", "    ```", "", "real :: card"];
+    expect(findCards(lines).map((card) => card.front)).toEqual(["real"]);
+  });
+
+  test("an indented fence closes only on the same character, at least as long", () => {
+    const lines = ["- item", "      ````", "      ```", "      inside :: fence", "      ~~~~", "      ````", "outside :: fence"];
+    expect(findCards(lines).map((card) => card.front)).toEqual(["outside"]);
+  });
+
+  test("a backtick run with a backtick after it is inline code, not a fence", () => {
+    expect(findCards(["```a``` :: b", "c :: d"]).map((card) => card.front)).toEqual(["```a```", "c"]);
+  });
+
+  test("skips an indented code block, by spaces or by tab", () => {
+    const lines = ["Prose.", "", "    foo :: Int -> Int", "", "    bar :: Int", "", "	baz :: Bool", "", "real :: card"];
+    expect(findCards(lines).map((card) => card.front)).toEqual(["real"]);
+  });
+
+  test("an indented line continuing a paragraph is not code", () => {
+    const lines = ["Prose", "    term :: definition"];
+    expect(findCards(lines).map((card) => card.front)).toEqual(["term"]);
+  });
+
+  test("a nested list item is not code, however deep", () => {
+    const lines = ["- Biology", "    - term :: definition", "        - deeper :: still a card", "", "    - after a blank :: card"];
+    expect(findCards(lines).map((card) => card.front)).toEqual(["term", "deeper", "after a blank"]);
+  });
+
+  test("code indented past a list item's content is skipped", () => {
+    const lines = ["- item", "", "      foo :: Int -> Int", "", "- next :: card"];
+    expect(findCards(lines).map((card) => card.front)).toEqual(["next"]);
+  });
+
+  test("an indented line after a list has ended is code", () => {
+    const lines = ["- item :: one", "", "Prose.", "", "    foo :: Int", "", "real :: card"];
+    expect(findCards(lines).map((card) => card.front)).toEqual(["item", "real"]);
+  });
+
   test("skips lines before `startIndex`, such as frontmatter", () => {
     const lines = ["---", "title: a :: b", "---", "c :: d"];
     expect(findCards(lines, 3).map((card) => card.front)).toEqual(["c"]);
