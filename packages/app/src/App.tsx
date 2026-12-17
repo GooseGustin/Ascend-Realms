@@ -18,6 +18,7 @@ import { api, ApiError, describeError, type Collapsed, type ErrorReport, type Vi
 import { toWebp } from "./media";
 import { FocusSettings } from "./focus/FocusSettings";
 import { RealmSettings } from "./settings/RealmSettings";
+import type { LayoutEntry } from "./settings/widgetCatalogue";
 import {
   isDotfileNote,
   RealmTabs,
@@ -101,6 +102,15 @@ async function poolTasks(realm: string, realms: readonly SharedRealm[]): Promise
   const others = realms.filter((item) => item.path !== "Core").map((item) => item.path);
   const results = await Promise.all(["Core", ...others].map((path) => api.tasks(path)));
   return results.flatMap((result) => result.tasks);
+}
+
+/**
+ * The folders the Layout editor's source picker offers. Defined once, outside
+ * the component, so the editor's effect that loads them does not rerun on
+ * every App render.
+ */
+async function loadRealmFolders(realm: string): Promise<string[]> {
+  return (await api.realmFolders(realm)).folders;
 }
 
 /** The workspace shell: all state, all data loading, and the one keyboard listener. */
@@ -852,6 +862,16 @@ export function App() {
   };
 
   /** Settings → Realms → Rename. Errors reach the settings page, which shows them. */
+  /**
+   * Writes a Realm's Layout and puts the reindexed Realm the Service answers
+   * with into the list. The Realm page reads its widgets from that list, so
+   * it repaints without a reload and the open note stays open.
+   */
+  const saveLayout = async (realm: string, widgets: LayoutEntry[]) => {
+    const updated = await api.setRealmWidgets(realm, widgets);
+    setRealms((current) => current.map((item) => (item.path === updated.path ? updated : item)));
+  };
+
   const renameRealm = async (realm: string, name: string) => {
     await flushDraft();
     const result = await api.renameRealm(realm, name);
@@ -1145,6 +1165,9 @@ export function App() {
           trash={api.trash}
           onRestored={restoredFromTrash}
           initialPage={realmSettings}
+          selectedRealm={selectedRealm}
+          onSaveLayout={saveLayout}
+          loadFolders={loadRealmFolders}
           onShowFocus={() => {
             setRealmSettings(null);
             setFocusSettings({ choose: undefined });

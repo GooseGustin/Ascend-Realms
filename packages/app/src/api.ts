@@ -203,6 +203,19 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ realm, view }),
     }),
+  /**
+   * Writes a Realm's Layout, the `widgets:` block of its `.realm.md`, and
+   * returns the Realm as reindexed. The Service refuses a duplicate key, an
+   * unknown span or a source outside the Realm with a 400 and its reason.
+   */
+  setRealmWidgets: (realm: string, widgets: ReadonlyArray<Record<string, unknown>>) =>
+    request<Realm>("/api/realm/widgets", {
+      method: "PUT",
+      body: JSON.stringify({ realm, widgets }),
+    }),
+  /** Every folder inside a Realm, empty ones too, spelled as a widget `source` (trailing `/`). */
+  realmFolders: (realm: string) =>
+    request<{ folders: string[] }>(`/api/realm/folders?realm=${encodeURIComponent(realm)}`),
   notes: (path: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`),
   createNote: (realm: string, title: string, path?: string, content = "") =>
     request<Note>("/api/notes", {
