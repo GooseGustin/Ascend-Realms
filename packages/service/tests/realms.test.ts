@@ -38,12 +38,13 @@ afterEach(async () => {
 const exists = (relative: string) => stat(path.join(vault, relative)).then(() => true, () => false);
 
 describe("renameRealm", () => {
-  test("moves the folder, renames the config and heading, and carries links, pins and view state", async () => {
+  test("moves the folder, renames the config and heading, and carries links, pins and view state, collapsed widgets included", async () => {
     writePins(database, ["Studying/Notes.md", "Core/Inbox.md"]);
     writeViewState(database, {
       realm: "Studying",
       notes: { Studying: "Studying/Notes.md" },
       tabs: { Studying: ["Studying/Notes.md"] },
+      collapsed: { Studying: { notes: true, "task-pool": false }, Core: { notes: true } },
     });
     const changed: string[][] = [];
     const result = await renameRealm({ vault, database, onChange: (paths) => changed.push(paths) }, "Studying", "Reading");
@@ -59,6 +60,7 @@ describe("renameRealm", () => {
       realm: "Reading",
       notes: { Reading: "Reading/Notes.md" },
       tabs: { Reading: ["Reading/Notes.md"] },
+      collapsed: { Reading: { notes: true, "task-pool": false }, Core: { notes: true } },
     });
     expect(queryRealms(database).map((realm) => realm.path)).toContain("Reading");
     expect(changed).toEqual([["Studying", "Reading"]]);
@@ -83,6 +85,7 @@ describe("deleteRealm", () => {
       realm: "Studying",
       notes: { Studying: "Studying/Notes.md", Core: "Core/Inbox.md" },
       tabs: { Studying: ["Studying/Notes.md"] },
+      collapsed: { Studying: { notes: true }, Core: { notes: false } },
     });
     const { trashed } = await deleteRealm({ vault, database, cacheDirectory }, "Studying");
 
@@ -90,7 +93,12 @@ describe("deleteRealm", () => {
     expect(await exists("Studying")).toBe(false);
     expect(queryRealms(database).map((realm) => realm.path)).not.toContain("Studying");
     expect(readPins(database)).toEqual(["Core/Inbox.md"]);
-    expect(readViewState(database)).toEqual({ realm: null, notes: { Core: "Core/Inbox.md" }, tabs: {} });
+    expect(readViewState(database)).toEqual({
+      realm: null,
+      notes: { Core: "Core/Inbox.md" },
+      tabs: {},
+      collapsed: { Core: { notes: false } },
+    });
 
     const trashContext = { vault, cacheDirectory, database };
     const [entry] = await listTrash(trashContext);

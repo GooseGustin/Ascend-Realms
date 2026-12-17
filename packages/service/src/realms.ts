@@ -109,6 +109,8 @@ export async function renameRealm(
     realm: view.realm === null ? null : remapPath(view.realm, from, to),
     notes: move(view.notes, (note) => remapPath(note, from, to)),
     tabs: move(view.tabs, (list) => list.map((tab) => remapPath(tab, from, to))),
+    // Widget keys are not paths, so only the Realm key moves.
+    collapsed: move(view.collapsed, (widgets) => widgets),
   });
 
   await rebuildIndex(context.database, context.vault);
@@ -140,6 +142,7 @@ export async function deleteRealm(
     realm: view.realm !== null && inside(view.realm, name) ? null : view.realm,
     notes: keep(view.notes),
     tabs: keep(view.tabs),
+    collapsed: keep(view.collapsed),
   });
 
   await rebuildIndex(context.database, context.vault);

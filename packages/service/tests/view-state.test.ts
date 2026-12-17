@@ -17,7 +17,7 @@ afterEach(() => database.close());
 
 describe("view state", () => {
   test("is empty before anything is stored", () => {
-    expect(readViewState(database)).toEqual({ realm: null, notes: {}, tabs: {} });
+    expect(readViewState(database)).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {} });
   });
 
   test("stores the Realm, the last note and the open tabs per Realm, and reads them back", () => {
@@ -30,6 +30,7 @@ describe("view state", () => {
       realm: "Coding",
       notes: { Coding: "Coding/Projects/Ascend/bugs.md", Core: "Core/Daily/2026-12-14.md" },
       tabs: { Coding: ["Coding/a.md", "Coding/Projects/Ascend/bugs.md"] },
+      collapsed: {},
     });
   });
 
@@ -45,12 +46,43 @@ describe("view state", () => {
       realm: null,
       notes: { C: "C/x.md" },
       tabs: { C: ["C/x.md", "C/y.md"] },
+      collapsed: {},
     });
-    expect(normaliseViewState("nonsense")).toEqual({ realm: null, notes: {}, tabs: {} });
+    expect(normaliseViewState("nonsense")).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {} });
+  });
+
+  test("keeps a well-formed collapsed map and reads it back", () => {
+    writeViewState(database, {
+      realm: "Studying",
+      notes: {},
+      tabs: {},
+      collapsed: { Studying: { notes: true, flashcards: false }, Core: { "task-pool": true } },
+    });
+    expect(readViewState(database).collapsed).toEqual({
+      Studying: { notes: true, flashcards: false },
+      Core: { "task-pool": true },
+    });
+  });
+
+  test("drops a malformed collapsed map, Realm or widget entry", () => {
+    expect(normaliseViewState({ collapsed: "notes" }).collapsed).toEqual({});
+    expect(normaliseViewState({ collapsed: ["Coding"] }).collapsed).toEqual({});
+    expect(normaliseViewState({ collapsed: null }).collapsed).toEqual({});
+    expect(
+      normaliseViewState({
+        collapsed: {
+          Coding: { notes: true, tasks: "yes", graph: 1, "": false, review: false },
+          Writing: ["notes"],
+          Studying: "notes",
+          Empty: { notes: null },
+          "": { notes: true },
+        },
+      }).collapsed,
+    ).toEqual({ Coding: { notes: true, review: false } });
   });
 
   test("a stored value that does not parse reads as empty", () => {
     database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('view_state', '{not json')");
-    expect(readViewState(database)).toEqual({ realm: null, notes: {}, tabs: {} });
+    expect(readViewState(database)).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {} });
   });
 });
