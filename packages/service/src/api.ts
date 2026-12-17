@@ -63,6 +63,7 @@ import {
   saveNoteAndIndex,
   setNoteTags,
   setRealmViewAndIndex,
+  setRealmWidgetsAndIndex,
   serviceStatus,
   tailLogs,
 } from "./operations.js";
@@ -646,6 +647,11 @@ export async function handleRequest(request: Request, context: RequestContext): 
     if (url.pathname === "/api/realm/view" && request.method === "PUT") {
       const body = await readBody<{ realm?: unknown; view?: unknown }>(request);
       return sendJson(await setRealmViewAndIndex(context, body.realm, body.view), {}, request, port);
+    }
+    // The Layout editor: a Realm's widget list, written as one `widgets:` block.
+    if (url.pathname === "/api/realm/widgets" && request.method === "PUT") {
+      const body = await readBody<{ realm?: unknown; widgets?: unknown }>(request);
+      return sendJson(await setRealmWidgetsAndIndex(context, body.realm, body.widgets), {}, request, port);
     }
     if (url.pathname === "/api/realm" && request.method === "POST") {
       const body = await readBody<{ name: string; purpose?: string }>(request);

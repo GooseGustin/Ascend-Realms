@@ -37,8 +37,10 @@ import {
   queryTasks,
   queryTasksByBlockId,
   reindexNote,
+  resolveCardSource,
   scanVault,
 } from "./indexer.js";
+import { validateWidgets } from "./widgets.js";
 
 /**
  * The operations both transports share. HTTP routes in `api.ts` and socket
@@ -423,6 +425,52 @@ export async function setRealmViewAndIndex(
   await reindexNote(context.database, context.vault, relative);
   reportChange(context, [relative]);
   const updated = queryRealms(context.database).find((item) => item.path === realm);
+  if (!updated) throw new OperationError("unknown_realm", `No Realm called "${realm}"`, 404);
+  return updated;
+}
+
+/**
+ * Writes a Realm's Layout: the `widgets:` list of its `.realm.md` (ADR-0035).
+ * The list is checked first (known spans, keys unique within the Realm, each
+ * `source` a note or folder inside the Realm), then only the `widgets:` key is
+ * rewritten under the file's lock; every other key, comment, line ending and
+ * the body stay byte-identical. The file is reindexed so the Realm list
+ * carries the new Layout.
+ */
+export async function setRealmWidgetsAndIndex(
+  context: OperationContext,
+  realm: unknown,
+  widgets: unknown,
+): Promise<Realm> {
+  if (typeof realm !== "string" || realm.trim() === "") {
+    throw new OperationError("invalid_payload", "A Realm name is required");
+  }
+  const relative = `${realm}/.realm.md`;
+  // The path guard refuses a Realm name that walks out of the vault or into
+  // a hidden folder, before anything is read or validated against it.
+  const resolved = await resolveVaultNote(context.vault, relative).catch(() => {
+    throw new OperationError("unknown_realm", `No Realm called "${realm}"`, 404);
+  });
+  const folder = resolved.relative.split("/")[0] ?? realm;
+  let next: Array<Record<string, unknown>>;
+  try {
+    next = validateWidgets(folder, widgets, (source) => resolveCardSource(context.database, source) !== undefined);
+  } catch (error) {
+    throw new OperationError("invalid_widgets", error instanceof Error ? error.message : "Invalid Layout");
+  }
+
+  await withFileLock(resolved.absolute, async () => {
+    const content = await readFile(resolved.absolute, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        throw new OperationError("unknown_realm", `No Realm called "${realm}"`, 404);
+      }
+      throw error;
+    });
+    await writeFileAtomic(resolved.absolute, replaceFrontmatterEntry(content, "widgets", next));
+  });
+  await reindexNote(context.database, context.vault, resolved.relative);
+  reportChange(context, [resolved.relative]);
+  const updated = queryRealms(context.database).find((item) => item.path === folder);
   if (!updated) throw new OperationError("unknown_realm", `No Realm called "${realm}"`, 404);
   return updated;
 }
