@@ -283,3 +283,36 @@ describe("readTags whatever the key's case", () => {
     expect(readTags({ TAGS: "x y" })).toEqual(["x", "y"]);
   });
 });
+
+describe("a comment at column zero inside a block", () => {
+  // The parser skips comments, so a comment between two list items is part
+  // of the list. Taking it for the next key once replaced only the items
+  // above it and left the ones below behind, after the new block.
+  test("belongs to the key when more of the key follows it", () => {
+    const note = [
+      "---",
+      "widgets:",
+      "  - id: a",
+      "# the second one",
+      "  - id: b",
+      "# trailing, before the next key",
+      "tags: [x]",
+      "---",
+      "Body",
+      "",
+    ].join("\n");
+    expect(parseFrontmatter(note).frontmatter.widgets).toEqual([{ id: "a" }, { id: "b" }]);
+    expect(replaceFrontmatterEntry(note, "widgets", [{ id: "c" }])).toBe(
+      ["---", "widgets:", "  - id: c", "# trailing, before the next key", "tags: [x]", "---", "Body", ""].join(
+        "\n",
+      ),
+    );
+  });
+
+  test("in a compact list too, with CRLF", () => {
+    const note = ["---", "widgets:", "- id: a", "# b next", "- id: b", "realm: X", "---", ""].join("\r\n");
+    expect(replaceFrontmatterEntry(note, "widgets", [])).toBe(
+      ["---", "widgets: []", "realm: X", "---", ""].join("\r\n"),
+    );
+  });
+});

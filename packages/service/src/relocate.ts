@@ -125,6 +125,11 @@ export async function moveEntry(
  * that fails, moves the entry back to `sourcePath` before rethrowing. The
  * rewrite has already restored every file it wrote, so the vault is left as
  * it was before the rename (ADR-0030: all-or-nothing).
+ *
+ * Moving back never replaces something: if a save or a sync recreated the
+ * old path meanwhile, the entry stays where it was moved. Either way the
+ * rewrite's own failure is what the caller sees, with where the entry now
+ * lives added when it could not go back.
  */
 async function rewriteOrMoveBack(
   vault: string,
@@ -132,11 +137,22 @@ async function rewriteOrMoveBack(
   sourcePath: string,
   targetPath: string,
 ): Promise<Array<{ path: string; count: number }>> {
+  const to = toRelative(vault, targetPath);
   try {
-    return await rewriteInboundLinks(vault, from, toRelative(vault, targetPath));
+    return await rewriteInboundLinks(vault, from, to);
   } catch (error) {
-    await withFileLocks([sourcePath, targetPath], () => rename(targetPath, sourcePath));
-    throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    const stuck = (why: string) =>
+      new Error(`${reason}. ${from} could not be moved back, so it stays at ${to}: ${why}`, { cause: error });
+    const backError = await withFileLocks([sourcePath, targetPath], async () => {
+      // A case-only rename names one entry by both paths, which is not a clash.
+      const occupied =
+        (await statIfExists(sourcePath)) !== undefined && !(await isSameEntry(sourcePath, targetPath));
+      if (occupied) return stuck("something new is at the old path");
+      await rename(targetPath, sourcePath);
+      return undefined;
+    }).catch((moveError: unknown) => stuck(moveError instanceof Error ? moveError.message : String(moveError)));
+    throw backError ?? error;
   }
 }
 
@@ -233,7 +249,7 @@ export async function rewriteInboundLinks(
     for (const file of files) {
       const original = await readFile(path.join(vault, file), "utf8");
       const { content, count } = configs.has(file)
-        ? remapWidgetSources(original, from, to)
+        ? remapWidgetSources(original, file.split("/")[0] ?? "", from, to)
         : rewriteMovedLinks(original, moves, before, after);
       if (count > 0) found.push({ path: file, original, next: content, count });
     }

@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { ChevronDown, ChevronRight, GitBranch, Settings } from "lucide-react";
-import type { Palette, Realm as SharedRealm, WidgetSpan } from "@ascend/shared";
+import { WIDGET_SPANS, type Palette, type Realm as SharedRealm, type WidgetEntry, type WidgetSpan } from "@ascend/shared";
 import { ExtensionIndicator } from "./ExtensionIndicator";
 import { ThemePicker } from "./ThemePicker";
 
@@ -22,16 +22,25 @@ export function isDotfileNote(path: string): boolean {
  * `id` picks the widget; `key` names this instance, is unique on the page,
  * and is what React and the saved collapse state know it by.
  */
-export interface WidgetConfig {
-  id: string;
+export interface WidgetConfig extends WidgetEntry {
   /** The instance name: the entry's `key:`, or its `id` when it has none. */
   key: string;
   open: boolean;
   span: Span;
-  /** Shown in place of the widget's own name. */
-  title?: string | undefined;
-  /** A note path or folder inside the Realm the widget reads from; absent means the whole Realm. */
-  source?: string | undefined;
+}
+
+/**
+ * A Realm's saved collapse state for one widget, or undefined when none is
+ * saved. Realm and widget keys are user text, so only own entries count:
+ * `constructor` or `toString` must not read back as a saved state.
+ */
+function savedCollapse(
+  collapsed: Record<string, Record<string, boolean>>,
+  realm: string,
+  key: string,
+): boolean | undefined {
+  const widgets = Object.hasOwn(collapsed, realm) ? collapsed[realm] : undefined;
+  return widgets !== undefined && Object.hasOwn(widgets, key) ? widgets[key] : undefined;
 }
 
 /**
@@ -47,7 +56,7 @@ export function widgetIsOpen(
   key: string,
   configOpen: boolean,
 ): boolean {
-  const saved = collapsed[realm]?.[key];
+  const saved = savedCollapse(collapsed, realm, key);
   return saved === undefined ? configOpen : !saved;
 }
 
@@ -58,7 +67,8 @@ export function withWidgetCollapsed(
   key: string,
   isCollapsed: boolean,
 ): Record<string, Record<string, boolean>> {
-  return { ...collapsed, [realm]: { ...collapsed[realm], [key]: isCollapsed } };
+  const widgets = Object.hasOwn(collapsed, realm) ? collapsed[realm] : undefined;
+  return { ...collapsed, [realm]: { ...widgets, [key]: isCollapsed } };
 }
 
 const SPANS: Record<Span, string> = { full: "span 6", half: "span 3", third: "span 2" };
@@ -98,7 +108,7 @@ export function widgetsFor(realm: SharedRealm | undefined): WidgetConfig[] {
         id,
         key: instance,
         open: open !== false,
-        span: span === "half" || span === "third" ? span : "full",
+        span: WIDGET_SPANS.includes(span as WidgetSpan) ? (span as WidgetSpan) : "full",
         ...(titleText === undefined ? {} : { title: titleText }),
         ...(sourcePath === undefined ? {} : { source: sourcePath }),
       },

@@ -392,16 +392,54 @@ export function replaceFrontmatterEntry(content: string, key: string, value: unk
     next = [...lines.slice(0, closing), ...rendered, ...lines.slice(closing)];
     closingAt = closing + rendered.length;
   } else {
-    let end = start + 1;
-    while (end < closing && !startsTopLevel(lines[end] ?? "")) end += 1;
+    const end = frontmatterBlockEnd(lines, start, closing);
     // Blank lines between this block and the next key stay where they were.
-    while (end > start + 1 && stripEol(lines[end - 1] ?? "").trim() === "") end -= 1;
-    next = [...lines.slice(0, start), ...rendered, ...lines.slice(end)];
-    closingAt = closing - (end - start) + rendered.length;
+    let keep = end;
+    while (keep > start + 1 && stripEol(lines[keep - 1] ?? "").trim() === "") keep -= 1;
+    next = [...lines.slice(0, start), ...rendered, ...lines.slice(keep)];
+    closingAt = closing - (keep - start) + rendered.length;
   }
 
   if (next.slice(1, closingAt).every((line) => line.trim() === "")) {
     return bom + next.slice(closingAt + 1).join("");
   }
   return bom + next.join("");
+}
+
+/**
+ * Whether a line is a comment written at column zero. The parser skips
+ * comments wherever they sit, so one at column zero may still lie inside a
+ * block; {@link frontmatterBlockEnd} decides which.
+ */
+function isTopLevelComment(line: string): boolean {
+  return stripEol(line).startsWith("#");
+}
+
+/**
+ * Where the top-level entry starting at `start` ends: the index of the first
+ * line after it, at most `closing`. A column-zero comment belongs to the
+ * entry when more of the entry (an indented line or a list item) follows it;
+ * otherwise it, and any comments after it, belong to the next key. Taking
+ * every such comment for the next key once cut a `widgets:` list short, so a
+ * rewrite left the items below the comment behind.
+ */
+export function frontmatterBlockEnd(lines: readonly string[], start: number, closing: number): number {
+  let end = start + 1;
+  while (end < closing) {
+    const line = lines[end] ?? "";
+    if (!startsTopLevel(line)) {
+      end += 1;
+      continue;
+    }
+    if (!isTopLevelComment(line)) break;
+    let ahead = end + 1;
+    while (ahead < closing) {
+      const text = stripEol(lines[ahead] ?? "");
+      if (text.trim() !== "" && !isTopLevelComment(text)) break;
+      ahead += 1;
+    }
+    if (ahead >= closing || startsTopLevel(lines[ahead] ?? "")) break;
+    end = ahead;
+  }
+  return end;
 }

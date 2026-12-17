@@ -37,7 +37,6 @@ import {
   queryTasks,
   queryTasksByBlockId,
   reindexNote,
-  resolveCardSource,
   scanVault,
 } from "./indexer.js";
 import { validateWidgets } from "./widgets.js";
@@ -452,12 +451,9 @@ export async function setRealmWidgetsAndIndex(
     throw new OperationError("unknown_realm", `No Realm called "${realm}"`, 404);
   });
   const folder = resolved.relative.split("/")[0] ?? realm;
-  let next: Array<Record<string, unknown>>;
-  try {
-    next = validateWidgets(folder, widgets, (source) => resolveCardSource(context.database, source) !== undefined);
-  } catch (error) {
+  const next = await validateWidgets(context.vault, folder, widgets).catch((error: unknown) => {
     throw new OperationError("invalid_widgets", error instanceof Error ? error.message : "Invalid Layout");
-  }
+  });
 
   await withFileLock(resolved.absolute, async () => {
     const content = await readFile(resolved.absolute, "utf8").catch((error: NodeJS.ErrnoException) => {

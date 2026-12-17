@@ -86,3 +86,16 @@ describe("view state", () => {
     expect(readViewState(database)).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {} });
   });
 });
+
+describe("collapsed keys that name Object.prototype members", () => {
+  test("are kept as the Realm's and the widget's own entries", () => {
+    const state = normaliseViewState(
+      JSON.parse('{"collapsed":{"__proto__":{"notes":true},"Coding":{"__proto__":true,"constructor":false}}}'),
+    );
+    expect(Object.hasOwn(state.collapsed, "__proto__")).toBe(true);
+    expect(Object.getPrototypeOf(state.collapsed)).toBe(Object.prototype);
+    const coding = state.collapsed.Coding ?? {};
+    expect(Object.hasOwn(coding, "__proto__")).toBe(true);
+    expect(coding["constructor"] as unknown).toBe(false);
+  });
+});

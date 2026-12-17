@@ -87,6 +87,17 @@ describe("widgetsFor", () => {
   });
 });
 
+describe("collapse keys that name Object.prototype members", () => {
+  test("are read as saved state only when the Realm saved them", () => {
+    const collapsed = { Coding: {} as Record<string, boolean> };
+    expect(widgetIsOpen(collapsed, "Coding", "constructor", true)).toBe(true);
+    expect(widgetIsOpen(collapsed, "Coding", "toString", true)).toBe(true);
+    expect(widgetIsOpen({}, "constructor", "notes", false)).toBe(false);
+    const saved = withWidgetCollapsed({}, "Coding", "constructor", true);
+    expect(widgetIsOpen(saved, "Coding", "constructor", true)).toBe(false);
+  });
+});
+
 describe("widget instances (ADR-0035)", () => {
   test("two entries of one widget with their own keys are two widgets, each with its options", () => {
     const realm = realmWith([

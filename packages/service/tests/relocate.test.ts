@@ -265,4 +265,73 @@ describe("following widget sources (ADR-0035)", () => {
     expect(await read("Studying/Index.md")).toBe("[[Studying/Anatomy/Arm]]\n");
     expect(await read("Studying/.realm.md")).toBe(layout("Studying/Anatomy/"));
   });
+
+  it("does not move the entry back over something recreated at its old path, and says so", async () => {
+    await write("Studying/Index.md", "[[Studying/Anatomy/Arm]]\n");
+    await write("Studying/.realm.md", layout("Studying/Anatomy/"));
+    const vaultModule = await import("../src/vault.js");
+    const spy = spyOn(vaultModule, "writeFileAtomic").mockImplementation(async () => {
+      // While the rewrite runs, something else creates the old folder again.
+      await write("Studying/Anatomy/New.md", "# New\n");
+      throw new Error("disk full");
+    });
+    let caught: unknown;
+    try {
+      await renameEntry(vault, "Studying/Anatomy", "Limbs").catch((error: unknown) => {
+        caught = error;
+      });
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((caught as Error).message).toMatch(/disk full/);
+    expect((caught as Error).message).toMatch(/Studying\/Limbs/);
+    expect(await read("Studying/Anatomy/New.md")).toBe("# New\n");
+    expect(await exists("Studying/Limbs/Arm.md")).toBe(true);
+  });
+
+  it("leaves a source alone when what it named moves out of the Realm", async () => {
+    await write("Studying/.realm.md", layout("Studying/Anatomy/"));
+    await moveEntry(vault, "Studying/Anatomy", "Writing");
+    expect(await exists("Writing/Anatomy/Arm.md")).toBe(true);
+    expect(await read("Studying/.realm.md")).toBe(layout("Studying/Anatomy/"));
+  });
+
+  it("follows a source past a comment at column zero inside the widgets block", async () => {
+    const config = [
+      "---",
+      "widgets:",
+      "  - id: notes",
+      "# the course deck",
+      "  - id: flashcards",
+      "    source: Studying/Anatomy/",
+      "realm: Studying",
+      "---",
+      "",
+    ];
+    await write("Studying/.realm.md", config.join("\n"));
+    await renameEntry(vault, "Studying/Anatomy", "Limbs");
+    expect(await read("Studying/.realm.md")).toBe(
+      config.join("\n").replace("source: Studying/Anatomy/", "source: Studying/Limbs/"),
+    );
+  });
+
+  it("rewrites only the entry's own source, not one nested in another option", async () => {
+    const config = [
+      "---",
+      "widgets:",
+      "  - id: chart",
+      "    query:",
+      "      source: Studying/Anatomy/",
+      "  - id: flashcards",
+      "    source: Studying/Anatomy/",
+      "---",
+      "",
+    ];
+    await write("Studying/.realm.md", config.join("\n"));
+    await renameEntry(vault, "Studying/Anatomy", "Limbs");
+    expect(await read("Studying/.realm.md")).toBe(
+      [...config.slice(0, 6), "    source: Studying/Limbs/", ...config.slice(7)].join("\n"),
+    );
+  });
 });

@@ -1,12 +1,20 @@
-import { WIDGET_SPANS, type WidgetSpan } from "@ascend/shared";
-import { locateFrontmatter, renderFrontmatterEntry, renderScalarString } from "./frontmatter.js";
+import { stat } from "node:fs/promises";
+import { WIDGET_SPANS, type WidgetEntry, type WidgetSpan } from "@ascend/shared";
+import {
+  frontmatterBlockEnd,
+  locateFrontmatter,
+  renderFrontmatterEntry,
+  renderScalarString,
+} from "./frontmatter.js";
+import { remapPath, resolveVaultEntry } from "./vault-path.js";
 
 /**
  * A Realm's Layout: the `widgets:` list in its `.realm.md` (ADR-0035).
  *
- * Two jobs live here, both pure: checking a list the app wants to write, and
- * following a renamed note or folder into every widget `source:` that named
- * it. The file I/O, the lock and the reindex belong to the callers.
+ * Three jobs live here: checking a list the app wants to write, resolving a
+ * widget `source` against the vault, and following a renamed note or folder
+ * into every widget `source:` that named it. The file lock, the write and the
+ * reindex belong to the callers.
  */
 
 /** The options this module checks, written first and in this order, so a Layout diffs the same way every time. */
@@ -19,26 +27,34 @@ const KNOWN_OPTIONS = ["id", "key", "title", "open", "span", "source"] as const;
  */
 const OPTION_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
+/** One written entry: the checked options, then the unknown ones as given. */
+export type CheckedWidget = WidgetEntry & Record<string, unknown>;
+
+function isScalar(value: unknown): boolean {
+  return value === null || ["string", "number", "boolean"].includes(typeof value);
+}
+
 /**
  * Checks a `widgets:` list sent by the app and returns it as it will be
  * written: each entry's known options first, in a fixed order, then any
  * option this Service does not know, kept as given so a newer widget's
  * settings are not lost by an older editor.
  *
- * `realm` is the Realm's folder. `sourceExists` says whether a `source` names
- * a note or a folder holding notes; it is the same test `GET /api/cards`
- * applies, so a Layout can never save a source the widget would then refuse.
+ * `realm` is the Realm's folder. Each `source` goes through
+ * {@link resolveRealmSource}, the same test `GET /api/cards` applies, so a
+ * Layout can never save a source the widget would then refuse.
  *
- * Throws an `Error` whose message is the reason, meant for the user.
+ * Rejects with an `Error` whose message is the reason, meant for the user.
  */
-export function validateWidgets(
+export async function validateWidgets(
+  vault: string,
   realm: string,
   widgets: unknown,
-  sourceExists: (source: string) => boolean,
-): Array<Record<string, unknown>> {
+): Promise<CheckedWidget[]> {
   if (!Array.isArray(widgets)) throw new Error("widgets must be a list");
   const keys = new Set<string>();
-  const checked = widgets.map((entry, index) => {
+  const checked: CheckedWidget[] = [];
+  for (const [index, entry] of widgets.entries()) {
     const where = `Widget ${index + 1}`;
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
       throw new Error(`${where} must be a map of options`);
@@ -60,7 +76,12 @@ export function validateWidgets(
     if (span !== undefined && !WIDGET_SPANS.includes(span as WidgetSpan)) {
       throw new Error(`${named}: "${String(span)}" is not a span; use ${WIDGET_SPANS.join(", ")}`);
     }
-    if (source !== undefined) checkSource(realm, source, named, sourceExists);
+    if (source !== undefined) {
+      if (typeof source !== "string") throw new Error(`${named}: source must be a path`);
+      await resolveRealmSource(vault, realm, source).catch((error: unknown) => {
+        throw new Error(`${named}: ${error instanceof Error ? error.message : "invalid source"}`);
+      });
+    }
 
     // Two instances under one key would share their collapse state and
     // their React identity, so the second one is refused, not renamed.
@@ -73,16 +94,21 @@ export function validateWidgets(
     const unknown = Object.entries(options).filter(
       ([option]) => !(KNOWN_OPTIONS as readonly string[]).includes(option),
     );
-    for (const [option] of unknown) {
+    for (const [option, value] of unknown) {
       if (!OPTION_NAME.test(option)) throw new Error(`${named}: "${option}" cannot be an option name`);
+      // Only what the frontmatter subset reads back as written: a nested map
+      // or list, or an empty map, would come back as something else.
+      if (!isScalar(value) && !(Array.isArray(value) && value.every(isScalar))) {
+        throw new Error(`${named}: ${option} must be a single value or a flat list of values`);
+      }
     }
     const known = KNOWN_OPTIONS.flatMap((option) =>
       options[option] === undefined ? [] : [[option, options[option]] as const],
     );
-    return Object.fromEntries([...known, ...unknown]);
-  });
+    checked.push(Object.fromEntries([...known, ...unknown]) as CheckedWidget);
+  }
 
-  // An unknown option may hold a value the subset cannot write, such as text
+  // An unknown option may hold text the subset cannot write, such as text
   // spanning lines. Rendering here turns that into a reason, before the file
   // lock is even taken.
   try {
@@ -93,42 +119,49 @@ export function validateWidgets(
   return checked;
 }
 
+/** Whether a vault-relative path lies under the Realm folder `realm`. */
+function insideRealm(value: string, realm: string): boolean {
+  return value.startsWith(`${realm}/`) && value.length > realm.length + 1;
+}
+
 /**
- * A `source` must be a vault-relative path under the Realm's own folder,
- * spelled plainly: no `.` or `..` segment, no hidden segment, no backslash.
- * A folder may carry its trailing `/` or not.
+ * What a widget `source` names, as the index spells paths: a note path, or a
+ * folder with its trailing `/`. A source written without its `/` that names
+ * a folder is that folder, because `Studying/Biology` plainly means it.
+ *
+ * The source must be spelled plainly inside `realm` (no `.`, `..` or hidden
+ * segment) and name a note or a folder that exists on disk. A folder with no
+ * notes in it yet counts: a Layout may point at a course folder before its
+ * first lecture. Rejects with the reason, meant for the user.
  */
-function checkSource(
-  realm: string,
-  source: unknown,
-  named: string,
-  sourceExists: (source: string) => boolean,
-): void {
-  if (typeof source !== "string") throw new Error(`${named}: source must be a path`);
+export async function resolveRealmSource(vault: string, realm: string, source: string): Promise<string> {
+  const outside = new Error(`source "${source}" must lie inside ${realm}/`);
   const segments = source.replace(/\/$/, "").split("/");
   const plain = segments.every(
     (segment) => segment !== "" && segment === segment.trim() && !segment.startsWith(".") && !segment.includes("\\"),
   );
-  if (!plain || segments.length < 2 || segments[0] !== realm) {
-    throw new Error(`${named}: source "${source}" must lie inside ${realm}/`);
-  }
-  if (!sourceExists(source)) {
-    throw new Error(`${named}: source "${source}" names no note or folder in ${realm}`);
-  }
-}
+  if (!plain || !insideRealm(source, realm)) throw outside;
 
-/** `value` with `from` replaced by `to` when it is `from` or lies beneath it. */
-function remapPath(value: string, from: string, to: string): string {
-  return value === from || value.startsWith(`${from}/`) ? `${to}${value.slice(from.length)}` : value;
+  const missing = new Error(`source "${source}" names no note or folder in ${realm}`);
+  const resolved = await resolveVaultEntry(vault, segments.join("/"), "entry").catch(() => {
+    throw outside;
+  });
+  // The guard reports the filesystem's own spelling, after links; a link
+  // inside the Realm that leads elsewhere is still outside it.
+  if (!insideRealm(resolved.relative, realm)) throw outside;
+  const entry = await stat(resolved.absolute).catch(() => undefined);
+  if (entry?.isDirectory()) return `${resolved.relative}/`;
+  if (entry?.isFile() && !source.endsWith("/") && resolved.relative.endsWith(".md")) return resolved.relative;
+  throw missing;
 }
 
 /**
- * One `source:` line of a widget entry: the prefix up to the value, the value
- * (single-quoted, double-quoted or plain) and an optional trailing comment.
+ * One `source:` key: the prefix up to the value, the value (single-quoted,
+ * double-quoted or plain) and an optional trailing comment.
  */
-const SOURCE_LINE = /^(\s*(?:-\s+)?source:[ \t]+)('(?:[^']|'')*'|"[^"\\]*"|.*?)((?:[ \t]+#.*)?[ \t]*)$/;
+const SOURCE_KEY = /^(source:[ \t]+)('(?:[^']|'')*'|"[^"\\]*"|.*?)((?:[ \t]+#.*)?[ \t]*)$/;
 
-/** The text a scalar written in one of {@link SOURCE_LINE}'s forms stands for. */
+/** The text a scalar written in one of {@link SOURCE_KEY}'s forms stands for. */
 function unquote(raw: string): string {
   if (raw.startsWith("'")) return raw.slice(1, -1).replace(/''/g, "'");
   if (raw.startsWith('"')) return raw.slice(1, -1);
@@ -137,43 +170,58 @@ function unquote(raw: string): string {
 
 /**
  * Follows a rename or move of `from` to `to` (vault-relative, no trailing
- * slash) into a `.realm.md`'s widget `source:` options. A source naming the
- * note, the folder (with or without its `/`) or anything beneath it is
- * rewritten; nothing else in the file changes, comments and line endings
- * included. This edits the lines in place rather than re-rendering the
- * `widgets:` block, so a hand-formatted Layout keeps its formatting.
+ * slash) into the widget `source:` options of the `.realm.md` of `realm`. A
+ * source naming the note, the folder (with or without its `/`) or anything
+ * beneath it is rewritten; nothing else in the file changes, comments and
+ * line endings included. The lines are edited in place rather than the
+ * `widgets:` block re-rendered, so a hand-formatted Layout keeps its form.
+ *
+ * Only an entry's own `source:` moves, never one nested in another option.
+ * A source whose target left the Realm is left as it was: it now names
+ * nothing, so the widget reports it, rather than naming a path in another
+ * Realm that every later Layout save would refuse.
  */
 export function remapWidgetSources(
   content: string,
+  realm: string,
   from: string,
   to: string,
 ): { content: string; count: number } {
   const bounds = locateFrontmatter(content);
   if (!bounds) return { content, count: 0 };
   const { bom, lines, closing } = bounds;
-  let inWidgets = false;
+  const start = lines.findIndex((line, index) => index > 0 && index < closing && /^widgets\s*:/.test(line));
+  if (start === -1) return { content, count: 0 };
+  const end = frontmatterBlockEnd(lines, start, closing);
+
+  // The list's own items are the `- ` lines at the first item's indent, and
+  // an entry's own keys sit two columns in from its dash, or on the dash line.
+  let itemIndent: number | undefined;
   let count = 0;
-  const next = lines.map((line, index) => {
-    if (index === 0 || index >= closing) return line;
+  const next = [...lines];
+  for (let index = start + 1; index < end; index += 1) {
+    const line = lines[index] ?? "";
     const ending = line.match(/\r?\n$/)?.[0] ?? "";
     const text = line.slice(0, line.length - ending.length);
-    // A non-blank line at column zero that is not a compact list item starts
-    // the next top-level key, which is where `widgets:` ends.
-    if (text.trim() !== "" && !/^\s/.test(text) && !text.startsWith("-")) {
-      inWidgets = /^widgets\s*:/.test(text);
-      return line;
+    const indent = text.length - text.trimStart().length;
+    const item = /^(\s*)(-\s+)/.exec(text);
+    if (item && (itemIndent === undefined || indent === itemIndent)) itemIndent = indent;
+    if (itemIndent === undefined) continue;
+    const keyAt =
+      item && indent === itemIndent ? (item[1] ?? "").length + (item[2] ?? "").length : itemIndent + 2;
+    if (!item || indent !== itemIndent) {
+      if (indent !== keyAt) continue;
     }
-    if (!inWidgets) return line;
-    const match = SOURCE_LINE.exec(text);
-    if (!match) return line;
+    const match = SOURCE_KEY.exec(text.slice(keyAt));
+    if (!match) continue;
     const [, prefix = "", raw = "", rest = ""] = match;
     const value = unquote(raw);
     const moved = remapPath(value, from, to);
-    if (moved === value) return line;
+    if (moved === value || !insideRealm(moved, realm)) continue;
     const rendered = renderScalarString(moved);
-    if (rendered === undefined) return line;
+    if (rendered === undefined) continue;
     count += 1;
-    return `${prefix}${rendered}${rest}${ending}`;
-  });
+    next[index] = `${text.slice(0, keyAt)}${prefix}${rendered}${rest}${ending}`;
+  }
   return count === 0 ? { content, count } : { content: bom + next.join(""), count };
 }
