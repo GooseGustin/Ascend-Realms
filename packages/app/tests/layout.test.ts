@@ -1,6 +1,29 @@
 import { describe, expect, test } from "bun:test";
 import type { Realm } from "@ascend/shared";
-import { isDotfileNote, widgetsFor, type WidgetConfig } from "../src/layout";
+import { isDotfileNote, widgetIsOpen, widgetsFor, withWidgetCollapsed, type WidgetConfig } from "../src/layout";
+
+describe("widget collapse state", () => {
+  test("a widget with no saved state starts from its open: in .realm.md", () => {
+    expect(widgetIsOpen({}, "Coding", "notes", true)).toBe(true);
+    expect(widgetIsOpen({}, "Coding", "notes", false)).toBe(false);
+    // Saved state for another Realm or widget says nothing about this one.
+    const collapsed = { Writing: { notes: true }, Coding: { "task-pool": true } };
+    expect(widgetIsOpen(collapsed, "Coding", "notes", true)).toBe(true);
+  });
+
+  test("saved state wins over open: in both directions", () => {
+    expect(widgetIsOpen({ Coding: { notes: true } }, "Coding", "notes", true)).toBe(false);
+    expect(widgetIsOpen({ Coding: { notes: false } }, "Coding", "notes", false)).toBe(true);
+  });
+
+  test("a toggle saves one widget and leaves every other entry alone", () => {
+    const before = { Coding: { notes: true }, Writing: { notes: false } };
+    const after = withWidgetCollapsed(before, "Coding", "task-pool", true);
+    expect(after).toEqual({ Coding: { notes: true, "task-pool": true }, Writing: { notes: false } });
+    expect(before).toEqual({ Coding: { notes: true }, Writing: { notes: false } });
+    expect(withWidgetCollapsed({}, "Core", "notes", false)).toEqual({ Core: { notes: false } });
+  });
+});
 
 /** A Realm shaped just enough to exercise widgetsFor's config.widgets branch. */
 function realmWith(widgets: unknown): Realm {

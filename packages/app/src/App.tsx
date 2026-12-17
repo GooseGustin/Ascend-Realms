@@ -14,11 +14,20 @@ import type {
   Task as SharedTask,
 } from "@ascend/shared";
 import { isLightColour, PRESETS_PATH } from "@ascend/shared";
-import { api, ApiError, describeError, type ErrorReport, type ViewState } from "./api";
+import { api, ApiError, describeError, type Collapsed, type ErrorReport, type ViewState } from "./api";
 import { toWebp } from "./media";
 import { FocusSettings } from "./focus/FocusSettings";
 import { RealmSettings } from "./settings/RealmSettings";
-import { isDotfileNote, RealmTabs, realmNumber, Widget, widgetsFor, type Span } from "./layout";
+import {
+  isDotfileNote,
+  RealmTabs,
+  realmNumber,
+  Widget,
+  widgetIsOpen,
+  widgetsFor,
+  withWidgetCollapsed,
+  type Span,
+} from "./layout";
 import { NoteTabs } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
 import { isDailyNotePath, rollDailyPin } from "./notes/dailyPin";
@@ -100,7 +109,7 @@ export function App() {
   const [selectedRealm, setSelectedRealm] = useState("Core");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   /** Where the user was, mirrored from the Service; see the mount effect. */
-  const viewState = useRef<ViewState>({ realm: null, notes: {}, tabs: {} });
+  const viewState = useRef<ViewState>({ realm: null, notes: {}, tabs: {}, collapsed: {} });
   /** False until the stored view state is read, so the default Core is never saved over it. */
   const viewStateReady = useRef(false);
   /**
@@ -163,13 +172,12 @@ export function App() {
   /** Capture overlay state */
   const [showCapture, setShowCapture] = useState(false);
   /**
-   * Which widgets are open, keyed `<Realm>:<widget id>`. A widget not in here
-   * uses its `.realm.md` `open:` value. Kept per Realm because each Realm has
-   * its own layout, and for the session only: where collapse state should
-   * persist is an open question (HANDOFF §7), and a toggle is not worth a
-   * write to the user's `.realm.md`.
+   * Which widgets the user collapsed or expanded, per Realm and widget key. A
+   * widget not in here uses its `.realm.md` `open:` value. It is saved with
+   * the view state, so it survives a reload on this machine, and never in
+   * `.realm.md`, where every click would become a git commit (ADR-0035).
    */
-  const [widgetOpen, setWidgetOpen] = useState<Record<string, boolean>>({});
+  const [collapsed, setCollapsed] = useState<Collapsed>({});
   /** Carries the note editor's headings and cursor to the Outline panel, and jumps back. */
   const outline = useMemo(() => createOutlineLink(), []);
 
@@ -423,13 +431,14 @@ export function App() {
           viewStateReady.current = true;
           return state;
         },
-        (): ViewState => ({ realm: null, notes: {}, tabs: {} }),
+        (): ViewState => ({ realm: null, notes: {}, tabs: {}, collapsed: {} }),
       )
       .then((state) => {
         viewState.current = state;
         // The tabs come back before the load, which opens one more note and
         // drops any whose file is gone.
         setOpenTabs(state.tabs);
+        setCollapsed(state.collapsed);
         return load(state.realm ?? "Core", null);
       });
     // Once, on mount; `load` is stable and re-running it here would loop.
@@ -557,8 +566,8 @@ export function App() {
     }, "Unable to resume");
 
   // Record where the user is, so a reload comes back here. Each Realm keeps
-  // its own last note, which a Realm switch also returns to, and its tabs,
-  // which stay open until the user closes them.
+  // its own last note, which a Realm switch also returns to, its tabs,
+  // which stay open until the user closes them, and its collapsed widgets.
   useEffect(() => {
     if (!viewStateReady.current) return;
     const current = viewState.current;
@@ -566,11 +575,11 @@ export function App() {
       selectedPath && selectedPath.startsWith(`${selectedRealm}/`)
         ? { ...current.notes, [selectedRealm]: selectedPath }
         : current.notes;
-    viewState.current = { realm: selectedRealm, notes, tabs: openTabs };
+    viewState.current = { realm: selectedRealm, notes, tabs: openTabs, collapsed };
     // Debounced: every run reschedules, so the last position is the one saved.
     const timer = window.setTimeout(() => void api.setViewState(viewState.current).catch(() => undefined), 300);
     return () => window.clearTimeout(timer);
-  }, [selectedRealm, selectedPath, openTabs]);
+  }, [selectedRealm, selectedPath, openTabs, collapsed]);
 
   const selectRealm = (next: string) =>
     void guard(() => load(next, null), "Unable to switch Realm");
@@ -791,11 +800,14 @@ export function App() {
       );
     setOpenTabs((current) => rekey(current, (list) => list.filter(keep).map(move)));
     setRecent((current) => current.filter(keep).map(move));
+    // Widget keys are not paths, so only the Realm key moves.
+    setCollapsed((current) => rekey(current, (widgets) => widgets));
     const view = viewState.current;
     viewState.current = {
       realm: view.realm === null || !keep(view.realm) ? null : move(view.realm),
       notes: rekey(view.notes, move),
       tabs: rekey(view.tabs, (list) => list.filter(keep).map(move)),
+      collapsed: rekey(view.collapsed, (widgets) => widgets),
     };
   };
 
@@ -857,9 +869,10 @@ export function App() {
   };
 
   const renderWidget = (id: string, span: Span, configOpen: boolean) => {
-    const key = `${selectedRealm}:${id}`;
-    const open = widgetOpen[key] ?? configOpen;
-    const onToggle = () => setWidgetOpen((current) => ({ ...current, [key]: !open }));
+    // The collapse key is the entry's id until widget instances bring `key`.
+    const open = widgetIsOpen(collapsed, selectedRealm, id, configOpen);
+    const onToggle = () =>
+      setCollapsed((current) => withWidgetCollapsed(current, selectedRealm, id, open));
     switch (id) {
       case "notes": {
         // Every note, Daily included, opens in the editor (#53).
