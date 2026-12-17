@@ -190,7 +190,7 @@ are already set in `config.json` (development and production both point at `dev-
 | `server.ts` | `Bun.serve()`, random loopback port, the session cookie, the 30-second rescan poll, graceful shutdown, a **stub** WebSocket handler. |
 | `api.ts` | Every HTTP route (§6.2). Path containment check on all vault paths. |
 | `database.ts`, `migrate.ts`, `db/schema/*.sql` | `bun:sqlite`, numbered migrations, the REBUILDABLE / NOT REBUILDABLE split written into the schema file so it is visible where someone would add a table. |
-| `indexer.ts` | Fills the cache from the vault: notes, tasks, FTS5, `[[wiki link]]` backlinks, `^blockid` blocks, note size and mtime. Exclusions by path: `Core/Sessions/` yields no tasks, `Core/Daily/` is `role='daily-copy'` so completion finds both sides but it stays out of the pool, dotfile notes are configuration, `tasks: false` in frontmatter opts a note out. |
+| `indexer.ts` | Fills the cache from the vault: notes, tasks, FTS5, `[[wiki link]]` backlinks, `^blockid` blocks, note size and mtime. Exclusions by path: `Core/Sessions/` yields no tasks, `Core/Daily/` is `role='daily-copy'` so completion finds both sides but it stays out of the pool, dotfile notes are configuration, `tasks: false` in frontmatter opts a note out. Cards (ADR-0034, grammar in `packages/shared/src/cards.ts`) are indexed only in notes inside a non-Core Realm, minus fenced code and `cards: false` notes; the indexer never writes a block id. |
 | `vault.ts` | Bootstrap and seeding, Realm and Project creation, note read and write through temp-file-and-rename, task-line parse and render, Daily Note creation, `ensureVaultIdentity` (the one-time git-visible id migration), `sanitizeName`, `uniquePath`. |
 | `tasks.ts` | The completion rules: subtask cascade over three levels, commit refusal for a parent with open children (409), ADR-0008 write-back to both copies with rollback if the second write fails, Yesterday's Review four actions (done / carry / defer / drop). |
 | `frontmatter.ts` | A deliberate YAML *subset* — nested maps, sequences, sequences of maps, inline flow arrays, quoted and typed scalars. Enough for `.realm.md` and `Core/Presets.md` as documented. Not YAML; when the vault needs anchors or multi-line scalars, that is the moment to take a real parser. |
@@ -297,6 +297,7 @@ POST /api/notes   { realm, title, content, path? }          → Note
 PUT  /api/notes/:path  { content, baseVersion? }            → Note   409 note_conflict { details.current } when stale
 DELETE /api/notes/:path          → { ok }                   no UI calls this yet
 GET  /api/tasks?realm=           → { tasks }
+GET  /api/cards?realm=&source=   → { cards }   IndexedCard[]; source is a folder/ (recursive) or a note, inside the Realm, else 400
 POST /api/tasks   { path, text }                            → Task
 PATCH /api/tasks  { path, line, blockId?, done }            → { ok, written: string[] }
 DELETE /api/tasks { path, line, blockId? }                  → { ok }

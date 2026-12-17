@@ -12,6 +12,7 @@ export const REBUILDABLE_TABLES = [
   "notes_fts",
   "backlinks",
   "blocks",
+  "cards",
   "tasks",
   "notes",
   "realms",
