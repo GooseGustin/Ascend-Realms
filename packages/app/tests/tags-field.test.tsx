@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { formatProperty, parseTagInput, splitNote, TagsField } from "../src/notes/Properties";
+import { formatProperty, parseTagInput, rebaseDraft, splitNote, TagsField } from "../src/notes/Properties";
 
 afterEach(cleanup);
 
@@ -50,6 +50,28 @@ describe("TagsField", () => {
     expect(commits).toEqual([["a", "new"]]);
   });
 
+  // Escape blurs the field, and the blur once committed the typed draft in
+  // the same tick, before the revert reached state.
+  test("Escape puts back the note's tags and writes nothing", () => {
+    const commits: string[][] = [];
+    const { getByLabelText } = render(<TagsField tags={["a"]} onCommit={(next) => commits.push(next)} />);
+    const input = getByLabelText("Tags") as HTMLInputElement;
+    input.focus();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "#a, typo" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.blur(input);
+
+    expect(commits).toEqual([]);
+    expect(input.value).toBe("#a");
+
+    // The next real edit still commits.
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "#a b" } });
+    fireEvent.blur(input);
+    expect(commits).toEqual([["a", "b"]]);
+  });
+
   test("does not commit when the tags did not change", () => {
     const commits: string[][] = [];
     const { getByLabelText } = render(<TagsField tags={[]} onCommit={(next) => commits.push(next)} />);
@@ -70,6 +92,22 @@ describe("formatProperty", () => {
   });
 });
 
+
+// A tag save answers with the note as the Service wrote it. Adopting that
+// whole once dropped whatever was typed while the request was out.
+describe("rebaseDraft", () => {
+  test("keeps the body typed since and takes the frontmatter just written", () => {
+    const written = "---\ntags:\n  - a\n---\nBody\n";
+    expect(rebaseDraft("Body\ntyped meanwhile\n", written)).toBe("---\ntags:\n  - a\n---\nBody\ntyped meanwhile\n");
+    expect(rebaseDraft("---\ntags: [old]\n---\nBody, edited\n", written)).toBe(
+      "---\ntags:\n  - a\n---\nBody, edited\n",
+    );
+  });
+
+  test("drops the block when the write removed it", () => {
+    expect(rebaseDraft("---\ntags: [a]\n---\nBody, edited\n", "Body\n")).toBe("Body, edited\n");
+  });
+});
 
 describe("splitNote", () => {
   test("cuts the block and the blank lines after it off the front, losslessly", () => {

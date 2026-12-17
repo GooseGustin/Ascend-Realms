@@ -129,6 +129,19 @@ describe("properties come from the note the Service sent", () => {
     expect(row).not.toContain("tags");
   });
 
+  // The row hides `Created` whatever its case, so the date under the note
+  // must be read whatever its case too, or a `Created:` note shows neither.
+  test("shows a `Created:` key under the note, not in the row", () => {
+    const { container } = renderWidget("Coding/A.md", "---\nwhatever\n---\nBody", {
+      Created: "2026-10-03T18:46:34.095Z",
+      Status: "draft",
+    });
+    expect(container.querySelector(".note-created-date")?.textContent).toContain("2026");
+    const row = container.querySelector(".note-properties")?.textContent ?? "";
+    expect(row).toContain("Status draft");
+    expect(row).not.toContain("Created");
+  });
+
   test("sends the tags typed into the field to onTags, not into the note", () => {
     const commits: string[][] = [];
     const changes: string[] = [];
