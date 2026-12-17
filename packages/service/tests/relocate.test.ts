@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -189,5 +189,80 @@ describe("rewriting inbound links", () => {
     await write("Coding/C.md", "c\n");
     await expect(renameEntry(vault, "Coding/B.md", "C")).rejects.toThrow("already exists");
     expect(await read("Coding/C.md")).toBe("c\n");
+  });
+});
+
+describe("following widget sources (ADR-0035)", () => {
+  const layout = (source: string, eol = "\n") =>
+    [
+      "---",
+      "realm: Studying",
+      "widgets:",
+      "  - id: flashcards",
+      "    span: half",
+      "  - id: flashcards",
+      "    key: anatomy",
+      `    source: ${source} # the course`,
+      "---",
+      "",
+      "# Studying",
+      "",
+    ].join(eol);
+
+  beforeEach(async () => {
+    await write("Studying/Anatomy/Arm.md", "# Arm\n");
+    await write("Studying/Lecture.md", "# Lecture\n");
+  });
+
+  it("renaming a folder rewrites the source that named it, and nothing else", async () => {
+    await write("Studying/.realm.md", layout("Studying/Anatomy/", "\r\n"));
+
+    const result = await renameEntry(vault, "Studying/Anatomy", "Anatomy I");
+
+    expect(await read("Studying/.realm.md")).toBe(layout("Studying/Anatomy I/", "\r\n"));
+    expect(result.rewritten).toContainEqual({ path: "Studying/.realm.md", count: 1 });
+  });
+
+  it("follows a folder written without its slash, a note, and a move", async () => {
+    await write("Studying/.realm.md", layout("Studying/Anatomy"));
+    await renameEntry(vault, "Studying/Anatomy", "Limbs");
+    expect(await read("Studying/.realm.md")).toBe(layout("Studying/Limbs"));
+
+    await write("Studying/.realm.md", layout("Studying/Lecture.md"));
+    await mkdir(path.join(vault, "Studying", "Term 1"), { recursive: true });
+    await moveEntry(vault, "Studying/Lecture.md", "Studying/Term 1");
+    expect(await read("Studying/.realm.md")).toBe(layout("Studying/Term 1/Lecture.md"));
+  });
+
+  it("leaves a source alone when what moved only shares its prefix", async () => {
+    await write("Studying/Anatomy II/Leg.md", "# Leg\n");
+    await write("Studying/.realm.md", layout("Studying/Anatomy II/"));
+    await renameEntry(vault, "Studying/Anatomy", "Limbs");
+    expect(await read("Studying/.realm.md")).toBe(layout("Studying/Anatomy II/"));
+  });
+
+  it("a failed write reverts the whole rename: links, sources and the folder itself", async () => {
+    await write("Studying/Index.md", "[[Studying/Anatomy/Arm]]\n");
+    await write("Studying/.realm.md", layout("Studying/Anatomy/"));
+    const vaultModule = await import("../src/vault.js");
+    const original = vaultModule.writeFileAtomic;
+    let writes = 0;
+    const spy = spyOn(vaultModule, "writeFileAtomic").mockImplementation(async (file, content) => {
+      // The first rewrite lands and the second fails, as a full disk or a
+      // locked file would, so there is already something to undo.
+      writes += 1;
+      if (writes === 2) throw new Error("disk full");
+      return original(file, content);
+    });
+    try {
+      await expect(renameEntry(vault, "Studying/Anatomy", "Limbs")).rejects.toThrow("disk full");
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(await exists("Studying/Anatomy/Arm.md")).toBe(true);
+    expect(await exists("Studying/Limbs")).toBe(false);
+    expect(await read("Studying/Index.md")).toBe("[[Studying/Anatomy/Arm]]\n");
+    expect(await read("Studying/.realm.md")).toBe(layout("Studying/Anatomy/"));
   });
 });
