@@ -26,7 +26,7 @@ import {
   widgetIsOpen,
   widgetsFor,
   withWidgetCollapsed,
-  type Span,
+  type WidgetConfig,
 } from "./layout";
 import { NoteTabs } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
@@ -908,18 +908,21 @@ export function App() {
     void api.setPins(next).catch(() => setError("Unable to save pins"));
   };
 
-  const renderWidget = (id: string, span: Span, configOpen: boolean) => {
-    // The collapse key is the entry's id until widget instances bring `key`.
-    const open = widgetIsOpen(collapsed, selectedRealm, id, configOpen);
+  const renderWidget = (config: WidgetConfig) => {
+    // An instance is known by its `key`, never its `id`: one widget may
+    // appear twice on a page (ADR-0035), and each copy keeps its own React
+    // identity and its own saved collapse state.
+    const { id, key, span, title } = config;
+    const open = widgetIsOpen(collapsed, selectedRealm, key, config.open);
     const onToggle = () =>
-      setCollapsed((current) => withWidgetCollapsed(current, selectedRealm, id, open));
+      setCollapsed((current) => withWidgetCollapsed(current, selectedRealm, key, open));
     switch (id) {
       case "notes": {
         // Every note, Daily included, opens in the editor (#53).
         return (
           <Widget
-            key={id}
-            title="Notes"
+            key={key}
+            title={title ?? "Notes"}
             span={span}
             open={open}
             onToggle={onToggle}
@@ -970,8 +973,8 @@ export function App() {
       case "task-pool":
         return (
           <Widget
-            key={id}
-            title="Task Pool"
+            key={key}
+            title={title ?? "Task Pool"}
             span={span}
             open={open}
             onToggle={onToggle}
@@ -1021,13 +1024,13 @@ export function App() {
         );
       case "backlinks":
         return (
-          <Widget key={id} title="Backlinks" span={span} open={open} onToggle={onToggle}>
+          <Widget key={key} title={title ?? "Backlinks"} span={span} open={open} onToggle={onToggle}>
             <BacklinksWidget backlinks={backlinks} onSelect={(path) => void openNote(path)} />
           </Widget>
         );
       case "projects":
         return (
-          <Widget key={id} title="Projects" span={span} open={open} onToggle={onToggle}>
+          <Widget key={key} title={title ?? "Projects"} span={span} open={open} onToggle={onToggle}>
             <ProjectsWidget
               projects={projects}
               onOpen={(project) => void openNote(project.index_path)}
@@ -1039,7 +1042,7 @@ export function App() {
         // is worse than no review.
         if (yesterday.length === 0) return null;
         return (
-          <Widget key={id} title="Yesterday's Review" span={span} open={open} onToggle={onToggle}>
+          <Widget key={key} title={title ?? "Yesterday's Review"} span={span} open={open} onToggle={onToggle}>
             <YesterdayWidget
               tasks={yesterday}
               onComplete={(task) =>
@@ -1227,7 +1230,7 @@ export function App() {
             </div>
           )}
           <div className="page-inner">
-            {widgets.map((config) => renderWidget(config.id, config.span, config.open))}
+            {widgets.map((config) => renderWidget(config))}
           </div>
         </main>
 
