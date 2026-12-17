@@ -100,6 +100,30 @@ test("`source` narrows to a folder or to one note", async () => {
   expect(note.map((card) => card.side)).toEqual(["fwd", "rev"]);
 });
 
+test("a folder `source` without its trailing `/` is still the folder", async () => {
+  const folder = await cards("/api/cards?realm=Studying&source=Studying/Anatomy");
+  expect(folder.map((card) => card.path)).toEqual(["Studying/Anatomy/Upper limb.md"]);
+});
+
+test("a folder name is not mistaken for a prefix of a longer one", async () => {
+  await write("Studying/Anatomy II/Lower limb.md", "femur :: thigh bone\n");
+  await scanVault(database, vault);
+  const folder = await cards("/api/cards?realm=Studying&source=Studying/Anatomy");
+  expect(folder.map((card) => card.path)).toEqual(["Studying/Anatomy/Upper limb.md"]);
+});
+
+test("a source naming no note and no folder is refused rather than answered empty", async () => {
+  expect((await get("/api/cards?realm=Studying&source=Studying/Biology")).status).toBe(400);
+  expect((await get("/api/cards?realm=Studying&source=Studying/Biology/")).status).toBe(400);
+  expect((await get("/api/cards?realm=Studying&source=Studying/Missing.md")).status).toBe(400);
+});
+
+test("a note with no Cards answers empty, not refused", async () => {
+  await write("Studying/Plain.md", "Just prose.\n");
+  await scanVault(database, vault);
+  expect(await cards("/api/cards?realm=Studying&source=Studying/Plain.md")).toEqual([]);
+});
+
 test("a Realm is required", async () => {
   expect((await get("/api/cards")).status).toBe(400);
 });

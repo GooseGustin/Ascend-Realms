@@ -30,6 +30,7 @@ import {
   queryBacklinkDetail,
   queryBlocks,
   queryCards,
+  resolveCardSource,
   rebuildIndex,
   resolveBlock,
   scanVault,
@@ -688,18 +689,28 @@ export async function handleRequest(request: Request, context: RequestContext): 
     }
     /**
      * The Cards in one Realm (ADR-0034), optionally narrowed by `source` to a
-     * folder (trailing `/`, recursive) or one note. A source outside the Realm
-     * is refused rather than answered with nothing, so a mistyped widget
-     * `source` shows up as an error instead of a deck that is quietly empty.
+     * folder (recursive, with or without its trailing `/`) or one note. A
+     * source outside the Realm, or naming no note or folder in the index, is
+     * refused rather than answered with nothing, so a mistyped widget `source`
+     * shows up as an error instead of a deck that is quietly empty.
      */
     if (url.pathname === "/api/cards" && request.method === "GET") {
       const realm = url.searchParams.get("realm")?.trim().replace(/\/+$/, "");
       if (!realm) return sendError("A realm is required", 400, undefined, request, port);
-      const source = url.searchParams.get("source")?.trim() || undefined;
-      if (source !== undefined && !source.startsWith(`${realm}/`)) {
+      const requested = url.searchParams.get("source")?.trim() || undefined;
+      if (requested !== undefined && !requested.startsWith(`${realm}/`)) {
         return sendError("source must lie inside the realm", 400, undefined, request, port);
       }
-      return sendJson({ cards: queryCards(context.database, { realm, source }) }, {}, request, port);
+      const source = requested === undefined ? undefined : resolveCardSource(context.database, requested);
+      if (requested !== undefined && source === undefined) {
+        return sendError("source names no note or folder in the realm", 400, undefined, request, port);
+      }
+      return sendJson(
+        { cards: queryCards(context.database, { realm, ...(source ? { source } : {}) }) },
+        {},
+        request,
+        port,
+      );
     }
     if (url.pathname === "/api/tasks" && request.method === "POST") {
       const body = await readBody<{ path?: string; text: string; heading?: string }>(request);
