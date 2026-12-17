@@ -512,14 +512,19 @@ export function buildPreview(
   // A cloze off the cursor is a pill holding its answer, so the line reads as
   // prose with the Card's blanks marked. The shared grammar decides what is a
   // cloze, and a line it makes no Card of, such as a heading, keeps its text.
-  for (let number = 1; number <= state.doc.lines; number += 1) {
-    const line = state.doc.line(number);
-    if (!line.text.includes("{{c") || nearCursor(state, line.from, line.to, focused)) continue;
+  // This runs on every transaction, so it jumps between `{{c` occurrences
+  // rather than walking every line, and takes the covered ranges once: the
+  // clozes it adds never overlap one another.
+  const blocked = covered();
+  for (let at = text.indexOf("{{c"); at !== -1; ) {
+    const line = state.doc.lineAt(at);
+    at = text.indexOf("{{c", line.to);
+    if (nearCursor(state, line.from, line.to, focused)) continue;
     if (!parseCardLine(line.text).cards.some((card) => card.side.startsWith("c"))) continue;
     for (const span of findClozeSpans(line.text)) {
       const from = line.from + span.from;
       const to = line.from + span.to;
-      if (covered().some((range) => from < range.to && to > range.from)) continue;
+      if (blocked.some((range) => from < range.to && to > range.from)) continue;
       replaced.push({
         from,
         to,

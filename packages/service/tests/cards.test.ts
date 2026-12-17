@@ -205,6 +205,11 @@ describe("nextClozeNumber", () => {
     expect(nextClozeNumber("no clozes")).toBe(1);
     expect(nextClozeNumber("{{c1::a}} and {{c3::b}}")).toBe(4);
   });
+
+  test("ignores a cloze written inside inline code, which is not a cloze", () => {
+    expect(nextClozeNumber("Type `{{c5::x}}` for {{c1::a}}")).toBe(2);
+    expect(nextClozeNumber("Type `{{c5::x}}` to make one")).toBe(1);
+  });
 });
 
 describe("findClozeSpans", () => {
