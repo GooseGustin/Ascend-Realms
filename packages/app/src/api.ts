@@ -226,11 +226,20 @@ export const api = {
    * Saves a note over the version it was loaded at. If the file changed since,
    * in Obsidian or anywhere else, the Service answers 409 and writes nothing;
    * the `ApiError`'s details carry the note as it is now.
+   *
+   * `keepalive` is for the save sent as the page hides: the browser finishes
+   * the request even if the page closes before the answer comes back.
    */
-  saveNote: (path: string, content: string, baseVersion: string | undefined) =>
+  saveNote: (
+    path: string,
+    content: string,
+    baseVersion: string | undefined,
+    options: { keepalive?: boolean | undefined } = {},
+  ) =>
     request<Note>(`/api/notes/${encodeURIComponent(path)}`, {
       method: "PUT",
       body: JSON.stringify({ content, ...(baseVersion === undefined ? {} : { baseVersion }) }),
+      ...(options.keepalive ? { keepalive: true } : {}),
     }),
   /**
    * Sets a note's tags. The Service rewrites only the `tags:` key of its
