@@ -17,7 +17,7 @@ import { readVaultImage, saveAttachment } from "./attachments.js";
 import { withFileLock } from "./write-lock.js";
 import { carryTask, deferTask } from "./tasks.js";
 import { copyEntry, moveEntry } from "./relocate.js";
-import { listRealmFolders, resolveRealmSource } from "./widgets.js";
+import { fileFailureMessage, LayoutRefusal, listRealmFolders, resolveRealmSource } from "./widgets.js";
 import {
   forgetNote,
   queryBacklinks,
@@ -78,7 +78,11 @@ export interface RequestContext {
   database: Database;
   cacheDirectory: string;
   configDir: string;
-  logger: { tail: (lineCount: number) => Promise<string> };
+  logger: {
+    tail: (lineCount: number) => Promise<string>;
+    /** Writes the Service log; optional so a test context can leave it out. */
+    log?: ((level: "info" | "warn" | "error", message: string) => Promise<void>) | undefined;
+  };
   auth: AuthState;
   startedAt: number;
   /** Told which vault paths a mutation wrote, so the socket can push an event. */
@@ -651,7 +655,17 @@ export async function handleRequest(request: Request, context: RequestContext): 
     // The Layout editor: a Realm's widget list, written as one `widgets:` block.
     if (url.pathname === "/api/realm/widgets" && request.method === "PUT") {
       const body = await readBody<{ realm?: unknown; widgets?: unknown }>(request);
-      return sendJson(await setRealmWidgetsAndIndex(context, body.realm, body.widgets), {}, request, port);
+      try {
+        return sendJson(await setRealmWidgetsAndIndex(context, body.realm, body.widgets), {}, request, port);
+      } catch (error) {
+        if (error instanceof OperationError) throw error;
+        // The filesystem failed. Its message names absolute paths and reads
+        // as `EPERM: operation not permitted, rename …`; the user gets the
+        // cause in words, the log gets the detail.
+        const relative = typeof body.realm === "string" ? `${body.realm}/.realm.md` : ".realm.md";
+        await context.logger.log?.("error", `Layout write failed: ${error instanceof Error ? error.message : String(error)}`).catch(() => undefined);
+        return sendError(fileFailureMessage(error, relative), 500, undefined, request, port);
+      }
     }
     // The Layout editor's source picker: every folder in a Realm, empty ones too.
     if (url.pathname === "/api/realm/folders" && request.method === "GET") {
@@ -660,7 +674,11 @@ export async function handleRequest(request: Request, context: RequestContext): 
       try {
         return sendJson({ folders: await listRealmFolders(context.vault, realm) }, {}, request, port);
       } catch (error) {
-        return sendError(error instanceof Error ? error.message : "Invalid realm", 400, undefined, request, port);
+        if (error instanceof LayoutRefusal) return sendError(error.message, 400, undefined, request, port);
+        // Anything else is the filesystem failing mid-walk; its message can
+        // hold absolute paths, so it goes to the log, not the response.
+        await context.logger.log?.("error", `Listing Realm folders failed: ${error instanceof Error ? error.message : String(error)}`).catch(() => undefined);
+        return sendError("Could not list the Realm's folders", 500, undefined, request, port);
       }
     }
     if (url.pathname === "/api/realm" && request.method === "POST") {
