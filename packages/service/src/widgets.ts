@@ -1,4 +1,4 @@
-import { readdir, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { WIDGET_SPANS, type WidgetEntry, type WidgetSpan } from "@ascend/shared";
 import {
@@ -27,6 +27,31 @@ const KNOWN_OPTIONS = ["id", "key", "title", "open", "span", "source"] as const;
  * be written as YAML that means something else.
  */
 const OPTION_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+/**
+ * A request this module refuses, with a reason meant for the user. Routes
+ * send its message as a 400; any other error is the filesystem failing, whose
+ * message can hold absolute paths, so it is logged and never sent.
+ */
+export class LayoutRefusal extends Error {
+  override name = "LayoutRefusal";
+}
+
+/**
+ * What a failed read or write of a vault file says to the user: the
+ * vault-relative path and the cause in words, never the absolute path or the
+ * raw `EPERM: …` text that Node puts in the message.
+ */
+export function fileFailureMessage(error: unknown, relative: string): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const cause =
+    code === "EPERM" || code === "EACCES" ? "permission denied"
+    : code === "EBUSY" ? "the file is in use by another program"
+    : code === "ENOSPC" ? "the disk is full"
+    : code === "EROFS" ? "the drive is read-only"
+    : "the file could not be written";
+  return `Could not write ${relative}: ${cause}`;
+}
 
 /** One written entry: the checked options, then the unknown ones as given. */
 export type CheckedWidget = WidgetEntry & Record<string, unknown>;
@@ -168,7 +193,7 @@ export async function resolveRealmSource(vault: string, realm: string, source: s
  * else rejects with the reason, meant for the user.
  */
 export async function listRealmFolders(vault: string, realm: string): Promise<string[]> {
-  const refused = new Error(`No Realm called "${realm}"`);
+  const refused = new LayoutRefusal(`No Realm called "${realm}"`);
   if (realm === "" || realm !== realm.trim() || realm.startsWith(".") || /[\\/]/.test(realm)) throw refused;
   const resolved = await resolveVaultEntry(vault, realm, "entry").catch(() => {
     throw refused;
@@ -176,21 +201,29 @@ export async function listRealmFolders(vault: string, realm: string): Promise<st
   // The guard reports the filesystem's own spelling, after links: a Realm
   // folder that is a link to somewhere else is not listed.
   if (resolved.relative !== realm) throw refused;
-  const root = await stat(resolved.absolute).catch(() => undefined);
-  if (!root?.isDirectory()) throw refused;
+  const folder = await stat(resolved.absolute).catch(() => undefined);
+  if (!folder?.isDirectory()) throw refused;
 
+  // A Dirent for a link is not a directory, and Bun reports a Windows
+  // junction as a link, so links are skipped by `isDirectory()` alone. That
+  // is a runtime detail, so each folder is also resolved: one whose real
+  // path leaves the Realm, or that was already walked (a loop), is skipped.
+  const root = await realpath(resolved.absolute);
+  const visited = new Set<string>([root]);
   const folders: string[] = [];
   const walk = async (absolute: string, relative: string): Promise<void> => {
     const entries = await readdir(absolute, { withFileTypes: true });
     for (const entry of entries) {
-      // A Dirent for a link is never a directory, so links are skipped here.
       if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      const real = await realpath(path.join(absolute, entry.name)).catch(() => undefined);
+      if (real === undefined || visited.has(real) || !real.startsWith(`${root}${path.sep}`)) continue;
+      visited.add(real);
       const child = `${relative}/${entry.name}`;
       folders.push(`${child}/`);
-      await walk(path.join(absolute, entry.name), child);
+      await walk(real, child);
     }
   };
-  await walk(resolved.absolute, realm);
+  await walk(root, realm);
   return folders.sort();
 }
 

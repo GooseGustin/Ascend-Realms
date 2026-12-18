@@ -5,7 +5,7 @@
  * picker asks the Service for the folders themselves.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
@@ -76,6 +76,21 @@ test("lists every folder inside the Realm, empty ones included, hidden ones not"
 test("every folder it lists is a source a Layout save accepts", async () => {
   for (const folder of await listRealmFolders(vault, "Studying")) {
     expect(await resolveRealmSource(vault, "Studying", folder)).toBe(folder);
+  }
+});
+
+test("does not follow a link or junction out of the Realm, nor loop on one back into it", async () => {
+  const outside = await mkdtemp(path.join(tmpdir(), "ascend-outside-"));
+  try {
+    await mkdir(path.join(outside, "Secret"), { recursive: true });
+    // A junction on Windows, which needs no privilege; a plain directory link elsewhere.
+    const kind = process.platform === "win32" ? "junction" : "dir";
+    await symlink(outside, path.join(vault, "Studying", "Away"), kind);
+    await symlink(path.join(vault, "Studying"), path.join(vault, "Studying", "Anatomy", "Loop"), kind);
+    const folders = await listRealmFolders(vault, "Studying");
+    expect(folders).toEqual(["Studying/Anatomy/", "Studying/Anatomy/Arm/", "Studying/Empty/"]);
+  } finally {
+    await rm(outside, { recursive: true, force: true });
   }
 });
 

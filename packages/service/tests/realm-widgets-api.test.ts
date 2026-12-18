@@ -5,7 +5,7 @@
  * 400 that carries its reason.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
@@ -25,9 +25,12 @@ const SCHEMA_DIR = path.join(import.meta.dirname, "..", "src", "db", "schema");
 
 let vault: string;
 let database: Database;
+/** What the route wrote to the Service log during the test. */
+let logged: string[] = [];
 
 beforeEach(async () => {
   vault = await mkdtemp(path.join(tmpdir(), "ascend-widgets-api-"));
+  logged = [];
   database = new Database(":memory:");
   await migrateDatabase(database, SCHEMA_DIR);
   await bootstrapVault(vault);
@@ -55,7 +58,12 @@ function put(body: unknown): Promise<Response> {
       database,
       cacheDirectory: path.join(vault, ".ascend-dev"),
       configDir: path.join(vault, "config"),
-      logger: { tail: async () => "" },
+      logger: {
+        tail: async () => "",
+        log: async (_level: string, message: string) => {
+          logged.push(message);
+        },
+      },
       auth: APP_AUTH,
       startedAt: Date.now(),
       appDistDirectory: path.join(vault, "dist"),
@@ -75,6 +83,25 @@ test("writes the Layout and answers with the reindexed Realm", async () => {
   expect(response.status).toBe(200);
   expect(((await response.json()) as Realm).config.widgets).toEqual(widgets);
   expect(await readFile(path.join(vault, "Studying", ".realm.md"), "utf8")).toContain("key: anatomy");
+});
+
+test("a failed write answers in words, without absolute paths, and logs the detail", async () => {
+  const config = path.join(vault, "Studying", ".realm.md");
+  // A read-only target refuses the atomic rename on Windows (EPERM); on
+  // other systems the folder's own permissions decide, so it is locked too.
+  await chmod(config, 0o444);
+  if (process.platform !== "win32") await chmod(path.dirname(config), 0o555);
+  try {
+    const response = await put({ realm: "Studying", widgets: [{ id: "notes" }] });
+    expect(response.status).toBe(500);
+    const body = (await response.json()) as { message: string };
+    expect(body.message).toBe("Could not write Studying/.realm.md: permission denied");
+    expect(JSON.stringify(body)).not.toContain(vault);
+    expect(logged.join("\n")).toContain("Layout write failed");
+  } finally {
+    if (process.platform !== "win32") await chmod(path.dirname(config), 0o755);
+    await chmod(config, 0o644);
+  }
 });
 
 test("answers a duplicate key, an unknown span or an outside source with a 400 and its reason", async () => {
