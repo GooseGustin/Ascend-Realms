@@ -1,5 +1,4 @@
-import type { Realm } from "@ascend/shared";
-import { DEFAULT_LAYOUT } from "../layout";
+import { entryKey, type LayoutEntry } from "../layout";
 
 /**
  * The widgets a Realm's Layout can hold, and the edits the Layout editor makes
@@ -54,48 +53,6 @@ export function catalogueWidget(
   catalogue: readonly CatalogueWidget[] = WIDGET_CATALOGUE,
 ): CatalogueWidget | undefined {
   return catalogue.find((widget) => widget.id === id);
-}
-
-/**
- * One `widgets:` entry as the editor holds it: the known options and any the
- * app does not know, kept so a save writes them back unchanged.
- */
-export type LayoutEntry = { id: string } & Record<string, unknown>;
-
-/** A non-empty string, or undefined. */
-function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
-}
-
-/** The instance name an entry goes by: its `key`, or its `id` when it has none. */
-export function entryKey(entry: LayoutEntry): string {
-  return text(entry.key) ?? entry.id;
-}
-
-/**
- * A Realm's Layout as the editor edits it, read the way `widgetsFor` reads
- * it for the page: entries that are not maps with an id are dropped, and of
- * two sharing a key only the first is kept. The page shows only those, so
- * the editor shows, and saves, exactly what the user sees. A Realm with no
- * `widgets:` block starts from the page's default.
- */
-export function layoutEntries(realm: Realm): LayoutEntry[] {
-  const declared = Array.isArray(realm.config.widgets) ? (realm.config.widgets as unknown[]) : DEFAULT_LAYOUT;
-  const seen = new Set<string>();
-  const entries: LayoutEntry[] = [];
-  for (const raw of declared) {
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
-    const options = raw as Record<string, unknown>;
-    if (typeof options.id !== "string" || options.id.trim() === "") continue;
-    const entry: LayoutEntry = { ...options, id: options.id };
-    // A blank key means "no key" to the page; the Service would refuse it.
-    if (entry.key !== undefined && text(entry.key) === undefined) delete entry.key;
-    const key = entryKey(entry);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    entries.push(entry);
-  }
-  return entries;
 }
 
 /**

@@ -8,14 +8,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { useState } from "react";
 import type { Realm } from "@ascend/shared";
 import { RealmSettings } from "../src/settings/RealmSettings";
-import {
-  addWidget,
-  layoutEntries,
-  uniqueKey,
-  WIDGET_CATALOGUE,
-  type CatalogueWidget,
-  type LayoutEntry,
-} from "../src/settings/widgetCatalogue";
+import { readLayout, type LayoutEntry } from "../src/layout";
+import { addWidget, uniqueKey, WIDGET_CATALOGUE, type CatalogueWidget } from "../src/settings/widgetCatalogue";
 
 afterEach(cleanup);
 
@@ -60,7 +54,19 @@ function Harness(props: Props) {
       current.map((item) => (item.path === realm ? { ...item, config: { ...item.config, widgets } } : item)),
     );
   };
-  return <RealmSettings {...props} realms={realms} onSaveLayout={onSaveLayout} />;
+  // Rename and Delete reload the Realm list in App; here they edit it directly.
+  const onRename = async (realm: string, name: string) => {
+    const to = await props.onRename(realm, name);
+    setRealms((current) => current.map((item) => (item.path === realm ? { ...item, path: name, name } : item)));
+    return to;
+  };
+  const onDelete = async (realm: string) => {
+    await props.onDelete(realm);
+    setRealms((current) => current.filter((item) => item.path !== realm));
+  };
+  return (
+    <RealmSettings {...props} realms={realms} onSaveLayout={onSaveLayout} onRename={onRename} onDelete={onDelete} />
+  );
 }
 
 function renderSettings(overrides: Partial<Props> = {}) {
@@ -124,11 +130,26 @@ describe("the accordion", () => {
     fireEvent.change(screen.getByLabelText("New name for Studying"), { target: { value: "Reading" } });
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     await waitFor(() => expect(props.onRename).toHaveBeenCalledWith("Studying", "Reading"));
+  });
 
+  test("Delete keeps its inline confirmation with a row expanded", async () => {
+    const props = renderSettings();
     fireEvent.click(screen.getByRole("button", { name: "Delete Studying" }));
+    expect(layoutOf("Studying")).toBeTruthy();
     expect(screen.getByText(/its 3 notes to the/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Delete Realm" }));
     await waitFor(() => expect(props.onDelete).toHaveBeenCalledWith("Studying"));
+    // The deleted Realm's row is gone, and no Layout is left open for it.
+    await waitFor(() => expect(screen.queryByRole("region", { name: /^Layout of/ })).toBeNull());
+  });
+
+  test("the expanded row follows its Realm across a rename", async () => {
+    renderSettings({ onRename: mock(async (_realm: string, name: string) => name) });
+    fireEvent.click(screen.getByRole("button", { name: "Rename Studying" }));
+    fireEvent.change(screen.getByLabelText("New name for Studying"), { target: { value: "Reading" } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(header("Reading").getAttribute("aria-expanded")).toBe("true"));
+    expect(layoutOf("Reading")).toBeTruthy();
   });
 });
 
@@ -220,11 +241,14 @@ describe("the catalogue", () => {
     expect(addWidget([{ id: "notes" }], WIDGET_CATALOGUE[0] as CatalogueWidget)).toBeUndefined();
   });
 
-  test("layoutEntries keeps unknown options and starts a Realm with no widgets block from the default", () => {
-    expect(layoutEntries({ path: "X", name: "X", config: {} }).map((entry) => entry.id)).toEqual(["notes", "task-pool"]);
-    expect(
-      layoutEntries({ path: "X", name: "X", config: { widgets: [{ id: "chart", colour: "red" }, { id: "chart" }] } }),
-    ).toEqual([{ id: "chart", colour: "red" }]);
+  test("readLayout keeps unknown options, starts from the default, and names what it skips", () => {
+    expect(readLayout({ path: "X", name: "X", config: {} })).toEqual({
+      entries: [{ id: "notes" }, { id: "task-pool" }],
+      problems: [],
+    });
+    const read = readLayout({ path: "X", name: "X", config: { widgets: [{ id: "chart", colour: "red" }, { id: "chart" }] } });
+    expect(read.entries).toEqual([{ id: "chart", colour: "red" }]);
+    expect(read.problems).toEqual(['Widget 2 (chart) shares the key "chart" with an earlier widget']);
   });
 });
 
@@ -237,7 +261,96 @@ describe("a failed save", () => {
     });
     const layout = layoutOf("Studying");
     fireEvent.click(within(layout).getByRole("button", { name: "Remove Notes" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("is not a span");
+    // Inside the expanded Layout, beside the rows, not out of view at the top.
+    expect((await within(layout).findByRole("alert")).textContent).toContain("is not a span");
     await waitFor(() => expect(within(layout).getByRole("button", { name: "Remove Notes" })).toBeTruthy());
+  });
+
+  test("drops the edits queued behind it, so the refused change never reaches the disk", async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    const onSaveLayout = mock<SaveLayout>(async () => undefined);
+    onSaveLayout.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+    renderSettings({ onSaveLayout });
+    const layout = layoutOf("Studying");
+    fireEvent.click(within(layout).getByRole("button", { name: "Remove Notes" }));
+    fireEvent.change(within(layout).getByLabelText("Span of Task Pool"), { target: { value: "third" } });
+    // The queue starts the first save on a later tick; refuse it once it is in flight.
+    await waitFor(() => expect(onSaveLayout).toHaveBeenCalledTimes(1));
+    refuse(new Error("permission denied"));
+    expect((await within(layout).findByRole("alert")).textContent).toContain("permission denied");
+    await waitFor(() => expect(within(layout).getByRole("button", { name: "Remove Notes" })).toBeTruthy());
+    // Every save after the refused one still holds Notes.
+    for (const [, widgets] of onSaveLayout.mock.calls.slice(1)) {
+      expect(widgets.some((entry) => entry.id === "notes")).toBe(true);
+    }
+  });
+});
+
+describe("a Layout the editor cannot write back", () => {
+  test("names each hand-written entry it would lose and offers no edits", () => {
+    const props = renderSettings({
+      realms: [{ ...STUDYING, config: { widgets: [{ id: "notes" }, "junk", { id: "notes", span: "half" }] } }],
+    });
+    const layout = layoutOf("Studying");
+    expect(within(layout).getByText(/Widget 2 is not a map of options/)).toBeTruthy();
+    expect(within(layout).getByText(/Widget 3 \(notes\) shares the key "notes"/)).toBeTruthy();
+    expect(within(layout).queryByRole("button", { name: "Remove Notes" })).toBeNull();
+    expect(within(layout).queryByRole("button", { name: "Add widget" })).toBeNull();
+    expect(props.onSaveLayout).not.toHaveBeenCalled();
+  });
+});
+
+describe("the source picker before its folders arrive", () => {
+  const withSource = (source: string): Realm[] => [
+    { ...STUDYING, config: { widgets: [{ id: "flashcards", source }] } },
+  ];
+
+  async function sourceSelect(): Promise<HTMLSelectElement> {
+    const layout = layoutOf("Studying");
+    fireEvent.click(within(layout).getByRole("button", { name: "Options for Flashcards" }));
+    const options = await within(layout).findByRole("group", { name: "Options for Flashcards" });
+    return within(options).getByLabelText("Source") as HTMLSelectElement;
+  }
+
+  test("calls an empty-folder source nothing while loading, nor when loading fails", async () => {
+    renderSettings({ realms: withSource("Studying/Empty/"), loadFolders: mock(() => new Promise<string[]>(() => undefined)) });
+    let select = await sourceSelect();
+    expect(select.value).toBe("Studying/Empty/");
+    expect(select.textContent).not.toContain("missing");
+    cleanup();
+
+    renderSettings({ realms: withSource("Studying/Empty/"), loadFolders: mock(async () => Promise.reject(new Error("offline"))) });
+    select = await sourceSelect();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(select.value).toBe("Studying/Empty/");
+    expect(select.textContent).not.toContain("missing");
+  });
+
+  test("marks a source missing once the folders are known and it is not among them", async () => {
+    renderSettings({ realms: withSource("Studying/Gone/") });
+    const select = await sourceSelect();
+    await waitFor(() => expect(select.textContent).toContain("Studying/Gone/ (missing)"));
+  });
+});
+
+describe("focus", () => {
+  test("after a remove it moves to the handle now in that place, and after an add to the new row", async () => {
+    renderSettings();
+    const layout = layoutOf("Studying");
+    fireEvent.click(within(layout).getByRole("button", { name: "Remove Notes" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(layout).getByRole("button", { name: /^Move Task Pool/ })),
+    );
+
+    fireEvent.click(within(layout).getByRole("button", { name: "Add widget" }));
+    fireEvent.click(within(layout).getByRole("button", { name: /^Projects/ }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(layout).getByRole("button", { name: /^Move Projects/ })),
+    );
   });
 });

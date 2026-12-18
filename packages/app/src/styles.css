@@ -1127,6 +1127,7 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .layout-editor { padding: 4px 12px 12px 36px; display: flex; flex-direction: column; gap: 8px; }
 .layout-editor-list { display: flex; flex-direction: column; gap: 4px; }
+.layout-editor-problems { list-style: disc; padding-left: 18px; font-size: 12px; color: var(--ink-dim); }
 .layout-editor-row {
   border: 1px solid var(--realm-hairline); border-radius: 7px;
   background: color-mix(in srgb, var(--accent) 4%, transparent);

@@ -4,7 +4,8 @@ import type { Realm } from "@ascend/shared";
 import { ApiError } from "../api";
 import { LayoutEditor } from "./LayoutEditor";
 import { type TrashClient, TrashSettings } from "./TrashSettings";
-import { WIDGET_CATALOGUE, type CatalogueWidget, type LayoutEntry } from "./widgetCatalogue";
+import type { LayoutEntry } from "../layout";
+import { WIDGET_CATALOGUE, type CatalogueWidget } from "./widgetCatalogue";
 
 /** The id of a Realm row's Layout panel, for the header's `aria-controls`. */
 function layoutId(realm: string): string {
@@ -56,8 +57,11 @@ export function RealmSettings({
   catalogue?: readonly CatalogueWidget[] | undefined;
   /** Every vault file, to say how many notes a delete takes with it. */
   files: string[];
-  /** Resolves once the rename is written and the workspace reloaded; rejects with the reason. */
-  onRename: (realm: string, name: string) => Promise<void>;
+  /**
+   * Resolves once the rename is written and the workspace reloaded, with the
+   * Realm's new path when the caller knows it; rejects with the reason.
+   */
+  onRename: (realm: string, name: string) => Promise<string | void>;
   onDelete: (realm: string) => Promise<void>;
   /** Switches the page to Focus settings. */
   onShowFocus: () => void;
@@ -94,20 +98,6 @@ export function RealmSettings({
     }
   };
 
-  /**
-   * Writes one Layout edit. A refusal goes to the dialog's error line, the
-   * one Rename and Delete use, and resolves rather than rejects: the editor
-   * then shows the Realm's Layout as it still is on disk.
-   */
-  const saveLayout = async (realm: string, widgets: LayoutEntry[]) => {
-    setError(null);
-    try {
-      await onSaveLayout(realm, widgets);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save the Layout");
-    }
-  };
-
   const submitRename = (event: FormEvent, realm: string) => {
     event.preventDefault();
     const next = name.trim();
@@ -115,7 +105,12 @@ export function RealmSettings({
       setEditing(null);
       return;
     }
-    void run(() => onRename(realm, next));
+    void run(async () => {
+      const to = await onRename(realm, next);
+      // The open row follows its Realm to the new path, as App follows the
+      // Realm in front, so a rename does not quietly close the Layout.
+      setExpanded((current) => (current === realm ? (typeof to === "string" ? to : next) : current));
+    });
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -288,7 +283,7 @@ export function RealmSettings({
                         files={files}
                         catalogue={catalogue}
                         loadFolders={loadFolders}
-                        onSave={(widgets) => saveLayout(realm.path, widgets)}
+                        onSave={(widgets) => onSaveLayout(realm.path, widgets)}
                       />
                     </div>
                   )}

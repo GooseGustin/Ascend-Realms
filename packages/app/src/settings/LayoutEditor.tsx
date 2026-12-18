@@ -1,18 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { GripVertical, Plus, Settings2, X } from "lucide-react";
-import { WIDGET_SPANS, type Realm, type WidgetSpan } from "@ascend/shared";
-import { isDotfileNote } from "../layout";
+import { WIDGET_SPANS, type Realm } from "@ascend/shared";
+import { entryKey, isDotfileNote, readLayout, spanColumns, spanOf, type LayoutEntry } from "../layout";
 import {
   addWidget,
   canAdd,
   catalogueWidget,
-  entryKey,
-  layoutEntries,
   moveEntry,
   patchEntry,
   WIDGET_TIERS,
   type CatalogueWidget,
-  type LayoutEntry,
 } from "./widgetCatalogue";
 
 /**
@@ -25,7 +22,7 @@ import {
  * the edited one; once the last save settles the list is the Realm's own
  * again, which after a success is what the Service wrote and after a
  * failure is what it held before, so a refused edit visibly undoes itself
- * while its reason shows in the dialog's error line.
+ * while its reason shows above the rows, where the user is looking.
  */
 export function LayoutEditor({
   realm,
@@ -38,12 +35,12 @@ export function LayoutEditor({
   /** Every vault file, for the notes the source picker offers. */
   files: readonly string[];
   catalogue: readonly CatalogueWidget[];
-  /** Writes the list. It never rejects: a refusal is shown by the caller, in the dialog's error line. */
+  /** Writes the list; rejects with the reason when the Service refuses it. */
   onSave: (widgets: LayoutEntry[]) => Promise<void>;
   /** Every folder in the Realm, empty ones included. */
   loadFolders: (realm: string) => Promise<string[]>;
 }) {
-  const saved = useMemo(() => layoutEntries(realm), [realm]);
+  const { entries: saved, problems } = useMemo(() => readLayout(realm), [realm]);
   const [draft, setDraft] = useState<LayoutEntry[] | null>(null);
   const entries = draft ?? saved;
   const [cataloguing, setCataloguing] = useState(false);
@@ -51,8 +48,14 @@ export function LayoutEditor({
   const [optionsOpen, setOptionsOpen] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [dragging, setDragging] = useState<number | null>(null);
-  const [folders, setFolders] = useState<string[]>([]);
+  /** The Realm's folders, or null until they arrive (and if they never do). */
+  const [folders, setFolders] = useState<string[] | null>(null);
+  /** Why the last save was refused, shown beside the rows rather than at the dialog's top. */
+  const [error, setError] = useState<string | null>(null);
+  const errorLine = useRef<HTMLParagraphElement>(null);
   const handles = useRef(new Map<string, HTMLButtonElement>());
+  const addButton = useRef<HTMLButtonElement>(null);
+  /** The row whose handle takes focus after the next render; "add" means the Add widget button. */
   const [refocus, setRefocus] = useState<string | null>(null);
   const hintId = useId();
 
@@ -60,15 +63,31 @@ export function LayoutEditor({
   // flight at once could land out of order and leave the older list on disk.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const pending = useRef(0);
+  // Each queued save was built on the edits before it. Once one is refused,
+  // every save behind it still carries the refused edit, so they are all
+  // dropped by moving to a new generation; the same happens when the editor
+  // goes away (collapsed, or its Realm renamed), so no save posts to a stale
+  // Realm path.
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
 
   const commit = (next: LayoutEntry[]) => {
     setDraft(next);
     pending.current += 1;
+    const mine = generation.current;
     queue.current = queue.current.then(async () => {
       try {
+        if (mine !== generation.current) return;
         await onSave(next);
-      } catch {
-        // The caller reports refusals; a throw here must not stall the queue.
+        setError(null);
+      } catch (caught) {
+        generation.current += 1;
+        setError(caught instanceof Error ? caught.message : "Unable to save the Layout");
       } finally {
         pending.current -= 1;
         if (pending.current === 0) setDraft(null);
@@ -90,13 +109,26 @@ export function LayoutEditor({
     };
   }, [loadFolders, realm.path]);
 
-  // A row moved by keyboard is re-rendered in its new place; the handle that
-  // moved it keeps the focus so the next arrow press moves it again.
+  // A refusal can arrive while the user is far down a long Layout.
+  useEffect(() => {
+    if (error !== null) errorLine.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
+
+  // A row moved by keyboard is re-rendered in its new place, a removed row
+  // takes its handle with it, and a new row has none yet; each time the
+  // focus goes to the handle that now stands for what the user did.
   useEffect(() => {
     if (refocus === null) return;
-    handles.current.get(refocus)?.focus();
+    if (refocus === "add") addButton.current?.focus();
+    else handles.current.get(refocus)?.focus();
     setRefocus(null);
   }, [refocus, entries]);
+
+  const remove = (index: number) => {
+    commit(entries.filter((_, at) => at !== index));
+    const neighbour = entries[index + 1] ?? entries[index - 1];
+    setRefocus(neighbour ? entryKey(neighbour) : "add");
+  };
 
   const label = (entry: LayoutEntry): string => {
     const title = typeof entry.title === "string" && entry.title.trim() !== "" ? entry.title : undefined;
@@ -139,9 +171,11 @@ export function LayoutEditor({
     commit(next);
     setCataloguing(false);
     const added = next.at(-1);
+    if (!added) return;
+    setRefocus(entryKey(added));
     // A widget that takes options opens them, so a new Flashcards can be
     // pointed at its course straight away.
-    if (added && widget.options.length > 0) setOptionsOpen(entryKey(added));
+    if (widget.options.length > 0) setOptionsOpen(entryKey(added));
   };
 
   // What the source picker offers: the Realm's folders (empty ones from the
@@ -151,7 +185,7 @@ export function LayoutEditor({
     const inside = files.filter(
       (file) => file.startsWith(`${realm.path}/`) && file.endsWith(".md") && !isDotfileNote(file),
     );
-    const all = new Set<string>(folders.filter((folder) => folder.startsWith(`${realm.path}/`)));
+    const all = new Set<string>((folders ?? []).filter((folder) => folder.startsWith(`${realm.path}/`)));
     for (const file of inside) {
       all.add(file);
       const parts = file.split("/");
@@ -159,6 +193,24 @@ export function LayoutEditor({
     }
     return [...all].sort();
   }, [files, folders, realm.path]);
+
+  // A hand-written list the Service would refuse cannot be saved as it is,
+  // and saving only what the page shows would silently drop the rest. So the
+  // editor names each part and leaves the fix to the file.
+  if (problems.length > 0) {
+    return (
+      <section className="layout-editor" aria-label={`Layout of ${realm.name}`}>
+        <p className="text-xs text-[var(--ink)]">
+          This Layout can't be edited here until <code>{realm.path}/.realm.md</code> is fixed by hand:
+        </p>
+        <ul className="layout-editor-problems">
+          {problems.map((problem) => (
+            <li key={problem}>{problem}</li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
 
   return (
     <section className="layout-editor" aria-label={`Layout of ${realm.name}`}>
@@ -168,6 +220,11 @@ export function LayoutEditor({
       <p className="sr-only" aria-live="polite">
         {announcement}
       </p>
+      {error && (
+        <p ref={errorLine} className="text-xs text-[var(--danger)]" role="alert">
+          {error}
+        </p>
+      )}
       {entries.length === 0 ? (
         <p className="text-xs text-[var(--ink-dim)]">No widgets. The Realm page is empty until one is added.</p>
       ) : (
@@ -176,9 +233,7 @@ export function LayoutEditor({
             const key = entryKey(entry);
             const name = label(entry);
             const known = catalogueWidget(entry.id, catalogue);
-            const span: WidgetSpan = WIDGET_SPANS.includes(entry.span as WidgetSpan)
-              ? (entry.span as WidgetSpan)
-              : "full";
+            const span = spanOf(entry.span);
             const showOptions = optionsOpen === key && (known?.options.length ?? 0) > 0;
             return (
               <li
@@ -252,7 +307,7 @@ export function LayoutEditor({
                     className="layout-editor-icon layout-editor-remove"
                     aria-label={`Remove ${name}`}
                     title="Remove"
-                    onClick={() => commit(entries.filter((_, at) => at !== index))}
+                    onClick={() => remove(index)}
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -263,6 +318,7 @@ export function LayoutEditor({
                     entry={entry}
                     widget={known}
                     sources={sources}
+                    foldersKnown={folders !== null}
                     onPatch={(patch) => commit(patchEntry(entries, index, patch))}
                   />
                 )}
@@ -276,6 +332,7 @@ export function LayoutEditor({
         <button
           type="button"
           className="ghost-button compact inline-flex items-center gap-1"
+          ref={addButton}
           aria-expanded={cataloguing}
           onClick={() => setCataloguing((open) => !open)}
         >
@@ -330,12 +387,15 @@ function WidgetOptions({
   entry,
   widget,
   sources,
+  foldersKnown,
   onPatch,
 }: {
   name: string;
   entry: LayoutEntry;
   widget: CatalogueWidget;
   sources: readonly string[];
+  /** Whether `sources` holds every folder, empty ones included. */
+  foldersKnown: boolean;
   onPatch: (patch: Record<string, unknown>) => void;
 }) {
   const savedTitle = typeof entry.title === "string" ? entry.title : "";
@@ -382,9 +442,13 @@ function WidgetOptions({
             onChange={(event) => onPatch({ source: event.target.value === "" ? undefined : event.target.value })}
           >
             <option value="">Whole Realm</option>
-            {/* A saved source the Realm no longer holds stays visible, so the
-                picker never quietly shows "Whole Realm" for it. */}
-            {source !== "" && !sources.includes(source) && <option value={source}>{source} (missing)</option>}
+            {/* A saved source the picker does not list stays visible, so it
+                never quietly shows "Whole Realm" for it. It is called missing
+                only once the folders are known: before then, or if they never
+                arrive, an empty folder would be called missing wrongly. */}
+            {source !== "" && !sources.includes(source) && (
+              <option value={source}>{foldersKnown ? `${source} (missing)` : source}</option>
+            )}
             {sources.map((path) => {
               const folder = path.endsWith("/");
               const parts = path.replace(/\/$/, "").split("/");
@@ -407,17 +471,16 @@ function WidgetOptions({
  * the way the Realm page's grid lays them out, wrapping when a row is full.
  */
 function GridPreview({ entries, label }: { entries: readonly LayoutEntry[]; label: (entry: LayoutEntry) => string }) {
-  const columns: Record<WidgetSpan, number> = { full: 6, half: 3, third: 2 };
   return (
     <div className="layout-preview" role="img" aria-label={`Grid preview: ${entries.map(label).join(", ") || "empty"}`}>
       {entries.map((entry) => {
-        const span: WidgetSpan = WIDGET_SPANS.includes(entry.span as WidgetSpan) ? (entry.span as WidgetSpan) : "full";
+        const span = spanOf(entry.span);
         return (
           <span
             key={entryKey(entry)}
             data-span={span}
             className="layout-preview-cell"
-            style={{ gridColumn: `span ${columns[span]}` }}
+            style={{ gridColumn: `span ${spanColumns(span)}` }}
           />
         );
       })}
