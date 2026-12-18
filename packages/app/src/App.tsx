@@ -18,9 +18,9 @@ import { api, ApiError, describeError, type Collapsed, type ErrorReport, type Vi
 import { toWebp } from "./media";
 import { FocusSettings } from "./focus/FocusSettings";
 import { RealmSettings } from "./settings/RealmSettings";
-import type { LayoutEntry } from "./settings/widgetCatalogue";
 import {
   isDotfileNote,
+  type LayoutEntry,
   RealmTabs,
   realmNumber,
   Widget,
@@ -879,6 +879,7 @@ export function App() {
     const move = (path: string) =>
       path === result.from || path.startsWith(`${result.from}/`) ? `${result.to}${path.slice(result.from.length)}` : path;
     await load(move(selectedRealm), selectedPath === null ? null : move(selectedPath));
+    return result.to;
   };
 
   /** Settings → Realms → Delete: the Realm goes to the trash; standing in it returns you to Core. */

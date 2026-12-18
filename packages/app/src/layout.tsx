@@ -97,36 +97,97 @@ function textOption(value: unknown): string | undefined {
 export const DEFAULT_LAYOUT: readonly WidgetEntry[] = [{ id: "notes" }, { id: "task-pool" }];
 
 /**
+ * One `widgets:` entry as written in `.realm.md`: an id, and every option
+ * as given, known or not, so the Layout editor writes back what it read.
+ */
+export type LayoutEntry = { id: string } & Record<string, unknown>;
+
+/** The instance name an entry goes by: its `key`, or its `id` when it has none. */
+export function entryKey(entry: LayoutEntry): string {
+  return textOption(entry.key) ?? entry.id;
+}
+
+/** A Realm's `widgets:` list as read: what the page shows, and what a save could not write back. */
+export interface LayoutRead {
+  /** The entries the page shows, in order, each with any unusable `key` removed. */
+  entries: LayoutEntry[];
+  /**
+   * Each part of the list the Service would refuse to write, in words meant
+   * for the user: an entry the page skips, or an option of the wrong type.
+   * The Layout editor refuses to edit a list with any, because its first
+   * save would either drop those entries or be refused.
+   */
+  problems: string[];
+}
+
+/**
  * Reads the widget list out of a Realm's `.realm.md`, with a usable default.
- * Options of the wrong type, and options no widget knows, are ignored. Of two
- * entries sharing a key only the first shows: the second would share its
- * collapse state and its React identity. The Service refuses to write such a
- * list, so only a hand edit can produce one.
+ * The one reader both the Realm page and the Layout editor use, so the
+ * editor shows exactly the widgets the page does.
+ *
+ * Entries that are not maps, or have no id, are skipped. Of two entries
+ * sharing a key only the first shows: the second would share its collapse
+ * state and its React identity. The Service refuses to write any of these,
+ * so only a hand edit can produce one, and each is named in `problems`.
+ */
+export function readLayout(realm: SharedRealm | undefined): LayoutRead {
+  const declared = realm?.config.widgets;
+  const problems: string[] = [];
+  if (declared !== undefined && !Array.isArray(declared)) problems.push("widgets: is not a list");
+  const list: readonly unknown[] = Array.isArray(declared) ? declared : DEFAULT_LAYOUT;
+  const seen = new Set<string>();
+  const entries: LayoutEntry[] = [];
+  for (const [index, raw] of list.entries()) {
+    const where = `Widget ${index + 1}`;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      problems.push(`${where} is not a map of options`);
+      continue;
+    }
+    const options = raw as Record<string, unknown>;
+    const id = textOption(options.id);
+    if (id === undefined) {
+      problems.push(`${where} has no id`);
+      continue;
+    }
+    const named = `${where} (${id})`;
+    const entry: LayoutEntry = { ...options, id };
+    if (entry.key !== undefined && textOption(entry.key) === undefined) {
+      problems.push(`${named}: key must be text`);
+      delete entry.key;
+    }
+    const key = entryKey(entry);
+    if (seen.has(key)) {
+      problems.push(`${named} shares the key "${key}" with an earlier widget`);
+      continue;
+    }
+    seen.add(key);
+    if (entry.title !== undefined && textOption(entry.title) === undefined) problems.push(`${named}: title must be text`);
+    if (entry.source !== undefined && textOption(entry.source) === undefined) problems.push(`${named}: source must be a path`);
+    if (entry.open !== undefined && typeof entry.open !== "boolean") problems.push(`${named}: open must be true or false`);
+    if (entry.span !== undefined && spanOf(entry.span) !== entry.span) {
+      problems.push(`${named}: "${String(entry.span)}" is not a span`);
+    }
+    entries.push(entry);
+  }
+  return { entries, problems };
+}
+
+/**
+ * The widgets a Realm's page shows, read through {@link readLayout}. Options
+ * of the wrong type, and options no widget knows, are ignored here.
  */
 export function widgetsFor(realm: SharedRealm | undefined): WidgetConfig[] {
-  const declared: readonly unknown[] = Array.isArray(realm?.config.widgets)
-    ? (realm.config.widgets as unknown[])
-    : DEFAULT_LAYOUT;
-  const seen = new Set<string>();
-  return declared.flatMap((entry) => {
-    if (typeof entry !== "object" || entry === null) return [];
-    const { id, key, open, span, title, source } = entry as Record<string, unknown>;
-    if (typeof id !== "string") return [];
-    const instance = textOption(key) ?? id;
-    if (seen.has(instance)) return [];
-    seen.add(instance);
-    const titleText = textOption(title);
-    const sourcePath = textOption(source);
-    return [
-      {
-        id,
-        key: instance,
-        open: open !== false,
-        span: WIDGET_SPANS.includes(span as WidgetSpan) ? (span as WidgetSpan) : "full",
-        ...(titleText === undefined ? {} : { title: titleText }),
-        ...(sourcePath === undefined ? {} : { source: sourcePath }),
-      },
-    ];
+  return readLayout(realm).entries.map((entry) => {
+    const titleText = textOption(entry.title);
+    const sourcePath = textOption(entry.source);
+    return {
+      id: entry.id,
+      key: entryKey(entry),
+      open: entry.open !== false,
+      span: spanOf(entry.span),
+      ...(titleText === undefined ? {} : { title: titleText }),
+      ...(sourcePath === undefined ? {} : { source: sourcePath }),
+    };
   });
 }
 
