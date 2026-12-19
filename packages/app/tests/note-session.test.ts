@@ -111,7 +111,8 @@ describe("a write that touches the open note", () => {
     await session.open("Core/a.md");
     session.edit("Body, typed\n");
 
-    const ok = await session.write(async (path, baseVersion) => {
+    const path = "Core/a.md";
+    const ok = await session.write(path, async (baseVersion) => {
       // The draft reached disk before the write was asked for, at this version.
       expect(disk.get(path)).toBe("Body, typed\n");
       expect(baseVersion).toBe("v:Body, typed\n");
@@ -122,6 +123,31 @@ describe("a write that touches the open note", () => {
 
     expect(ok).toBe(true);
     expect(session.snapshot().draft).toBe("---\ntags:\n  - a\n---\nBody, typed\nmore\n");
+  });
+
+  test("a write meant for a note no longer open does nothing", async () => {
+    const { session } = setup({ "Core/a.md": "a\n", "Core/b.md": "b\n" });
+    await session.open("Core/a.md");
+    await session.open("Core/b.md");
+    let ran = false;
+    expect(
+      await session.write("Core/a.md", async () => {
+        ran = true;
+        throw new Error("must not run");
+      }),
+    ).toBe(false);
+    expect(ran).toBe(false);
+  });
+
+  test("re-opening the open note re-reads it without saving first", async () => {
+    const { session, disk, saves } = setup({ "Core/a.md": "top\n\nbottom\n" });
+    await session.open("Core/a.md");
+    session.edit("top, mine\n\nbottom\n");
+    disk.set("Core/a.md", "top\n\nbottom, theirs\n");
+
+    expect(await session.open("Core/a.md")).toBe(true);
+    expect(saves).toEqual([]);
+    expect(session.snapshot().draft).toBe("top, mine\n\nbottom, theirs\n");
   });
 });
 

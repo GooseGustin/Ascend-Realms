@@ -10,7 +10,7 @@ import {
   Target,
   X,
 } from "lucide-react";
-import type { SaveState } from "../App";
+import type { SaveState } from "./noteSession";
 
 /**
  * The Notes widget's header and status row, which the screenshots make one
@@ -177,6 +177,7 @@ const SAVE_LABEL: Record<SaveState, string> = {
   saved: "Saved",
   saving: "Saving…",
   unsaved: "Unsaved",
+  conflict: "Changed on disk",
 };
 
 export function NoteStatus({

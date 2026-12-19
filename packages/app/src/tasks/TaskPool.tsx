@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Task as SharedTask } from "@ascend/shared";
 import { ChevronDown, ChevronRight, ListChecks, Plus, Repeat, Trash2 } from "lucide-react";
 import { api } from "../api";
@@ -194,6 +194,7 @@ export function TaskPoolWidget({
   onCommit,
   onToggle,
   onRemove,
+  onError,
 }: {
   tasks: SharedTask[];
   realm: string;
@@ -201,7 +202,12 @@ export function TaskPoolWidget({
   onCommit: (task: SharedTask) => void;
   onToggle: (task: SharedTask, done: boolean) => void;
   onRemove: (task: SharedTask) => void;
+  /** Reports a failed read of what was committed today, which would otherwise go quietly blank. */
+  onError?: ((caught: unknown) => void) | undefined;
 }) {
+  // Read through a ref, so an inline callback does not refetch on every render.
+  const reportError = useRef(onError);
+  reportError.current = onError;
   const visible = useMemo(
     () => (flat ? tasks : tasks.filter((task) => task.indent === 0)),
     [tasks, flat],
@@ -217,7 +223,9 @@ export function TaskPoolWidget({
       .then((result) => {
         if (live) setCommitted(new Set(result.blockIds));
       })
-      .catch(() => undefined);
+      .catch((caught: unknown) => {
+        if (live) reportError.current?.(caught);
+      });
     return () => {
       live = false;
     };

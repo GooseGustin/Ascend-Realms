@@ -8,13 +8,12 @@ import {
   type FormEvent,
 } from "react";
 import type {
-  Note as SharedNote,
   Project as SharedProject,
   Realm as SharedRealm,
   Task as SharedTask,
 } from "@ascend/shared";
 import { isLightColour, PRESETS_PATH } from "@ascend/shared";
-import { api, ApiError, describeError, type Collapsed, type ErrorReport, type ViewState } from "./api";
+import { api, describeError, type Collapsed, type ErrorReport, type ViewState } from "./api";
 import { toWebp } from "./media";
 import { FocusSettings } from "./focus/FocusSettings";
 import { RealmSettings } from "./settings/RealmSettings";
@@ -31,7 +30,7 @@ import {
 } from "./layout";
 import { NoteTabs } from "./notes/NoteTabs";
 import { NoteSwitcher } from "./notes/NoteSwitcher";
-import { rebaseDraft } from "./notes/Properties";
+import { type SaveState, useNoteSession } from "./notes/noteSession";
 import { isDailyNotePath, rollDailyPin } from "./notes/dailyPin";
 import { NewItemDialog, type NewItemKind } from "./explorer/NewItemDialog";
 import { RenameDialog } from "./explorer/RenameDialog";
@@ -55,18 +54,6 @@ import { type GitStatus, isNotice } from "@ascend/shared";
 import { connectServiceEvents, documentPresence } from "./events";
 import { addToast, noticeToast, Toasts, type Toast } from "./Toasts";
 
-const EMPTY_NOTE: SharedNote = {
-  path: "",
-  id: undefined,
-  title: "",
-  content: "",
-  realm: "Core",
-  updated_at: "",
-};
-
-/** What the status row reports about the open note. */
-export type SaveState = "saved" | "saving" | "unsaved";
-
 /**
  * What the live region reads out. "Unsaved" is left silent: it would be
  * spoken at the start of every burst of typing, and the save that follows a
@@ -76,6 +63,7 @@ const SAVE_ANNOUNCEMENT: Record<SaveState, string> = {
   saved: "All changes saved",
   saving: "Saving…",
   unsaved: "",
+  conflict: "The note changed on disk while you were typing. Choose which version to keep.",
 };
 
 /** The Right Panel's accessible name, per panel. */
@@ -118,7 +106,6 @@ export function App() {
   const [realms, setRealms] = useState<SharedRealm[]>([]);
   const [files, setFiles] = useState<string[]>([]);
   const [selectedRealm, setSelectedRealm] = useState("Core");
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
   /** Where the user was, mirrored from the Service; see the mount effect. */
   const viewState = useRef<ViewState>({ realm: null, notes: {}, tabs: {}, collapsed: {} });
   /** False until the stored view state is read, so the default Core is never saved over it. */
@@ -129,8 +116,12 @@ export function App() {
    * stands in instead.
    */
   const [ready, setReady] = useState(false);
-  const [note, setNote] = useState<SharedNote>(EMPTY_NOTE);
-  const [draft, setDraft] = useState("");
+  /**
+   * Bumped by every `load`, so a slow load (the first of two quick Realm
+   * switches) can tell it was superseded and drop what it fetched rather
+   * than paint one Realm's tasks under another.
+   */
+  const loadGeneration = useRef(0);
   const [tasks, setTasks] = useState<SharedTask[]>([]);
   const [yesterday, setYesterday] = useState<SharedTask[]>([]);
   const [projects, setProjects] = useState<SharedProject[]>([]);
@@ -159,7 +150,6 @@ export function App() {
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [showGitConsent, setShowGitConsent] = useState(false);
   const [inboxCount, setInboxCount] = useState(0);
-  const [saveState, setSaveState] = useState<SaveState>("saved");
   /** DESIGN.md §5: the Pool shows top-level lines by default. */
   const [flatPool, setFlatPool] = useState(false);
   const [relocating, setRelocating] = useState<RelocateRequest | null>(null);
@@ -192,17 +182,17 @@ export function App() {
   /** Carries the note editor's headings and cursor to the Outline panel, and jumps back. */
   const outline = useMemo(() => createOutlineLink(), []);
 
-  /** What is on disk for the open note, so a draft can be told apart from it. */
-  const savedContent = useRef<{ path: string | null; content: string; version: string | undefined }>({
-    path: null,
-    content: "",
-    version: undefined,
-  });
-  /** The latest keystroke, readable by the debounce without re-arming it. */
-  const pendingDraft = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setErrorReport] = useState<ErrorReport | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+
+  /**
+   * The open note: its path, text, draft and save state all live in the
+   * session, which orders every save, open and write (issue #42). Everything
+   * here that writes a note tells it to re-read afterwards.
+   */
+  const { session, current: openNoteState } = useNoteSession({ onError: setErrorReport });
+  const { path: selectedPath, note, draft, saveState, conflict } = openNoteState;
 
   // Notices (a Reminder ringing, a Dungeon ending on its own) are raised on
   // the Service's clock and arrive over the socket; the tab only shows them.
@@ -221,13 +211,23 @@ export function App() {
             if (!Array.isArray(paths) || paths.includes(PRESETS_PATH)) {
               setPresetRevision((count) => count + 1);
             }
+            // The open note changed on disk: our own save, a Service write
+            // such as a stamped block id, or an edit in Obsidian. The session
+            // re-reads it; a clean editor takes the file, a dirty one merges
+            // or holds a conflict, and our own save reads back as no change.
+            const open = session.snapshot().path;
+            if (open !== null && (!Array.isArray(paths) || paths.includes(open))) {
+              void session
+                .refresh()
+                .catch((caught: unknown) => setErrorReport(describeError(caught, `Unable to re-read ${open}`)));
+            }
             // A Preset rename rewrites the `.realm.md` files that name it;
             // the launcher reads its default from the Realm configs held here.
             if (Array.isArray(paths) && paths.some((item) => typeof item === "string" && item.endsWith("/.realm.md"))) {
               void api
                 .realms()
                 .then((result) => setRealms(result.realms))
-                .catch(() => undefined);
+                .catch((caught: unknown) => setErrorReport(describeError(caught, "Unable to re-read the Realms")));
             }
             return;
           }
@@ -240,7 +240,8 @@ export function App() {
           if (toast) setToasts((current) => addToast(current, toast));
         },
       }),
-    [],
+    // `session` is created once and never changes.
+    [session],
   );
   /** A message the app composed itself, which already says what to do. */
   const setError = useCallback(
@@ -296,75 +297,41 @@ export function App() {
    * reported), so a write that builds on the saved note can stop rather than
    * go ahead on a base that no longer holds what the user typed.
    */
-  const flushDraft = useCallback(async (): Promise<boolean> => {
-    const { path, content, version } = savedContent.current;
-    if (path === null || pendingDraft.current === null || pendingDraft.current === content) return true;
-    const next = pendingDraft.current;
-    setSaveState("saving");
-    try {
-      const saved = await api.saveNote(path, next, version);
-      // Only the text that was actually written becomes the new baseline; the
-      // user may have typed on while the request was in flight.
-      savedContent.current = { path, content: next, version: saved.version };
-      setSaveState(pendingDraft.current === next ? "saved" : "unsaved");
-      return true;
-    } catch (caught) {
-      setSaveState("unsaved");
-      // A 409 means the file changed outside Ascend since it was opened, and
-      // the Service wrote nothing rather than overwrite that edit. Settling
-      // the two versions is the note session's job (issue #42); until then
-      // the user is told, and reopening shows what is on disk.
-      if (caught instanceof ApiError && caught.status === 409)
-        setErrorReport({
-          message: `${path} changed outside Ascend since you opened it, so your edit was not saved over it.`,
-          hint: "Reopen the note to see the current version. Anything typed since the last save will need typing again.",
-        });
-      else reportError(caught, `Unable to save ${path}`);
-      return false;
-    }
-  }, [reportError]);
-
   /**
-   * Makes a note the Service just sent the open note's saved baseline: what
-   * is on disk, at which version. The draft is the note itself unless the
-   * caller passes one that keeps text typed since, which then stays unsaved
-   * and goes out with the next autosave.
+   * Opens a note through the session, which saves the one being left first.
+   * Resolves false when the note did not open: that save failed or is in
+   * conflict (already reported, and the draft kept), or a later open
+   * superseded this one. Only an open that landed adds the tab.
    */
-  const adoptNote = useCallback((path: string, next: SharedNote, draft: string = next.content) => {
-    setNote(next);
-    setDraft(draft);
-    pendingDraft.current = draft;
-    savedContent.current = { path, content: next.content, version: next.version };
-    setSaveState(draft === next.content ? "saved" : "unsaved");
-  }, []);
-
   const openNote = useCallback(
-    async (path: string) => {
-      await flushDraft();
+    async (path: string): Promise<boolean> => {
+      if (!(await session.open(path))) return false;
       const owner = path.split("/")[0] ?? "Core";
       openTab(path, owner);
       setRecent((current) =>
         [path, ...current.filter((item) => item !== path)].slice(0, RECENT_LIMIT),
       );
-      setSelectedPath(path);
-      adoptNote(path, await api.notes(path));
+      return true;
     },
-    [openTab, flushDraft, adoptNote],
+    [session, openTab],
   );
 
   const load = useCallback(
     async (nextRealm: string, keepPath: string | null) => {
+      const ticket = (loadGeneration.current += 1);
+      const superseded = () => ticket !== loadGeneration.current;
       setLoading(true);
       setError(null);
       try {
         // First, do handshake to get auth token
         await api.handshake();
-        
+
         const [bootstrap, statusData, gitStatusData] = await Promise.all([
           api.bootstrap(),
           api.status(),
           api.git.status(),
         ]);
+        if (superseded()) return;
         setFiles(bootstrap.files);
         setRealms(bootstrap.realms);
         // A tab whose note was deleted or moved outside Ascend has nothing to show.
@@ -396,6 +363,8 @@ export function App() {
           api.yesterday().catch(() => ({ tasks: [] as SharedTask[] })),
           api.daily().catch(() => null),
         ]);
+        // A later load (a second Realm switch) owns the page now.
+        if (superseded()) return;
         const daily = realmPath === "Core" ? (dailyNote?.path ?? null) : null;
         setTasks(taskData);
         setProjects(projectData.projects);
@@ -427,20 +396,18 @@ export function App() {
             (file) => file.startsWith(`${realmPath}/`) && !isDotfileNote(file),
           ) ?? null;
         const target = keep ?? daily ?? fallback;
+        // Opening the note already open re-reads it rather than saving over
+        // it, so a reload after a write or a rescan shows what is on disk.
         if (target) await openNote(target);
-        else {
-          setSelectedPath(null);
-          setNote(EMPTY_NOTE);
-          setDraft("");
-        }
+        else await session.close();
       } catch (caught) {
-        reportError(caught, "Unable to load the workspace");
+        if (!superseded()) reportError(caught, "Unable to load the workspace");
       } finally {
-        setLoading(false);
+        if (!superseded()) setLoading(false);
         setReady(true);
       }
     },
-    [openNote, openTab, setError, reportError],
+    [session, openNote, openTab, setError, reportError],
   );
 
   useEffect(() => {
@@ -490,43 +457,25 @@ export function App() {
     };
   }, [selectedPath]);
 
-  useEffect(() => {
-    pendingDraft.current = draft;
-    if (selectedPath === null || draft === savedContent.current.content) return;
-    setSaveState("unsaved");
-    const timer = window.setTimeout(() => void flushDraft(), 700);
-    return () => window.clearTimeout(timer);
-  }, [draft, selectedPath, flushDraft]);
-
-  // Leaving the tab is the last chance to write; the Service may not see this
-  // window again for hours.
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === "hidden") void flushDraft();
-    };
-    window.addEventListener("blur", onHide);
-    document.addEventListener("visibilitychange", onHide);
-    return () => {
-      window.removeEventListener("blur", onHide);
-      document.removeEventListener("visibilitychange", onHide);
-    };
-  }, [flushDraft]);
-
+  // Coming back to the tab rescans the vault for edits made elsewhere. The
+  // draft is not saved first: a save ahead of the rescan would be measured
+  // against a file the index has not seen change. The reload re-reads the
+  // open note instead, and the session merges or holds a conflict.
   useEffect(() => {
     const onFocus = () => {
-      void flushDraft()
-        .then(() => api.rescan())
+      void api
+        .rescan()
         .then((result) => {
           if (result.changed === 0 && result.removed === 0) return undefined;
           // The focus rescan reports counts, not paths; any change may be Core/Presets.md.
           setPresetRevision((count) => count + 1);
           return load(selectedRealm, selectedPath);
         })
-        .catch(() => undefined);
+        .catch((caught: unknown) => reportError(caught, "Unable to rescan the vault"));
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [load, selectedRealm, selectedPath, flushDraft]);
+  }, [load, selectedRealm, selectedPath, reportError]);
 
   const refreshTasks = useCallback(
     async (forRealm: string) => {
@@ -546,6 +495,16 @@ export function App() {
     setInboxCount(bootstrap.inboxCount ?? 0);
   }, []);
 
+  /**
+   * Everything a write to the vault may have changed: the pool, the file
+   * list, and the open note, which the session re-reads and reconciles with
+   * any typing (issue #42). Every write that can touch a note ends here.
+   */
+  const refreshAfterWrite = useCallback(
+    (forRealm: string) => Promise.all([refreshTasks(forRealm), refreshFiles(), session.refresh()]).then(() => undefined),
+    [refreshTasks, refreshFiles, session],
+  );
+
   const guard = async (work: () => Promise<void>, message: string) => {
     setError(null);
     try {
@@ -554,6 +513,26 @@ export function App() {
       reportError(caught, message);
     }
   };
+
+  /**
+   * A task write from a widget. The draft is saved first, so the Service's
+   * rewrite of the note starts from what the user typed and the re-read after
+   * it has nothing to merge. A draft that cannot be saved does not stop the
+   * write: it is already reported, it stays in the editor, and the re-read
+   * merges around it.
+   */
+  const taskWrite = (work: () => Promise<unknown>, message: string) =>
+    void guard(async () => {
+      await session.flush();
+      await work();
+      await refreshAfterWrite(selectedRealm);
+    }, message);
+
+  /** Opens a note from a list or a link; a failure is reported, never dropped. */
+  const show = (path: string) =>
+    void guard(async () => {
+      await openNote(path);
+    }, `Unable to open ${path}`);
 
   const handleGitInitialize = () =>
     void guard(async () => {
@@ -607,8 +586,16 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [selectedRealm, selectedPath, openTabs, collapsed]);
 
+  /**
+   * The open note is saved before the switch, and a save that fails or is in
+   * conflict keeps the user where they are: switching would leave the draft
+   * behind under a Realm that no longer shows it.
+   */
   const selectRealm = (next: string) =>
-    void guard(() => load(next, null), "Unable to switch Realm");
+    void guard(async () => {
+      if (!(await session.flush())) return;
+      await load(next, null);
+    }, "Unable to switch Realm");
 
   /**
    * A checkbox ticked in the editor. The note is saved first so nothing typed
@@ -618,11 +605,11 @@ export function App() {
    */
   const persistToggle = (path: string, change: { content: string; line: number; done: boolean }) =>
     void guard(async () => {
-      const base = savedContent.current.path === path ? savedContent.current.version : undefined;
-      const saved = await api.saveNote(path, change.content, base);
-      pendingDraft.current = change.content;
-      savedContent.current = { path, content: change.content, version: saved.version };
-      setSaveState("saved");
+      if (session.snapshot().path !== path) return;
+      session.edit(change.content);
+      // The line number is only good for the text that was saved; a tick
+      // that could not be saved is not sent.
+      if (!(await session.flush())) return;
       await api.completeLine(path, change.line, change.done);
       await load(selectedRealm, path);
     }, "Unable to save note");
@@ -630,25 +617,13 @@ export function App() {
   /**
    * The tags field committed. Whatever was typed is saved first, so the tag
    * write is based on the note as the user left it; then the Service rewrites
-   * the `tags:` key and the note it answers with becomes the new baseline.
-   *
-   * A draft that could not be saved stops the tag write: going ahead would
-   * adopt a reply that lacks the unsaved text. Text typed while the request
-   * was out is kept on top of the new frontmatter, never replaced by it.
+   * the `tags:` key and the note it answers with is reconciled with anything
+   * typed while the request was out. The session refuses the write when the
+   * draft could not be saved or `path` is no longer open.
    */
   const saveTags = (path: string, tags: string[]) =>
     void guard(async () => {
-      if (!(await flushDraft())) return;
-      const sent = savedContent.current.path === path ? savedContent.current : undefined;
-      const next = await api.setNoteTags(path, tags, sent?.version);
-      // Another note may have opened while the request was out.
-      if (savedContent.current.path !== path) return;
-      const typed = pendingDraft.current;
-      adoptNote(
-        path,
-        next,
-        typed === null || typed === sent?.content ? next.content : rebaseDraft(typed, next.content),
-      );
+      await session.write(path, (baseVersion) => api.setNoteTags(path, tags, baseVersion));
     }, "Unable to save the tags");
 
   const createRealm = (event: FormEvent) => {
@@ -693,7 +668,8 @@ export function App() {
     if (action.type === "save") {
       // Claimed even under a dialog, so the browser's own Save Page never opens.
       event.preventDefault();
-      void flushDraft();
+      // A failure is reported by the session itself, with the draft kept.
+      void session.flush();
       return;
     }
     // A modal owns the keyboard while it is open; Escape is its to handle.
@@ -743,6 +719,10 @@ export function App() {
   const relocate = (mode: RelocateMode, source: string, destination: string) =>
     void guard(
       async () => {
+        // As for a rename: a save landing after the move would write the old
+        // path back into existence, so the draft goes out first, and a draft
+        // that cannot be saved stops the move.
+        if (mode === "move" && !(await session.flush())) return;
         const result =
           mode === "move"
             ? await api.move(source, destination)
@@ -758,11 +738,12 @@ export function App() {
    * Renaming moves a path, so everything that remembers one follows it: the
    * open note, its tabs, the recent list and the pins. A folder rename moves
    * every path beneath it. The draft is flushed first, because a save that
-   * landed after the rename would write the old path back into existence.
+   * landed after the rename would write the old path back into existence; a
+   * draft that cannot be saved stops the rename and stays in the editor.
    */
   const rename = (source: string, name: string) =>
     void guard(async () => {
-      await flushDraft();
+      if (!(await session.flush())) return;
       const result = await api.relocate.rename(source, name);
       setRenaming(null);
       const remap = (path: string) =>
@@ -802,7 +783,7 @@ export function App() {
           setError(`Nothing in the vault carries the block id ^${link.blockId}.`);
           return;
         }
-        await openNote(match.path);
+        if (!(await openNote(match.path))) return;
         setHighlightLine(match.line);
         if (ambiguous) {
           setError(`^${link.blockId} is in ${matches.length} notes. Opened ${match.path}.`);
@@ -825,10 +806,10 @@ export function App() {
     event.preventDefault();
     const text = taskText.trim();
     if (!text) return;
-    void guard(async () => {
+    // `Tasks.md` may be the open note.
+    taskWrite(async () => {
       await api.createTask(`${selectedRealm}/Tasks.md`, text);
       setTaskText("");
-      await refreshTasks(selectedRealm);
     }, "Unable to add task");
   };
 
@@ -872,8 +853,20 @@ export function App() {
     setRealms((current) => current.map((item) => (item.path === updated.path ? updated : item)));
   };
 
+  /**
+   * The open note is saved before a Realm is renamed or deleted, for the
+   * reason a note rename is: a save after the move would write the old path
+   * back. When it cannot be saved, nothing is touched and the settings page
+   * shows why.
+   */
+  const saveBeforeRealmChange = async () => {
+    if (!(await session.flush())) {
+      throw new Error("The open note could not be saved, so the Realm was left as it is. Save the note first.");
+    }
+  };
+
   const renameRealm = async (realm: string, name: string) => {
-    await flushDraft();
+    await saveBeforeRealmChange();
     const result = await api.renameRealm(realm, name);
     followRealm(result.from, result.to);
     const move = (path: string) =>
@@ -884,10 +877,12 @@ export function App() {
 
   /** Settings → Realms → Delete: the Realm goes to the trash; standing in it returns you to Core. */
   const deleteRealm = async (realm: string) => {
-    await flushDraft();
+    await saveBeforeRealmChange();
     await api.deleteRealm(realm);
     followRealm(realm, null);
     const gone = (path: string) => path === realm || path.startsWith(`${realm}/`);
+    // The open note went to the trash with its Realm; nothing of it is left to save.
+    if (selectedPath !== null && gone(selectedPath)) session.discard();
     await load(
       gone(selectedRealm) ? "Core" : selectedRealm,
       selectedPath === null || gone(selectedPath) ? null : selectedPath,
@@ -896,29 +891,28 @@ export function App() {
 
   /** Settings → Trash → Restore: the entry is back on disk, so the workspace reads the vault again. */
   const restoredFromTrash = async () => {
-    await flushDraft();
+    // The reload re-reads the open note rather than saving over it.
     await load(selectedRealm, selectedPath);
   };
 
-  const closeTab = (path: string) => {
-    setOpenTabs((current) => ({
-      ...current,
-      [selectedRealm]: (current[selectedRealm] ?? []).filter((item) => item !== path),
-    }));
-    if (selectedPath !== path) return;
-    const remaining = (openTabs[selectedRealm] ?? []).filter((item) => item !== path);
-    const next = remaining.at(-1) ?? pins.at(-1);
-    if (next) void openNote(next);
-    else
-      void flushDraft().then(() => {
-        setSelectedPath(null);
-        setNote(EMPTY_NOTE);
-        setDraft("");
-        pendingDraft.current = null;
-        savedContent.current = { path: null, content: "", version: undefined };
-        setSaveState("saved");
-      });
-  };
+  /**
+   * Closing the open note's tab moves to the last other tab, or to nothing.
+   * The note is saved first; if that fails the tab stays, and the draft
+   * with it.
+   */
+  const closeTab = (path: string) =>
+    void guard(async () => {
+      if (selectedPath === path) {
+        const remaining = (openTabs[selectedRealm] ?? []).filter((item) => item !== path);
+        const next = remaining.at(-1) ?? pins.at(-1);
+        const left = next ? await openNote(next) : await session.close();
+        if (!left) return;
+      }
+      setOpenTabs((current) => ({
+        ...current,
+        [selectedRealm]: (current[selectedRealm] ?? []).filter((item) => item !== path),
+      }));
+    }, "Unable to close the tab");
 
   const togglePin = () => {
     if (!selectedPath) return;
@@ -954,7 +948,7 @@ export function App() {
                 selectedPath={selectedPath}
                 title={note.title}
                 open={isOpen}
-                onSelect={(path) => void openNote(path)}
+                onSelect={show}
                 onClose={closeTab}
                 onToggle={toggle}
                 onNew={() => startNote()}
@@ -966,8 +960,14 @@ export function App() {
               note={note}
               draft={draft}
               saveState={saveState}
+              conflict={conflict}
+              onResolve={(choice) =>
+                void guard(async () => {
+                  await session.resolve(choice);
+                }, "Unable to settle the conflict")
+              }
               pinned={selectedPath ? pins.includes(selectedPath) : false}
-              onChange={setDraft}
+              onChange={session.edit}
               onTags={(tags) => selectedPath && saveTags(selectedPath, tags)}
               onAction={(change) => selectedPath && persistToggle(selectedPath, change)}
               onFollow={followLink}
@@ -1022,31 +1022,19 @@ export function App() {
               tasks={tasks}
               realm={selectedRealm}
               flat={flatPool}
-              onCommit={(task) =>
-                void guard(async () => {
-                  await api.commitTask(task);
-                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
-                }, "Unable to commit task")
-              }
-              onToggle={(task, done) =>
-                void guard(async () => {
-                  await api.updateTask(task, done);
-                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
-                }, "Unable to update task")
-              }
-              onRemove={(task) =>
-                void guard(async () => {
-                  await api.removeTask(task);
-                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
-                }, "Unable to remove task")
-              }
+              // A commit rewrites today's Daily, which Core keeps open; a tick
+              // or a removal rewrites the note the line lives in.
+              onCommit={(task) => taskWrite(() => api.commitTask(task), "Unable to commit task")}
+              onToggle={(task, done) => taskWrite(() => api.updateTask(task, done), "Unable to update task")}
+              onRemove={(task) => taskWrite(() => api.removeTask(task), "Unable to remove task")}
+              onError={(caught) => reportError(caught, "Unable to read what was committed today")}
             />
           </Widget>
         );
       case "backlinks":
         return (
           <Widget key={key} title={title ?? "Backlinks"} span={span} open={open} onToggle={onToggle}>
-            <BacklinksWidget backlinks={backlinks} onSelect={(path) => void openNote(path)} />
+            <BacklinksWidget backlinks={backlinks} onSelect={show} />
           </Widget>
         );
       case "projects":
@@ -1054,7 +1042,7 @@ export function App() {
           <Widget key={key} title={title ?? "Projects"} span={span} open={open} onToggle={onToggle}>
             <ProjectsWidget
               projects={projects}
-              onOpen={(project) => void openNote(project.index_path)}
+              onOpen={(project) => show(project.index_path)}
             />
           </Widget>
         );
@@ -1066,32 +1054,20 @@ export function App() {
           <Widget key={key} title={title ?? "Yesterday's Review"} span={span} open={open} onToggle={onToggle}>
             <YesterdayWidget
               tasks={yesterday}
-              onComplete={(task) =>
-                void guard(async () => {
-                  await api.updateTask(task, true);
-                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
-                }, "Unable to complete task")
-              }
+              onComplete={(task) => taskWrite(() => api.updateTask(task, true), "Unable to complete task")}
               onCarry={(task) =>
                 void guard(async () => {
+                  await session.flush();
                   await api.carryTask(task);
+                  // The reload re-reads the open note, which may be the Daily.
                   await load(selectedRealm, selectedPath);
                 }, "Unable to carry task")
               }
-              onDefer={(task) =>
-                void guard(async () => {
-                  await api.deferTask(task);
-                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
-                }, "Unable to defer task")
-              }
-              onRemove={(task) =>
-                void guard(async () => {
-                  await api.removeTask(task);
-                  await Promise.all([refreshTasks(selectedRealm), refreshFiles()]);
-                }, "Unable to remove task")
-              }
+              onDefer={(task) => taskWrite(() => api.deferTask(task), "Unable to defer task")}
+              onRemove={(task) => taskWrite(() => api.removeTask(task), "Unable to remove task")}
               onCarryAll={() =>
                 void guard(async () => {
+                  await session.flush();
                   // Sequentially: each carry rewrites the Daily Note, and the
                   // Service has one writer (ADR-0010). In parallel they would
                   // race on the same file.
@@ -1210,7 +1186,10 @@ export function App() {
           realms={realms}
           projects={projects}
           selectedRealm={selectedRealm}
-          onTaskCreated={() => Promise.all([refreshTasks(selectedRealm), refreshFiles()])}
+          // The capture may land in the open note.
+          onTaskCreated={() =>
+            void guard(() => refreshAfterWrite(selectedRealm), "Unable to refresh after the capture")
+          }
         />
       )}
 
@@ -1228,7 +1207,7 @@ export function App() {
             selected={selectedPath}
             inboxCount={inboxCount}
             loading={loading}
-            onSelect={(path) => void openNote(path)}
+            onSelect={show}
             onNewNote={startNote}
             onNewFolder={(folder) => setCreating({ kind: "folder", folder })}
             onRename={setRenaming}
@@ -1236,7 +1215,11 @@ export function App() {
             onDelete={(source) =>
               void guard(async () => {
                 await api.deleteNote(source);
-                await Promise.all([load(selectedRealm, selectedPath), refreshFiles()]);
+                // A deleted open note has nothing left to save; saving its
+                // draft would only bring the file back.
+                const gone = selectedPath !== null && (selectedPath === source || selectedPath.startsWith(`${source}/`));
+                if (gone) session.discard();
+                await Promise.all([load(selectedRealm, gone ? null : selectedPath), refreshFiles()]);
               }, "Unable to delete note")
             }
           />
@@ -1271,7 +1254,7 @@ export function App() {
               realm={selectedRealm}
               note={note}
               outline={outline}
-              onSelect={(path) => void openNote(path)}
+              onSelect={show}
               onCreateProject={async (name) => {
                 const created = await api.createProject(selectedRealm, name);
                 await load(selectedRealm, created.index_path);
@@ -1283,9 +1266,15 @@ export function App() {
               onOpenFocusSettings={(choose) => setFocusSettings({ choose })}
               files={files}
               onInboxChanged={(count) => {
-                // Filing writes a task list, so the pool refreshes with the badge.
+                // Filing writes a task list and rewrites Inbox.md, either of
+                // which may be the open note, so the pool and the note are
+                // read again with the badge. Not through `guard`: this also
+                // runs when the panel merely lists the inbox, and must not
+                // clear an error the user has not read yet.
                 setInboxCount(count);
-                void refreshTasks(selectedRealm).catch(() => undefined);
+                void refreshAfterWrite(selectedRealm).catch((caught: unknown) =>
+                  reportError(caught, "Unable to refresh after filing"),
+                );
               }}
               onClose={() => setPanel(null)}
             />
@@ -1374,7 +1363,7 @@ export function App() {
           files={files}
           onOpen={(path) => {
             setSwitching(false);
-            void guard(() => openNote(path), `Unable to open ${path}`);
+            show(path);
           }}
           onClose={() => setSwitching(false)}
         />
