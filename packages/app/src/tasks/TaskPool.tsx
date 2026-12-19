@@ -157,9 +157,10 @@ export function PoolHead({
           className={`ghost-button compact ${flat ? "active" : ""}`}
           onClick={onToggleFlat}
           type="button"
-          title={flat ? "Show top-level lines only" : "Show subtasks too"}
+          title={flat ? "Hide subtasks" : "Show subtasks"}
+          aria-label={flat ? "Hide subtasks" : "Show subtasks"}
         >
-          {flat ? "All levels" : "Top level"}
+          Subtasks
         </button>
         <form className="task-form" onSubmit={onSubmit}>
           <input
@@ -249,7 +250,7 @@ export function TaskPoolWidget({
   if (visible.length === 0) {
     return (
       <div className="muted small">
-        Only subtasks are open here. Switch to All levels to see them.
+        Only subtasks are open here. Turn on Subtasks to see them.
       </div>
     );
   }

@@ -766,6 +766,8 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 
 .widget {
+  /* A named container, so a widget's inside can answer to its own width. */
+  container: widget / inline-size;
   background: transparent;
   border: none;
   border-bottom: 1px solid var(--realm-hairline);
@@ -899,10 +901,10 @@ button, input, textarea { font: inherit; color: inherit; }
 
 /* The Pool's own header, which replaces the generic widget title row. */
 .pool-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
   margin: -10px -12px 0; padding: 10px 12px;
 }
-.pool-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pool-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 .pool-title h2 {
   font-size: 13px; font-weight: 700; color: var(--text);
   letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -913,6 +915,21 @@ button, input, textarea { font: inherit; color: inherit; }
   color: var(--realm-accent-text);
 }
 .pool-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.pool-head-actions .ghost-button { white-space: nowrap; flex: none; }
+/* The composer answers to the widget's width, not the window's: a half or third
+   widget is narrow in a wide window. The toggle and collapse button keep the
+   first row; the input takes a row of its own, with Add beside it. Before this,
+   the actions row refused to shrink, so the title collapsed to nothing and its
+   count, which cannot shrink either, printed over the toggle. */
+@container widget (max-width: 30rem) {
+  .pool-head-actions { flex: 1 1 100%; flex-wrap: wrap; }
+  .pool-head-actions .ghost-button { order: 1; }
+  .pool-head-actions .collapse { order: 2; margin-left: auto; }
+  .pool-head-actions .task-form { order: 3; flex: 1 1 100%; min-width: 0; }
+  .pool-head-actions .task-form input { flex: 1 1 auto; width: auto; min-width: 0; }
+  .pool-head-actions .task-form .primary-button { flex: none; }
+  .pool-items { grid-template-columns: minmax(0, 1fr); }
+}
 
 .pool { display: flex; flex-direction: column; gap: 14px; }
 .pool-heading {
