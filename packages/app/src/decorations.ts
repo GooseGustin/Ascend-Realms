@@ -15,6 +15,7 @@ import {
   findHighlights,
   FootnoteLabelWidget,
   FootnoteRefWidget,
+  footnoteHover,
   listFootnotes,
 } from "./annotations";
 import { findImages, ImageWidget, imageResolver } from "./media";
@@ -271,6 +272,24 @@ class LinkWidget extends WidgetType {
   }
 }
 
+/** A horizontal rule, drawn in place of its `---` while the cursor is elsewhere. */
+export class RuleWidget extends WidgetType {
+  override eq(other: WidgetType): boolean {
+    return other instanceof RuleWidget;
+  }
+
+  override toDOM(): HTMLElement {
+    const rule = document.createElement("span");
+    rule.className = "cm-hr";
+    return rule;
+  }
+
+  // A click lets CodeMirror place the cursor on the rule, which reveals `---`.
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
 function markNodeSyntax(
   node: SyntaxNode,
   state: EditorState,
@@ -426,6 +445,12 @@ export function buildPreview(
         decorations.push(Decoration.mark({ class: "cm-code-info" }).range(node.from, node.to));
       }
       if (node.name === "Table") tables.push({ from: node.from, to: node.to });
+      // A `---` rule is drawn as a rule until the cursor comes to edit it.
+      // The parser, not a regex, decides what is one, so a setext heading's
+      // underline and a `---` in code are left alone.
+      if (node.name === "HorizontalRule" && !nearCursor(state, node.from, node.to, focused)) {
+        decorations.push(Decoration.replace({ widget: new RuleWidget() }).range(node.from, node.to));
+      }
       if (node.name === "InlineCode") {
         code.push({ from: node.from, to: node.to });
         decorations.push(Decoration.mark({ class: "cm-inline-code" }).range(node.from, node.to));
@@ -544,7 +569,7 @@ export function buildPreview(
     replaced.push({
       from: ref.from,
       to: ref.to,
-      decoration: Decoration.replace({ widget: new FootnoteRefWidget(note.number, note.text) }).range(
+      decoration: Decoration.replace({ widget: new FootnoteRefWidget(note.number, footnoteHover(ref.id, note.text)) }).range(
         ref.from,
         ref.to,
       ),

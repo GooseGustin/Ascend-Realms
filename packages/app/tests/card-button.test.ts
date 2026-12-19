@@ -4,12 +4,14 @@ import { EditorView, keymap } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { parseCardLine } from "@ascend/shared";
+import { findCards, parseCardLine } from "@ascend/shared";
 import {
   cardDraft,
   cardKey,
   cardModes,
   clozeEdit,
+  defaultCardMode,
+  nextCardNumber,
   openCardPopover,
   questionAnswerDefaults,
   questionAnswerEdit,
@@ -147,21 +149,25 @@ describe("review findings", () => {
     expect(clozeEdit(wholeMath.state, wholeMath.state.selection.main).ok).toBe(true);
   });
 
-  test("5: Q/A refuses a table row and a setext underline, and indents under an ordered item", () => {
+  test("5: Q/A refuses a table row and a heading, and a numbered item keeps its number", () => {
     const table = selecting("| a | b |\n| - | - |\n| x | y |", "x");
     expect(questionAnswerEdit(table.state, table.state.selection.main, "Q", "A", false).ok).toBe(false);
+    const heading = selecting("# Upper limb\nbody", "limb");
+    expect(questionAnswerEdit(heading.state, heading.state.selection.main, "Q", "A", false).ok).toBe(false);
     const setext = selecting("Title text\n---\nbody", "Title");
     expect(questionAnswerEdit(setext.state, setext.state.selection.main, "Q", "A", false).ok).toBe(false);
-    const ordered = selecting("1. Paris is the capital", "Paris");
+    const ordered = selecting("1. Paris is the capital\n2. next", "Paris");
     apply(ordered, questionAnswerEdit(ordered.state, ordered.state.selection.main, "Capital?", "Paris", false));
-    expect(ordered.state.doc.line(2).text).toBe("   Capital? :: Paris");
+    expect(ordered.state.doc.toString()).toBe(
+      "1. Paris[^c1] is the capital\n2. next\n\n---\n\n[^c1]: Capital? :: Paris",
+    );
   });
 
-  test("6: a question opening with Markdown structure says so", () => {
+  test("6: a question may open with Markdown structure, since it follows `[^cN]: `", () => {
     const view = selecting("text", "text");
-    const edit = questionAnswerEdit(view.state, view.state.selection.main, "# what", "text", false);
-    expect(edit.ok).toBe(false);
-    if (!edit.ok) expect(edit.error).toContain("start");
+    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "# what", "text", false));
+    expect(view.state.doc.line(5).text).toBe("[^c1]: # what :: text");
+    expect(parseCardLine(view.state.doc.line(5).text).cards[0]?.front).toBe("# what");
   });
 
   test("7: one undo after immediate typing keeps the Card edit apart", () => {
@@ -176,6 +182,9 @@ describe("review findings", () => {
 });
 
 describe("Q/A mode", () => {
+  /** The whole document as saved, with the editor's line breaks. */
+  const text = (view: EditorView) => view.state.doc.toString();
+
   test("the selection fills the answer; a selection ending in ? fills the question", () => {
     expect(questionAnswerDefaults("Paris")).toEqual({ question: "", answer: "Paris", focus: "question" });
     expect(questionAnswerDefaults("What is the capital\nof France?")).toEqual({
@@ -185,21 +194,121 @@ describe("Q/A mode", () => {
     });
   });
 
-  test("writes a new line below the selection's line, beside it in a list", () => {
-    const doc = "- France's capital is Paris\n- next";
-    const view = selecting(doc, "Paris");
-    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "Capital of France?", "Paris", false));
-    expect(view.state.doc.toString()).toBe(
-      "- France's capital is Paris\n- Capital of France? :: Paris\n- next",
-    );
-    expect(view.state.selection.main.head).toBe(doc.indexOf("\n- next") + "\n- Capital of France? :: Paris".length);
+  test("Q/A is the default whenever it is offered, with Cloze second", () => {
+    const view = editor("one\ntwo", 0, 7);
+    expect(cardModes(view.state, { from: 0, to: 3 })).toEqual(["qa", "cloze"]);
+    expect(cardModes(view.state, view.state.selection.main)).toEqual(["qa"]);
+    expect(defaultCardMode(["qa", "cloze"])).toBe("qa");
+    expect(defaultCardMode(["cloze"])).toBe("cloze");
   });
 
-  test("never copies a checkbox, so the Card is not also a Task", () => {
-    const view = selecting("- [ ] read about hund", "hund");
-    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "hund", "dog", true));
-    expect(view.state.doc.line(2).text).toBe("- hund ::: dog");
-    expect(parseCardLine("- hund ::: dog").cards.map((card) => card.side)).toEqual(["fwd", "rev"]);
+  test("a marker after the selection, and a rule plus the definition at the end", () => {
+    const doc = "France's capital is Paris. It is big.\nnext";
+    const view = selecting(doc, "Paris");
+    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "Capital of France?", "Paris", false));
+    expect(text(view)).toBe(
+      "France's capital is Paris[^c1]. It is big.\nnext\n\n---\n\n[^c1]: Capital of France? :: Paris",
+    );
+    // The cursor sits just after the marker.
+    expect(view.state.selection.main.head).toBe(doc.indexOf("Paris") + "Paris[^c1]".length);
+  });
+
+  test("a whole-line selection puts the marker at the end of the line, before a block id", () => {
+    const view = editor("- the heart pumps blood ^abc123\nlater", 0, "- the heart pumps blood ^abc123".length);
+    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "What pumps blood?", "the heart", true));
+    expect(text(view)).toBe(
+      "- the heart pumps blood[^c1] ^abc123\nlater\n\n---\n\n[^c1]: What pumps blood? ::: the heart",
+    );
+  });
+
+  test("appends to an existing footnotes area without a second rule, numbering past c-ids only", () => {
+    const doc = "alpha beta\ngamma[^1]\n\n---\n\n[^1]: a plain note\n[^c4]: old :: card\n  continued";
+    const view = selecting(doc, "alpha");
+    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "Q?", "alpha", false));
+    expect(text(view)).toBe(
+      "alpha[^c5] beta\ngamma[^1]\n\n---\n\n[^1]: a plain note\n[^c4]: old :: card\n  continued\n[^c5]: Q? :: alpha",
+    );
+    expect(nextCardNumber("x[^1] [^c2] [^c9]")).toBe(10);
+    expect(nextCardNumber("[^1]: numeric only")).toBe(1);
+  });
+
+  test("an existing numeric footnotes area with no rule is joined, not given a rule", () => {
+    const doc = "word[^1]\n\n[^1]: note\n";
+    const view = selecting(doc, "word");
+    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "Q?", "word", false));
+    expect(text(view)).toBe("word[^c1][^1]\n\n[^1]: note\n[^c1]: Q? :: word\n");
+  });
+
+  test("keeps a missing final newline missing, and a present one present", () => {
+    const bare = selecting("one two", "two");
+    apply(bare, questionAnswerEdit(bare.state, bare.state.selection.main, "Q?", "two", false));
+    expect(text(bare)).toBe("one two[^c1]\n\n---\n\n[^c1]: Q? :: two");
+    const newline = selecting("one two\n", "two");
+    apply(newline, questionAnswerEdit(newline.state, newline.state.selection.main, "Q?", "two", false));
+    expect(text(newline)).toBe("one two[^c1]\n\n---\n\n[^c1]: Q? :: two\n");
+    const blanks = selecting("one two\n\n\n", "one");
+    apply(blanks, questionAnswerEdit(blanks.state, blanks.state.selection.main, "Q?", "one", false));
+    expect(text(blanks)).toBe("one[^c1] two\n\n---\n\n[^c1]: Q? :: one\n\n\n");
+  });
+
+  test("keeps CRLF line endings and the byte-order mark", () => {
+    const doc = "\uFEFF# Title\r\nthe heart pumps\r\n";
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        selection: EditorSelection.single(doc.indexOf("heart"), doc.indexOf("heart") + 5),
+        extensions: [markdown({ base: markdownLanguage }), EditorState.lineSeparator.of("\r\n")],
+      }),
+      parent: document.body,
+    });
+    views.push(view);
+    ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "What pumps?", "heart", false));
+    const saved = view.state.doc.sliceString(0, undefined, view.state.lineBreak);
+    expect(saved).toBe(
+      "\uFEFF# Title\r\nthe heart[^c1] pumps\r\n\r\n---\r\n\r\n[^c1]: What pumps? :: heart\r\n",
+    );
+  });
+
+  test("is one transaction and one undo step", () => {
+    const doc = "line one\nline two";
+    const view = selecting(doc, "one");
+    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "Which?", "one", false));
+    expect(view.state.doc.toString()).not.toBe(doc);
+    undo(view);
+    expect(view.state.doc.toString()).toBe(doc);
+  });
+
+  test("the result is a Card the shared grammar reads, with the marker as its passage", () => {
+    const view = selecting("# Heart\nthe heart pumps", "heart pumps");
+    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "What does it do?", "pumps", true));
+    const lines = text(view).split("\n");
+    const found = findCards(lines);
+    expect(found.map((card) => [card.side, card.refLine, card.headings])).toEqual([
+      ["fwd", 2, ["Heart"]],
+      ["rev", 2, ["Heart"]],
+    ]);
+  });
+
+  test("the marker is refused inside code, math, a link, a table, a heading or a footnote", () => {
+    const attempt = (doc: string, word: string) => {
+      const view = selecting(doc, word);
+      return questionAnswerEdit(view.state, view.state.selection.main, "Q?", "A", false).ok;
+    };
+    // Selecting part of a code span or math puts the marker inside it.
+    expect(attempt("use `std::vector` here", "std")).toBe(false);
+    expect(attempt("```\ncode line\n```", "code")).toBe(false);
+    expect(attempt("see $x^2 + y$ here", "x^2")).toBe(false);
+    expect(attempt("see [the docs](https://example.com) now", "[the docs](https://example.com)")).toBe(true);
+    expect(attempt("see [the docs](https://example.com) now", "the")).toBe(false);
+    expect(attempt("go [[Some note]] now", "Some")).toBe(false);
+    expect(attempt("| a | b |\n| - | - |\n| x | y |", "x")).toBe(false);
+    expect(attempt("## Heading text", "Heading")).toBe(false);
+    expect(attempt("body\n\n[^1]: a note", "note")).toBe(false);
+    expect(attempt("a {{c1::cloze}} here", "clo")).toBe(false);
+    // Beside the span, not inside it, is fine.
+    expect(attempt("see $x^2$ here", "$x^2$")).toBe(true);
+    expect(attempt("use `code` here", "use")).toBe(true);
   });
 
   test("a multi-line selection offers Q/A only, and its answer is one line", () => {
@@ -209,16 +318,9 @@ describe("Q/A mode", () => {
     expect(cardModes(view.state, range)).toEqual(["qa"]);
     expect(clozeEdit(view.state, range).ok).toBe(false);
     apply(view, questionAnswerEdit(view.state, range, "Which parts?", "first part\nsecond part", false));
-    expect(view.state.doc.toString()).toBe("first part\nsecond part\nWhich parts? :: first part second part\nafter");
-    expect(cardModes(view.state, { from: 0, to: 5 })).toEqual(["cloze", "qa"]);
-  });
-
-  test("undo removes the new line exactly", () => {
-    const doc = "line one\nline two";
-    const view = selecting(doc, "one");
-    apply(view, questionAnswerEdit(view.state, view.state.selection.main, "Which?", "one", false));
-    undo(view);
-    expect(view.state.doc.toString()).toBe(doc);
+    expect(text(view)).toBe(
+      "first part\nsecond part[^c1]\nafter\n\n---\n\n[^c1]: Which parts? :: first part second part",
+    );
   });
 
   test("refuses an empty side and a side holding Card syntax of its own", () => {
@@ -236,7 +338,7 @@ describe("the Card popover and shortcut", () => {
     view.contentDOM.dispatchEvent(
       new KeyboardEvent("keydown", { key: "c", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }),
     );
-    expect(view.state.field(cardDraft)).toEqual({ from: 4, to: 12, modes: ["cloze", "qa"] });
+    expect(view.state.field(cardDraft)).toEqual({ from: 4, to: 12, modes: ["qa", "cloze"] });
     expect(document.querySelector(".cm-card-popover")).not.toBeNull();
     expect(document.querySelector(".cm-selection-tools")).toBeNull();
     expect(SHORTCUTS.some((row) => row.keys === "Mod+Alt+C")).toBe(true);
@@ -253,7 +355,10 @@ describe("the Card popover and shortcut", () => {
     openCardPopover(view);
     const popover = document.querySelector<HTMLElement>(".cm-card-popover");
     const hint = popover?.querySelector<HTMLInputElement>('input[name="hint"]');
-    if (!popover || !hint) throw new Error("no popover");
+    const cloze = popover?.querySelector<HTMLButtonElement>('button[data-mode="cloze"]');
+    if (!popover || !hint || !cloze) throw new Error("no popover");
+    // Q/A is the default, so Cloze is chosen on purpose.
+    cloze.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
     hint.value = "nerve";
     hint.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     expect(view.state.doc.toString()).toBe("The {{c1::axillary::nerve}} nerve");
@@ -273,10 +378,12 @@ describe("the Card popover and shortcut", () => {
     expect(other.state.doc.toString()).toBe("Paris is the capital");
   });
 
-  test("Q/A mode prefills the answer and Enter writes the line below", () => {
+  test("the popover opens in Q/A mode, prefills the answer, and Enter writes marker and definition", () => {
     const view = selecting("France's capital is Paris", "Paris");
     openCardPopover(view);
     const popover = document.querySelector<HTMLElement>(".cm-card-popover");
+    expect(popover?.querySelector('button[data-mode="qa"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(popover?.querySelector('button[data-mode="cloze"]')?.getAttribute("aria-pressed")).toBe("false");
     const qa = popover?.querySelector<HTMLButtonElement>('button[data-mode="qa"]');
     const question = popover?.querySelector<HTMLInputElement>('input[name="question"]');
     const answer = popover?.querySelector<HTMLInputElement>('input[name="answer"]');
@@ -287,7 +394,9 @@ describe("the Card popover and shortcut", () => {
     question.value = "Capital of France?";
     reversed.checked = true;
     question.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    expect(view.state.doc.toString()).toBe("France's capital is Paris\nCapital of France? ::: Paris");
+    expect(view.state.doc.toString()).toBe(
+      "France's capital is Paris[^c1]\n\n---\n\n[^c1]: Capital of France? ::: Paris",
+    );
   });
 
   test("a multi-line selection's popover has no Cloze button", () => {
