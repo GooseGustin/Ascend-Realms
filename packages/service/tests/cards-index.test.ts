@@ -53,6 +53,7 @@ describe("indexing Cards", () => {
       {
         path: "Studying/Anatomy/Upper limb.md",
         line: 6,
+        text: "- Axillary nerve root :: C5-C6 ^a1b2c3",
         blockId: "a1b2c3",
         side: "fwd",
         front: "Axillary nerve root",
@@ -62,6 +63,7 @@ describe("indexing Cards", () => {
       {
         path: "Studying/Anatomy/Upper limb.md",
         line: 7,
+        text: "hand ::: Hand",
         blockId: undefined,
         side: "fwd",
         front: "hand",
@@ -71,6 +73,7 @@ describe("indexing Cards", () => {
       {
         path: "Studying/Anatomy/Upper limb.md",
         line: 7,
+        text: "hand ::: Hand",
         blockId: undefined,
         side: "rev",
         front: "Hand",
@@ -80,6 +83,7 @@ describe("indexing Cards", () => {
       {
         path: "Studying/Anatomy/Upper limb.md",
         line: 8,
+        text: "The {{c1::radial}} nerve and the {{c2::ulnar::U}} nerve",
         blockId: undefined,
         side: "c1",
         front: "The [...] nerve and the ulnar nerve",
@@ -89,6 +93,7 @@ describe("indexing Cards", () => {
       {
         path: "Studying/Anatomy/Upper limb.md",
         line: 8,
+        text: "The {{c1::radial}} nerve and the {{c2::ulnar::U}} nerve",
         blockId: undefined,
         side: "c2",
         front: "The radial nerve and the [U] nerve",

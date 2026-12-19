@@ -13,6 +13,7 @@ import {
   parseTaskLine,
   type ParsedTaskLine,
 } from "./vault.js";
+import { isReviewLogPath, parseReviewLog, REVIEW_LOG_FOLDER } from "./review-log.js";
 
 /**
  * The indexer is the middle term in the pattern CLAUDE.md states: the note is
@@ -51,9 +52,13 @@ export function slugify(value: string): string {
   );
 }
 
-/** Daily Notes and Session notes never contribute to the Task Pool. */
+/**
+ * Session notes and Review Log notes never contribute to the Task Pool: both
+ * are logs the Service appends to, and a line in them records work rather
+ * than asking for it.
+ */
 export function isExcludedFromPool(notePath: string): boolean {
-  return notePath.startsWith("Core/Sessions/");
+  return notePath.startsWith("Core/Sessions/") || isReviewLogPath(notePath);
 }
 
 export function isDailyCopy(notePath: string): boolean {
@@ -98,6 +103,7 @@ function hashContent(content: string): string {
 function deleteNoteRows(database: Database, notePath: string): void {
   database.run("DELETE FROM tasks WHERE note_path = ?", [notePath]);
   database.run("DELETE FROM cards WHERE note_path = ?", [notePath]);
+  database.run("DELETE FROM review_log WHERE log_path = ?", [notePath]);
   database.run("DELETE FROM blocks WHERE note_path = ?", [notePath]);
   database.run("DELETE FROM backlinks WHERE source_path = ?", [notePath]);
   database.run("DELETE FROM notes_fts WHERE path = ?", [notePath]);
@@ -224,6 +230,21 @@ function indexCards(
       ],
     );
   }
+}
+
+/**
+ * The entries of one Review Log note (ADR-0034), so scheduling can replay the
+ * log from the index without reading a file. Every other note is skipped.
+ */
+function indexReviewLog(database: Database, notePath: string, content: string): void {
+  if (!isReviewLogPath(notePath)) return;
+  parseReviewLog(notePath, content).forEach((entry, seq) => {
+    database.run(
+      `INSERT INTO review_log (log_path, seq, at, grade, side, note_path, block_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [notePath, seq, entry.at, entry.grade, entry.side, entry.notePath, entry.blockId],
+    );
+  });
 }
 
 function indexBacklinks(
@@ -394,6 +415,7 @@ function writeNoteRows(
   ]);
   indexBlocks(database, note.path, note.content);
   if (cardsEnabled(frontmatter)) indexCards(database, note.path, note.content, realmIds);
+  indexReviewLog(database, note.path, note.content);
   indexBacklinks(database, note.path, note.content, byBasename);
   return enabled ? indexTaskLines(database, note.path, note.content) : 0;
 }
@@ -500,6 +522,11 @@ export async function rebuildIndex(database: Database, vault: string): Promise<I
   const realmCount = database.transaction(() => {
     database.run("DELETE FROM tasks");
     database.run("DELETE FROM cards");
+    database.run("DELETE FROM review_log");
+    // A rebuild is also the moment the schedule is replayed from the Review
+    // Log, so the cache reset proves what a fresh machine would compute.
+    database.run("DELETE FROM card_schedule");
+    database.run("DELETE FROM card_replay");
     database.run("DELETE FROM blocks");
     database.run("DELETE FROM backlinks");
     database.run("DELETE FROM notes_fts");
@@ -866,10 +893,19 @@ export function searchIndexedNotes(database: Database, query: string, limit = 50
   }));
 }
 
+/**
+ * The notes that link to `notePath`. Review Log notes are left out: every
+ * review links to its Card's note, and a note studied daily would otherwise
+ * list one backlink per day of study (ADR-0034).
+ */
 export function queryBacklinks(database: Database, notePath: string): string[] {
   const rows = database
-    .query("SELECT DISTINCT source_path FROM backlinks WHERE target_path = ? ORDER BY source_path")
-    .all(notePath) as { source_path: string }[];
+    .query(
+      `SELECT DISTINCT source_path FROM backlinks
+        WHERE target_path = ?1 AND substr(source_path, 1, length(?2)) <> ?2
+        ORDER BY source_path`,
+    )
+    .all(notePath, REVIEW_LOG_FOLDER) as { source_path: string }[];
   return rows.map((row) => row.source_path);
 }
 
@@ -887,7 +923,7 @@ export interface Backlink {
  * Backlinks with their block context — what `DESIGN.md`'s Backlinks widget
  * needs. A link that addressed a block says which, and carries that block's
  * text: "three notes link here" is far less useful than seeing the line each
- * one was pointing at.
+ * one was pointing at. Review Log notes are left out, as in queryBacklinks.
  */
 export function queryBacklinkDetail(database: Database, notePath: string): Backlink[] {
   const rows = database
@@ -898,10 +934,10 @@ export function queryBacklinkDetail(database: Database, notePath: string): Backl
          FROM backlinks b
          LEFT JOIN notes n ON n.path = b.source_path
          LEFT JOIN blocks k ON k.note_path = b.target_path AND k.block_id = b.target_id
-        WHERE b.target_path = ?
+        WHERE b.target_path = ?1 AND substr(b.source_path, 1, length(?2)) <> ?2
         ORDER BY b.source_path, b.target_id`,
     )
-    .all(notePath) as {
+    .all(notePath, REVIEW_LOG_FOLDER) as {
     path: string;
     block_id: string | null;
     raw: string;
@@ -942,7 +978,7 @@ export function queryCards(database: Database, query: CardQuery): IndexedCard[] 
   const source = query.source ?? realmPrefix;
   const rows = database
     .query(
-      `SELECT note_path, line_no, side, block_id, front, back, headings_json
+      `SELECT note_path, line_no, side, block_id, line_text, front, back, headings_json
          FROM cards
         WHERE substr(note_path, 1, length(?1)) = ?1
           AND (CASE WHEN ?3 THEN substr(note_path, 1, length(?2)) = ?2 ELSE note_path = ?2 END)
@@ -953,6 +989,7 @@ export function queryCards(database: Database, query: CardQuery): IndexedCard[] 
     line_no: number;
     side: IndexedCard["side"];
     block_id: string | null;
+    line_text: string;
     front: string;
     back: string;
     headings_json: string;
@@ -960,6 +997,7 @@ export function queryCards(database: Database, query: CardQuery): IndexedCard[] 
   return rows.map((row) => ({
     path: row.note_path,
     line: row.line_no,
+    text: row.line_text,
     blockId: row.block_id ?? undefined,
     side: row.side,
     front: row.front,

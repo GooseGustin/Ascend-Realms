@@ -73,9 +73,81 @@ export interface IndexedCard extends CardFace {
   path: string;
   /** 1-based line number in that note. */
   line: number;
+  /**
+   * The line as written. A Card without a block id is identified by it, so a
+   * review of such a Card sends it back (`CardReviewRequest.text`).
+   */
+  text: string;
   blockId: string | undefined;
   /** The headings above the Card, outermost first. */
   headings: string[];
+}
+
+/** How well a Card was recalled, as the Review Log records it (ADR-0034). */
+export type CardGrade = "again" | "hard" | "good" | "easy";
+
+/** Every grade, worst first: the order FSRS numbers them 1 to 4. */
+export const CARD_GRADES: readonly CardGrade[] = ["again", "hard", "good", "easy"];
+
+/**
+ * Where a Card is in its schedule. `new` has never been reviewed; `learning`
+ * is in its (re)learning steps, minutes apart; `review` is spaced by days.
+ */
+export type CardState = "new" | "learning" | "review";
+
+/**
+ * One Card as `GET /api/cards` and `GET /api/cards/queue` return it: the
+ * indexed Card plus its line text and its FSRS schedule. The schedule is
+ * rebuilt from the Review Log, so none of it is stored anywhere but the vault.
+ */
+export interface ScheduledCard extends IndexedCard {
+  state: CardState;
+  /** When the Card is next due, as an ISO timestamp; undefined for a new Card. */
+  due: string | undefined;
+  /** The interval each grade would give if the Card were reviewed now, in minutes. */
+  intervals: Record<CardGrade, number>;
+}
+
+/** Today's review queue for a Realm, from `GET /api/cards/queue`. */
+export interface CardQueue {
+  /**
+   * Learning Cards already due, then due review Cards, then new Cards, each
+   * group interleaved across notes; learning Cards due later today come last.
+   */
+  cards: ScheduledCard[];
+  /** How many more new Cards the Realm may introduce today, after this queue's. */
+  newRemaining: number;
+}
+
+/** The body of `POST /api/cards/review`. */
+export interface CardReviewRequest {
+  /** Vault-relative path of the note holding the Card. */
+  path: string;
+  side: CardSide;
+  grade: CardGrade;
+  /** The Card's block id, when it has one. Identifies the Card on its own. */
+  blockId?: string | undefined;
+  /** The line as the client last saw it; required when there is no block id. */
+  text?: string | undefined;
+  /** Where the client last saw the line, to choose between identical lines. */
+  line?: number | undefined;
+}
+
+/** What `POST /api/cards/review` answers. */
+export interface CardReviewResult {
+  path: string;
+  side: CardSide;
+  grade: CardGrade;
+  /** The Card's block id, written by this review when the line had none. */
+  blockId: string;
+  /** Whether this review wrote the block id into the note. */
+  stamped: boolean;
+  /** The Review Log note the entry was appended to. */
+  logPath: string;
+  /** The review's time as logged, to the minute, as an ISO timestamp. */
+  reviewedAt: string;
+  /** The Card with its new schedule. */
+  card: ScheduledCard | undefined;
 }
 
 /** The two-way separator. The one-way separator is its first two characters. */

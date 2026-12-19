@@ -593,8 +593,10 @@ export interface CreateTaskOptions {
 
 /**
  * Generate a unique block ID (^ + 6 base36 chars) that isn't already taken.
+ * Tasks use it on commit and Cards on their first review, so both stamp ids
+ * of the one grammar `BLOCK_ID_PATTERN` reads.
  */
-async function generateUniqueBlockId(isTaken?: (id: string) => boolean): Promise<string> {
+export async function generateUniqueBlockId(isTaken?: (id: string) => boolean): Promise<string> {
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const blockId = randomUUID().replace(/-/g, "").slice(0, 6).toLowerCase();
     if (!isTaken || !isTaken(blockId)) {
