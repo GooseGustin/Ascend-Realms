@@ -77,18 +77,21 @@ async function cards(route: string): Promise<IndexedCard[]> {
 }
 
 test("returns every Card in the Realm with its place, identity, faces and headings", async () => {
-  expect(await cards("/api/cards?realm=Studying")).toEqual([
+  // Each Card also carries its schedule, which reviews.test.ts covers.
+  const listed = (await cards("/api/cards?realm=Studying")) as Array<IndexedCard & Record<string, unknown>>;
+  expect(listed.map(({ state: _state, due: _due, intervals: _intervals, ...card }) => card)).toEqual([
     {
       path: "Studying/Anatomy/Upper limb.md",
       line: 2,
+      text: "The {{c1::axillary}} nerve ^a1b2c3",
       blockId: "a1b2c3",
       side: "c1",
       front: "The [...] nerve",
       back: "The axillary nerve",
       headings: ["Upper limb"],
     },
-    { path: "Studying/Physiology.md", line: 1, blockId: undefined, side: "fwd", front: "heart", back: "pump", headings: [] },
-    { path: "Studying/Physiology.md", line: 1, blockId: undefined, side: "rev", front: "pump", back: "heart", headings: [] },
+    { path: "Studying/Physiology.md", line: 1, text: "heart ::: pump", blockId: undefined, side: "fwd", front: "heart", back: "pump", headings: [] },
+    { path: "Studying/Physiology.md", line: 1, text: "heart ::: pump", blockId: undefined, side: "rev", front: "pump", back: "heart", headings: [] },
   ]);
 });
 
