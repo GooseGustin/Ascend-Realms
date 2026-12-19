@@ -480,3 +480,52 @@ describe("refusals", () => {
     expect(changes).toEqual([]);
   });
 });
+
+describe("footnote-definition Cards", () => {
+  const FOOT = [
+    "# Anatomy",
+    "## Heart",
+    "The heart pumps blood.[^c1] It has four chambers.[^2]",
+    "",
+    "---",
+    "",
+    "[^2]: an ordinary footnote",
+    "[^c1]: What pumps blood? ::: The heart",
+    "",
+  ].join("\n");
+
+  test("the index finds them with refLine, and ignores the plain footnote", async () => {
+    await write(NOTE, FOOT);
+    await scanVault(database, vault);
+    const list = await cards();
+    expect(list.map((card) => [card.side, card.line, card.refLine, card.headings])).toEqual([
+      ["fwd", 8, 3, ["Anatomy", "Heart"]],
+      ["rev", 8, 3, ["Anatomy", "Heart"]],
+    ]);
+  });
+
+  test("a first review stamps the definition line, and the id survives a footnote renumber", async () => {
+    await write(NOTE, FOOT);
+    await scanVault(database, vault);
+    const first = await review({
+      path: NOTE,
+      side: "fwd",
+      text: "[^c1]: What pumps blood? ::: The heart",
+      line: 8,
+      grade: "good",
+    });
+    expect(first.stamped).toBe(true);
+    expect(await read(NOTE)).toBe(FOOT.replace("The heart\n", `The heart ^${first.blockId}\n`));
+
+    // The user renumbers the footnotes in Obsidian: c1 becomes c3 everywhere.
+    const renumbered = (await read(NOTE)).replaceAll("[^c1]", "[^c3]");
+    await write(NOTE, renumbered);
+    await scanVault(database, vault);
+    const list = await cards();
+    expect(list.map((card) => [card.side, card.blockId, card.state === "new"])).toEqual([
+      ["fwd", first.blockId, false],
+      ["rev", first.blockId, true],
+    ]);
+    expect(list[0]?.refLine).toBe(3);
+  });
+});

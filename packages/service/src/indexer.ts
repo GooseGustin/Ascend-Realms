@@ -216,8 +216,8 @@ function indexCards(
   const startIndex = bounds ? bounds.closing + 1 : 0;
   for (const card of findCards(content.split(/\r?\n/), startIndex)) {
     database.run(
-      `INSERT OR REPLACE INTO cards (note_path, line_no, side, block_id, line_text, front, back, headings_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO cards (note_path, line_no, side, block_id, line_text, front, back, headings_json, ref_line)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         notePath,
         card.line,
@@ -227,6 +227,7 @@ function indexCards(
         card.front,
         card.back,
         JSON.stringify(card.headings),
+        card.refLine ?? null,
       ],
     );
   }
@@ -978,7 +979,7 @@ export function queryCards(database: Database, query: CardQuery): IndexedCard[] 
   const source = query.source ?? realmPrefix;
   const rows = database
     .query(
-      `SELECT note_path, line_no, side, block_id, line_text, front, back, headings_json
+      `SELECT note_path, line_no, side, block_id, line_text, front, back, headings_json, ref_line
          FROM cards
         WHERE substr(note_path, 1, length(?1)) = ?1
           AND (CASE WHEN ?3 THEN substr(note_path, 1, length(?2)) = ?2 ELSE note_path = ?2 END)
@@ -993,6 +994,7 @@ export function queryCards(database: Database, query: CardQuery): IndexedCard[] 
     front: string;
     back: string;
     headings_json: string;
+    ref_line: number | null;
   }[];
   return rows.map((row) => ({
     path: row.note_path,
@@ -1002,6 +1004,7 @@ export function queryCards(database: Database, query: CardQuery): IndexedCard[] 
     side: row.side,
     front: row.front,
     back: row.back,
+    ...(row.ref_line === null ? {} : { refLine: row.ref_line }),
     headings: JSON.parse(row.headings_json) as string[],
   }));
 }
