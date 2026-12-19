@@ -25,10 +25,14 @@ import { findMath } from "./math";
  * The Card button: select text, press Card (or Mod+Alt+C), and the selection
  * becomes a Card (ADR-0034, issue #79).
  *
- * A small popover opens below the selection with two modes. Cloze wraps the
- * selection in `{{cN::…}}` in its own line, numbered one past the highest
- * cloze already there. Q/A writes a new `question :: answer` line below the
- * selection's line, `:::` when it should be asked both ways.
+ * A small popover opens below the selection with two modes, Q/A first. Q/A is
+ * the default whenever it is offered. Cloze wraps the selection in
+ * `{{cN::…}}` in its own line, numbered one past the highest cloze already
+ * there, and is offered only for a selection within one line. Q/A puts a
+ * `[^cN]` marker just after the selection and appends the Card to the note's
+ * footnotes area as `[^cN]: question :: answer` (`:::` when it should be asked
+ * both ways), under a `---` rule the first time (ADR-0034, amendment: Q/A
+ * Cards live in the footnotes area).
  *
  * Every line this writes is checked with the shared grammar's `parseCardLine`
  * before it is written, so the button can never make a line the indexer would
@@ -36,7 +40,9 @@ import { findMath } from "./math";
  * itself. No block id is written: the first Review adds it (ADR-0034).
  *
  * The edit is one ordinary editor transaction, so Ctrl+Z takes it back in one
- * step and the note saves as it would after any typing.
+ * step and the note saves as it would after any typing. The edit inserts text
+ * only at the marker and just after the last non-blank line, so a note's line
+ * endings, byte-order mark and final-newline state are never touched.
  */
 
 /** The two kinds of Card the popover makes. */
@@ -59,24 +65,14 @@ export interface TextRange {
   to: number;
 }
 
-/**
- * What a new Q/A line repeats from the selection's line so it sits beside it:
- * indentation and quote markers (group 1), then a bullet (group 2) or a number
- * (group 3). A bullet is copied; a number becomes spaces to the item's content
- * column, so the line continues the numbered item instead of needing a
- * renumber. Never a checkbox, which would make the Card a Task too.
- */
-const SIBLING_PREFIX = /^([ \t]*(?:>[ \t]?)*)(?:([-*+][ \t]+)(?=\S)|(\d{1,9}[.)][ \t]+)(?=\S))?/;
-
-/**
- * A question that opens with Markdown structure: a heading, a quote, or a list
- * marker. Written at the start of a line, Markdown would read it as that
- * structure and the Card grammar would strip or refuse it.
- */
-const STRUCTURE_START = /^(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
-
-/** A checkbox, which after a copied bullet would make the new line a Task. */
-const CHECKBOX_START = /^\[.\](?:[ \t]|$)/;
+/** A footnote definition's opening `[^id]:`. */
+const FOOTNOTE_DEFINITION = /^\[\^[^\]\s]+\]:/;
+/** A line indented under a footnote definition, which continues it. */
+const CONTINUATION = /^(?: {2,}|\t)\S/;
+/** A `[^cN]` Card marker or definition label, anywhere in a note. */
+const CARD_MARKER = /\[\^c(\d+)\]/g;
+/** Any `[^id]` footnote marker. */
+const ANY_MARKER = /\[\^[^\]\s]+\]/g;
 
 /** The syntax-tree nodes at `pos` and above it, innermost first. */
 function nodeNamesAt(state: EditorState, pos: number): string[] {
@@ -123,10 +119,54 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-/** The modes a selection can be made into: Q/A only when it spans lines. */
+/**
+ * The modes a selection can be made into: Q/A always, then Cloze when the
+ * selection is within one line. Q/A comes first because it is the default.
+ */
 export function cardModes(state: EditorState, range: TextRange): CardMode[] {
   const first = state.doc.lineAt(range.from).number;
-  return first === lastLineOf(state, range).number ? ["cloze", "qa"] : ["qa"];
+  return first === lastLineOf(state, range).number ? ["qa", "cloze"] : ["qa"];
+}
+
+/** The mode the popover opens in: Q/A whenever it is offered, else the first mode. */
+export function defaultCardMode(modes: readonly CardMode[]): CardMode {
+  return modes.includes("qa") ? "qa" : (modes[0] ?? "qa");
+}
+
+/** The number a new Card marker takes: one past the highest `[^cN]` anywhere in the note. */
+export function nextCardNumber(text: string): number {
+  let highest = 0;
+  for (const match of text.matchAll(CARD_MARKER)) highest = Math.max(highest, Number(match[1]));
+  return highest + 1;
+}
+
+/**
+ * Where the next footnote definition goes: the end of the last non-blank line,
+ * and whether that line closes a footnotes area (a definition, or lines
+ * indented under one) so the new definition joins it instead of opening one.
+ */
+function footnotesTail(state: EditorState): { at: number; inArea: boolean } | undefined {
+  let number = state.doc.lines;
+  while (number >= 1 && state.doc.line(number).text.trim() === "") number -= 1;
+  if (number < 1) return undefined;
+  const last = state.doc.line(number);
+  let top = number;
+  while (top > 1 && CONTINUATION.test(state.doc.line(top).text)) top -= 1;
+  return { at: last.to, inArea: FOOTNOTE_DEFINITION.test(state.doc.line(top).text) };
+}
+
+/** Whether `pos` falls strictly inside a syntax node with one of these names. */
+function insideNode(state: EditorState, pos: number, names: readonly string[]): boolean {
+  const tree = ensureSyntaxTree(state, state.doc.length, 50) ?? syntaxTree(state);
+  let found = false;
+  tree.iterate({
+    from: pos,
+    to: pos,
+    enter: (node) => {
+      if (names.includes(node.name) && node.from < pos && pos < node.to) found = true;
+    },
+  });
+  return found;
 }
 
 /**
@@ -258,8 +298,15 @@ function cutMarkup(
 }
 
 /**
- * Writes `question :: answer`, or `question ::: answer` when `reversed`, as a
- * new line below the selection's last line, beside it in any list or quote.
+ * Makes a Q/A Card as a footnote definition. A `[^cN]` marker goes right after
+ * the selection (at the end of the line's text when the selection reaches it,
+ * before any block id), and `[^cN]: question :: answer`, or `:::` when
+ * `reversed`, is appended to the footnotes area at the end of the note. With no
+ * such area, a `---` rule opens one, a blank line either side. Both changes
+ * are one transaction.
+ *
+ * The marker is refused where it would break markup: in code, math, a link, a
+ * table, a heading, a cloze, another footnote marker, or a footnote definition.
  */
 export function questionAnswerEdit(
   state: EditorState,
@@ -271,57 +318,87 @@ export function questionAnswerEdit(
   const front = oneLine(question);
   const back = oneLine(answer);
   if (!front || !back) return { ok: false, error: "Write both a question and an answer." };
+
   const line = lastLineOf(state, range);
-  if (codeRanges(state).some((span) => span.block && span.from <= line.from && line.from < span.to)) {
+  const code = codeRanges(state);
+  if (code.some((span) => span.block && span.from <= line.from && line.from < span.to)) {
     return { ok: false, error: "Code is never a Card." };
   }
   if (isTableRow(state, line)) {
     return { ok: false, error: "A Card cannot go inside a table. Select text outside it." };
   }
+  const names = nodeNamesAt(state, line.from);
+  if (
+    /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line.text) ||
+    names.some((name) => name.startsWith("ATXHeading") || name.startsWith("SetextHeading"))
+  ) {
+    return {
+      ok: false,
+      error: "A Card marker cannot go in a heading: it would show in the outline. Select text under it.",
+    };
+  }
+  if (FOOTNOTE_DEFINITION.test(line.text)) {
+    return { ok: false, error: "Select text in the note itself, not in a footnote." };
+  }
 
-  const sibling = SIBLING_PREFIX.exec(line.text);
-  const bullet = sibling?.[2];
-  const number = sibling?.[3];
-  const prefix = (sibling?.[1] ?? "") + (bullet ?? (number ? " ".repeat(number.length) : ""));
-  if (STRUCTURE_START.test(front) || (bullet && CHECKBOX_START.test(front))) {
-    return {
-      ok: false,
-      error:
-        "The question cannot start with `#`, `>`, a list marker or a checkbox: Markdown would read it as a heading, quote, list or Task.",
-    };
+  // The marker goes after the selection, but never into the line's trailing
+  // block id, which must stay the last thing on the line.
+  const blockId = BLOCK_ID_PATTERN.exec(line.text);
+  const textFrom = line.from + (LINE_PREFIX.exec(line.text)?.[0].length ?? 0);
+  let textTo = blockId ? line.from + blockId.index : line.to;
+  while (textTo > textFrom && /\s/.test(state.sliceDoc(textTo - 1, textTo))) textTo -= 1;
+  let selectedTo = Math.min(range.to, line.to);
+  while (selectedTo > range.from && /\s/.test(state.sliceDoc(selectedTo - 1, selectedTo))) selectedTo -= 1;
+  const at = Math.max(textFrom, selectedTo >= textTo ? textTo : selectedTo);
+
+  const here = at - line.from;
+  const refuse = (error: string): CardEdit => ({ ok: false, error });
+  if (code.some((span) => span.from < at && at < span.to)) return refuse("Code is never a Card.");
+  if (findMath(state.doc.toString(), code).some((span) => span.from < at && at < span.to)) {
+    return refuse("A Card marker cannot go inside math. Select the whole of it, or text beside it.");
   }
+  if (
+    findWikilinks(line.text).some((span) => span.from < here && here < span.to) ||
+    insideNode(state, at, ["Link", "Image", "URL", "Autolink"])
+  ) {
+    return refuse("A Card marker cannot go inside a link. Select the whole of it, or text beside it.");
+  }
+  if (
+    findClozeSpans(line.text).some((span) => span.from < here && here < span.to) ||
+    [...line.text.matchAll(ANY_MARKER)].some((m) => m.index < here && here < m.index + m[0].length)
+  ) {
+    return refuse("The selection ends inside a cloze or a footnote marker. Select a little more or less.");
+  }
+
+  const tail = footnotesTail(state);
+  if (!tail) return refuse("The note is empty.");
+  const id = `c${nextCardNumber(state.doc.toString())}`;
   const separator = reversed ? REVERSIBLE_SEPARATOR : SEPARATOR;
-  const written = `${prefix}${front} ${separator} ${back}`;
-  const cards = parseCardLine(written).cards;
+  const definition = `[^${id}]: ${front} ${separator} ${back}`;
+  const parsed = parseCardLine(definition);
   const intended =
-    cards.length === (reversed ? 2 : 1) &&
-    cards[0]?.side === "fwd" &&
-    cards[0].front === front &&
-    cards[0].back === back;
+    parsed.footnoteId === id &&
+    parsed.cards.length === (reversed ? 2 : 1) &&
+    parsed.cards[0]?.side === "fwd" &&
+    parsed.cards[0].front === front &&
+    parsed.cards[0].back === back;
   if (!intended) {
-    return {
-      ok: false,
-      error: "The question or answer holds Card syntax of its own: a spaced `::` or a cloze.",
-    };
+    return refuse("The question or answer holds Card syntax of its own: a spaced `::` or a cloze.");
   }
-  const insert = `\n${written}`;
-  const changes = { from: line.to, insert };
-  // A line placed above a `---` or `===` underline joins the setext heading it
-  // makes, and a heading is never a Card. The result is parsed to be sure,
-  // since whether the underline counts depends on the list or quote around it.
-  const after = state.update({ changes }).state;
-  if (nodeNamesAt(after, line.to + 1 + prefix.length).some((name) => name.startsWith("SetextHeading"))) {
-    return {
-      ok: false,
-      error:
-        "The next line underlines this one as a heading, so a Card here would join the heading. Add a blank line after this line first.",
-    };
-  }
+
+  const marker = `[^${id}]`;
+  // Inserted text is split on the editor's own line separator, so a CRLF note needs CRLF here.
+  const nl = state.lineBreak;
+  // Both inserts are at positions of the original document, listed in order, so
+  // when the marker ends the last line the definition still follows it.
   return {
     ok: true,
     spec: {
-      changes,
-      selection: EditorSelection.cursor(line.to + insert.length),
+      changes: [
+        { from: at, insert: marker },
+        { from: tail.at, insert: tail.inArea ? `${nl}${definition}` : `${nl}${nl}---${nl}${nl}${definition}` },
+      ],
+      selection: EditorSelection.cursor(at + marker.length),
       ...cardEvent,
     },
   };
@@ -395,15 +472,15 @@ function textInput(name: string, value = ""): HTMLInputElement {
 
 function popoverTooltip(draft: CardDraft): Tooltip {
   return {
-    // Below the selection's end, where a Q/A line will appear, so the popover
-    // covers neither the selected text nor the line above it.
+    // Below the selection's end, so the popover covers neither the selected
+    // text nor the line it ends on.
     pos: draft.to,
     above: false,
     arrow: false,
     create: (view) => {
       const selected = view.state.sliceDoc(draft.from, draft.to);
       const defaults = questionAnswerDefaults(selected);
-      let mode: CardMode = draft.modes[0] ?? "qa";
+      let mode: CardMode = defaultCardMode(draft.modes);
 
       const dom = document.createElement("div");
       dom.className = "cm-card-popover";
@@ -415,7 +492,7 @@ function popoverTooltip(draft: CardDraft): Tooltip {
       modeBar.setAttribute("role", "group");
       modeBar.setAttribute("aria-label", "Card type");
       const modeButtons = new Map<CardMode, HTMLButtonElement>();
-      for (const [value, label] of [["cloze", "Cloze"], ["qa", "Q/A"]] as const) {
+      for (const [value, label] of [["qa", "Q/A"], ["cloze", "Cloze"]] as const) {
         if (!draft.modes.includes(value)) continue;
         const button = document.createElement("button");
         button.type = "button";

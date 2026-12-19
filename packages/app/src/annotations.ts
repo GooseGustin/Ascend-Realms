@@ -1,5 +1,6 @@
 import { EditorSelection, type EditorState, type Extension } from "@codemirror/state";
 import { EditorView, showTooltip, WidgetType, type Tooltip } from "@codemirror/view";
+import { parseCardLine } from "@ascend/shared";
 import { cardDraft, openCardPopover } from "./cardButton";
 import { codeRanges, findHighlights, LINE_PREFIX, overlaps, type TextSpan } from "./markup";
 
@@ -99,6 +100,18 @@ export function listFootnotes(parts: { refs: FootnoteRef[]; defs: FootnoteDef[] 
       defFrom: def?.from ?? null,
     };
   });
+}
+
+/**
+ * What hovering a footnote marker shows. A footnote that is a Card (a Q/A Card
+ * the Card button stored as `[^cN]: question :: answer`) shows its question and
+ * answer; any other shows its text. A block id the first review stamped on the
+ * definition is never part of either.
+ */
+export function footnoteHover(id: string, text: string): string {
+  const card = parseCardLine(`[^${id}]: ${text}`).cards[0];
+  if (card) return `Q: ${card.front}\nA: ${card.back}`;
+  return text.replace(/\s\^[A-Za-z0-9]{6}$/, "");
 }
 
 /** A footnote marker drawn as its superscript number; hovering shows the note. */

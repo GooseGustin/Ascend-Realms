@@ -31,6 +31,11 @@
      elevated steps lift the same hue toward a lighter neutral. */
   --realm-accent: var(--accent);
   --realm-accent-text: color-mix(in oklab, var(--accent) 58%, #ffffff);
+  /* A footnote marker must stand out from the text around it, so it takes the
+     accent text colour a further step toward white on a dark Realm (and toward
+     black on a light one, below), where body text is only near-white or
+     near-black. Derived, never a literal: every Realm's marker follows its accent. */
+  --footnote-mark: color-mix(in oklab, var(--realm-accent-text) 55%, white);
   --realm-bg-base: color-mix(in oklab, var(--wash) 72%, #0b0b0e);
   --realm-bg-surface: color-mix(in oklab, var(--wash) 80%, #26262c);
   --realm-bg-elevated: color-mix(in oklab, var(--wash) 82%, #34343c);
@@ -98,6 +103,7 @@
 .app-shell[data-tone="light"],
 .app-shell[data-tone="light"] .realm-tab {
   --realm-accent-text: color-mix(in oklab, var(--accent) 78%, #000000);
+  --footnote-mark: color-mix(in oklab, var(--realm-accent-text) 60%, black);
   --realm-bg-base: color-mix(in oklab, var(--wash) 96%, #000000);
   --realm-bg-surface: color-mix(in oklab, var(--wash) 50%, #ffffff);
   --realm-bg-elevated: color-mix(in oklab, var(--wash) 30%, #ffffff);
@@ -324,11 +330,17 @@ button, input, textarea { font: inherit; color: inherit; }
   border-radius: 3px; padding: 1px 0;
 }
 .cm-footnote-ref {
-  color: var(--realm-accent-text); font-weight: 700; font-size: .72em;
+  color: var(--footnote-mark); font-weight: 800; font-size: .72em;
   padding: 0 1px; cursor: help;
 }
 .cm-footnote-def { font-size: 13px; color: var(--ink-dim); }
-.cm-footnote-label { color: var(--realm-accent-text); font-weight: 700; margin-right: 6px; }
+.cm-footnote-label { color: var(--footnote-mark); font-weight: 800; margin-right: 6px; }
+/* A horizontal rule (decorations.ts), which also opens the footnotes area a
+   Q/A Card is appended to. The `---` is replaced by this while off the cursor. */
+.cm-hr {
+  display: block; height: 0; margin: 10px 0;
+  border-top: 1px solid var(--realm-hairline-strong, var(--ink-dim));
+}
 /* CodeMirror adds .cm-tooltip to this element itself, so its border and
    background are set here, over the tooltip defaults. */
 .cm-tooltip.cm-selection-tools {
