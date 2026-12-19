@@ -43,7 +43,6 @@ export function RealmSettings({
   initialPage = "realms",
   selectedRealm,
   onSaveLayout,
-  loadFolders,
   catalogue = WIDGET_CATALOGUE,
 }: {
   realms: Realm[];
@@ -51,8 +50,6 @@ export function RealmSettings({
   selectedRealm?: string | undefined;
   /** Writes a Realm's Layout and refreshes the Realm page; rejects with the reason. */
   onSaveLayout: (realm: string, widgets: LayoutEntry[]) => Promise<void>;
-  /** Every folder in a Realm, empty ones too, for the source picker. */
-  loadFolders: (realm: string) => Promise<string[]>;
   /** The widgets Add widget offers; the app's own catalogue unless a test supplies one. */
   catalogue?: readonly CatalogueWidget[] | undefined;
   /** Every vault file, to say how many notes a delete takes with it. */
@@ -280,9 +277,7 @@ export function RealmSettings({
                     <div id={layoutId(realm.path)}>
                       <LayoutEditor
                         realm={realm}
-                        files={files}
                         catalogue={catalogue}
-                        loadFolders={loadFolders}
                         onSave={(widgets) => onSaveLayout(realm.path, widgets)}
                       />
                     </div>

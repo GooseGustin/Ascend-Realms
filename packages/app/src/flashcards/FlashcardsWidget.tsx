@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { CardGrade, CardQueue, CardReviewRequest, CardReviewResult, CardStats, ScheduledCard } from "@ascend/shared";
 import { CARD_GRADES } from "@ascend/shared";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Folder } from "lucide-react";
 import { api, describeError } from "../api";
 import type { Span } from "../layout";
-import { cardOrigin, formatInterval, formatRetention, GRADE_KEYS, GRADE_LABELS, gradeKey } from "./model";
+import {
+  cardOrigin,
+  formatInterval,
+  formatRetention,
+  GRADE_KEYS,
+  GRADE_LABELS,
+  gradeKey,
+  sourceLabel,
+  sourceOptions,
+} from "./model";
 
 /**
  * The Flashcards widget (ADR-0034, ADR-0023, #76): a summary of what is due
@@ -24,6 +33,19 @@ export interface CardsClient {
   review: (request: CardReviewRequest) => Promise<CardReviewResult>;
 }
 
+/**
+ * What the source picker needs from the page: the vault's files, a way to
+ * list the Realm's folders, and a way to save the choice into this
+ * instance's layout entry. Without it the widget shows no picker.
+ */
+export interface SourcePicker {
+  files: readonly string[];
+  /** Every folder in the Realm, empty ones included. */
+  loadFolders: (realm: string) => Promise<string[]>;
+  /** Saves the new source (undefined for the whole Realm); rejects with the reason when refused. */
+  onChange: (source: string | undefined) => Promise<void>;
+}
+
 /** The Service-backed client. */
 export const serviceCards: CardsClient = {
   stats: (realm, source) => api.cardStats(realm, source),
@@ -38,6 +60,7 @@ export function FlashcardsWidget({
   revision,
   onReviewed,
   onOpenCard,
+  sourcePicker,
   client = serviceCards,
 }: {
   realm: string;
@@ -54,6 +77,8 @@ export function FlashcardsWidget({
   onReviewed: () => void;
   /** Opens the Card's note with its line highlighted. */
   onOpenCard: (path: string, line: number) => void;
+  /** Lets the user choose the source here, in the summary; omitted, the source is read-only. */
+  sourcePicker?: SourcePicker;
   client?: CardsClient;
 }) {
   const root = useRef<HTMLDivElement | null>(null);
@@ -67,6 +92,9 @@ export function FlashcardsWidget({
   // A second key press before the first review has answered must not grade
   // the same Card twice, and state updates are too late to say so.
   const grading = useRef(false);
+  const [folders, setFolders] = useState<string[] | null>(null);
+  const [saving, setSaving] = useState(false);
+  const loadFolders = sourcePicker?.loadFolders;
 
   const fail = useCallback((caught: unknown, what: string) => setError(describeError(caught, what).message), []);
 
@@ -84,6 +112,33 @@ export function FlashcardsWidget({
       current = false;
     };
   }, [client, realm, source, revision, fail]);
+
+  useEffect(() => {
+    if (!loadFolders) return;
+    let current = true;
+    loadFolders(realm)
+      .then((list) => {
+        if (current) setFolders(list);
+      })
+      // Without the list the picker still offers every note and the folders
+      // that hold one; only the empty folders are lost.
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [loadFolders, realm]);
+
+  const chooseSource = (next: string) => {
+    if (!sourcePicker) return;
+    setSaving(true);
+    sourcePicker
+      .onChange(next === "" ? undefined : next)
+      .then(() => setError(undefined))
+      // The select is controlled by the saved `source`, so a refused save
+      // leaves the previous one showing.
+      .catch((caught: unknown) => fail(caught, "Unable to change the source"))
+      .finally(() => setSaving(false));
+  };
 
   const card = queue?.[index];
   const reviewing = queue !== undefined;
@@ -200,6 +255,19 @@ export function FlashcardsWidget({
           done={done}
           empty={empty}
           onReview={start}
+          {...(sourcePicker
+            ? {
+                picker: {
+                  realm,
+                  source,
+                  options: sourceOptions(sourcePicker.files, folders, realm),
+                  foldersKnown: folders !== null,
+                  disabled: saving,
+                  span,
+                  onChoose: chooseSource,
+                },
+              }
+            : {})}
         />
       )}
     </div>
@@ -212,15 +280,18 @@ function Summary({
   done,
   empty,
   onReview,
+  picker,
 }: {
   stats: CardStats | undefined;
   total: number;
   done: number;
   empty: boolean;
   onReview: () => void;
+  picker?: SourceSelectProps;
 }) {
   return (
     <div className="flashcards-summary">
+      {picker && <SourceSelect {...picker} />}
       <dl className="flashcards-stats">
         <div>
           <dt>Due</dt>
@@ -250,6 +321,57 @@ function Summary({
           <span className="flashcards-note">Nothing is due.</span>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+interface SourceSelectProps {
+  realm: string;
+  source: string | undefined;
+  options: readonly string[];
+  /** Whether `options` holds every folder, empty ones included. */
+  foldersKnown: boolean;
+  disabled: boolean;
+  span: Span;
+  onChoose: (source: string) => void;
+}
+
+/**
+ * The source picker: a native select, so it is keyboard accessible for free.
+ * It sits in the summary only, so Space and 1 to 4 keep acting solely in a
+ * review. At third span it shrinks to an icon and a clipped name.
+ */
+function SourceSelect({ realm, source, options, foldersKnown, disabled, span, onChoose }: SourceSelectProps) {
+  const id = useId();
+  const current = source ?? "";
+  return (
+    <div className="flashcards-source" data-span={span}>
+      <label htmlFor={id} className="sr-only">
+        Source
+      </label>
+      <Folder className="w-3.5 h-3.5 flashcards-source-icon" aria-hidden="true" />
+      <select
+        id={id}
+        className="flashcards-source-select"
+        value={current}
+        disabled={disabled}
+        title={`Source: ${sourceLabel(source, realm)}`}
+        onChange={(event) => onChoose(event.target.value)}
+      >
+        <option value="">Whole Realm</option>
+        {/* A saved source the picker does not list stays visible, so it never
+            quietly shows "Whole Realm" for it. It is called missing only once
+            the folders are known: before then, an empty folder would be
+            called missing wrongly. */}
+        {current !== "" && !options.includes(current) && (
+          <option value={current}>{foldersKnown ? `${current} (missing)` : current}</option>
+        )}
+        {options.map((path) => (
+          <option key={path} value={path}>
+            {sourceLabel(path, realm)}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

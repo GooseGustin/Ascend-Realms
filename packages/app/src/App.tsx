@@ -20,6 +20,7 @@ import { RealmSettings } from "./settings/RealmSettings";
 import {
   isDotfileNote,
   type LayoutEntry,
+  readLayout,
   RealmTabs,
   realmNumber,
   Widget,
@@ -49,6 +50,7 @@ import { RightPanel } from "./panels/RightPanel";
 import { createOutlineLink } from "./outline";
 import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
 import { FlashcardsWidget } from "./flashcards/FlashcardsWidget";
+import { withEntrySource } from "./flashcards/model";
 
 import { GitConsentPanel } from "./GitConsent";
 import { type GitStatus, isNotice } from "@ascend/shared";
@@ -94,8 +96,8 @@ async function poolTasks(realm: string, realms: readonly SharedRealm[]): Promise
 }
 
 /**
- * The folders the Layout editor's source picker offers. Defined once, outside
- * the component, so the editor's effect that loads them does not rerun on
+ * The folders the Flashcards source picker offers. Defined once, outside
+ * the component, so the widget's effect that loads them does not rerun on
  * every App render.
  */
 async function loadRealmFolders(realm: string): Promise<string[]> {
@@ -877,6 +879,22 @@ export function App() {
   };
 
   /**
+   * Points one widget instance, by its layout key, at a new source through
+   * the same save path the Layout editor uses. A Layout the Service would
+   * refuse is left to the file, as the editor leaves it, since saving it
+   * would drop what the page cannot show.
+   */
+  const saveEntrySource = async (realm: string, key: string, source: string | undefined) => {
+    const { entries, problems } = readLayout(realms.find((item) => item.path === realm));
+    if (problems.length > 0) {
+      throw new Error(`The Layout in ${realm}/.realm.md has to be fixed by hand before the source can change`);
+    }
+    const next = withEntrySource(entries, key, source);
+    if (!next) throw new Error("This widget is no longer in the Realm's Layout");
+    await saveLayout(realm, next);
+  };
+
+  /**
    * The open note is saved before a Realm is renamed or deleted, for the
    * reason a note rename is: a save after the move would write the old path
    * back. When it cannot be saved, nothing is touched and the settings page
@@ -1066,6 +1084,11 @@ export function App() {
               revision={cardsRevision}
               onReviewed={() => setCardsRevision((count) => count + 1)}
               onOpenCard={openCard}
+              sourcePicker={{
+                files,
+                loadFolders: loadRealmFolders,
+                onChange: (next) => saveEntrySource(selectedRealm, key, next),
+              }}
             />
           </Widget>
         );
@@ -1182,7 +1205,6 @@ export function App() {
           initialPage={realmSettings}
           selectedRealm={selectedRealm}
           onSaveLayout={saveLayout}
-          loadFolders={loadRealmFolders}
           onShowFocus={() => {
             setRealmSettings(null);
             setFocusSettings({ choose: undefined });
