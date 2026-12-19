@@ -37,24 +37,23 @@ function iconFor(path: string) {
   return <FileText className={`${ICON} text-[var(--text-dim)]`} />;
 }
 
-function tabLabel(path: string, title: string): string {
-  const file = path.split("/").pop()?.replace(/\.md$/, "") ?? path;
-  // A Daily Note is named by its date, so the date leads and the title follows;
-  // for anything else the title is the only useful thing in the space available.
-  if (path.startsWith("Core/Daily/")) return title && title !== file ? `${file} — ${title}` : file;
-  return title || file;
+/**
+ * A tab is named by its file, not by the note's first heading: the heading
+ * changes as the user types and only the open note would carry one, so tabs
+ * would be labelled inconsistently. The full path is the tooltip.
+ */
+function tabLabel(path: string): string {
+  return path.split("/").pop()?.replace(/\.md$/, "") ?? path;
 }
 
 function Tab({
   path,
-  title,
   active,
   pinned,
   onSelect,
   onClose,
 }: {
   path: string;
-  title: string;
   active: boolean;
   pinned: boolean;
   onSelect: () => void;
@@ -71,7 +70,7 @@ function Tab({
         className="note-tab-main"
       >
         {iconFor(path)}
-        <span className="note-tab-label">{tabLabel(path, title)}</span>
+        <span className="note-tab-label">{tabLabel(path)}</span>
       </button>
       {pinned ? (
         <Pin className="w-3 h-3 shrink-0 text-[var(--accent)]" aria-label="Pinned" />
@@ -95,7 +94,6 @@ export function NoteTabs({
   tabs,
   pins,
   selectedPath,
-  title,
   open,
   onSelect,
   onClose,
@@ -105,7 +103,6 @@ export function NoteTabs({
   tabs: string[];
   pins: string[];
   selectedPath: string | null;
-  title: string;
   open: boolean;
   onSelect: (path: string) => void;
   onClose: (path: string) => void;
@@ -113,7 +110,6 @@ export function NoteTabs({
   onNew: () => void;
 }) {
   const unpinned = tabs.filter((path) => !pins.includes(path));
-  const labelFor = (path: string) => (path === selectedPath ? title : "");
 
   return (
     <div className="note-tabbar">
@@ -122,7 +118,6 @@ export function NoteTabs({
           <Tab
             key={`pin-${pin}`}
             path={pin}
-            title={labelFor(pin)}
             active={selectedPath === pin}
             pinned
             onSelect={() => onSelect(pin)}
@@ -133,7 +128,6 @@ export function NoteTabs({
           <Tab
             key={path}
             path={path}
-            title={labelFor(path)}
             active={selectedPath === path}
             pinned={false}
             onSelect={() => onSelect(path)}
