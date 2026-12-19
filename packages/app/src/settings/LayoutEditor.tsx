@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { GripVertical, Plus, Settings2, X } from "lucide-react";
 import { WIDGET_SPANS, type Realm } from "@ascend/shared";
-import { entryKey, isDotfileNote, readLayout, spanColumns, spanOf, type LayoutEntry } from "../layout";
+import { entryKey, readLayout, spanColumns, spanOf, type LayoutEntry } from "../layout";
 import {
   addWidget,
   canAdd,
@@ -26,19 +26,13 @@ import {
  */
 export function LayoutEditor({
   realm,
-  files,
   catalogue,
   onSave,
-  loadFolders,
 }: {
   realm: Realm;
-  /** Every vault file, for the notes the source picker offers. */
-  files: readonly string[];
   catalogue: readonly CatalogueWidget[];
   /** Writes the list; rejects with the reason when the Service refuses it. */
   onSave: (widgets: LayoutEntry[]) => Promise<void>;
-  /** Every folder in the Realm, empty ones included. */
-  loadFolders: (realm: string) => Promise<string[]>;
 }) {
   const { entries: saved, problems } = useMemo(() => readLayout(realm), [realm]);
   const [draft, setDraft] = useState<LayoutEntry[] | null>(null);
@@ -48,8 +42,6 @@ export function LayoutEditor({
   const [optionsOpen, setOptionsOpen] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [dragging, setDragging] = useState<number | null>(null);
-  /** The Realm's folders, or null until they arrive (and if they never do). */
-  const [folders, setFolders] = useState<string[] | null>(null);
   /** Why the last save was refused, shown beside the rows rather than at the dialog's top. */
   const [error, setError] = useState<string | null>(null);
   const errorLine = useRef<HTMLParagraphElement>(null);
@@ -94,20 +86,6 @@ export function LayoutEditor({
       }
     });
   };
-
-  useEffect(() => {
-    let current = true;
-    loadFolders(realm.path)
-      .then((list) => {
-        if (current) setFolders(list);
-      })
-      // Without the list the picker still offers every note and the folders
-      // that hold one; the empty ones are what is lost.
-      .catch(() => undefined);
-    return () => {
-      current = false;
-    };
-  }, [loadFolders, realm.path]);
 
   // A refusal can arrive while the user is far down a long Layout.
   useEffect(() => {
@@ -177,22 +155,6 @@ export function LayoutEditor({
     // pointed at its course straight away.
     if (widget.options.length > 0) setOptionsOpen(entryKey(added));
   };
-
-  // What the source picker offers: the Realm's folders (empty ones from the
-  // Service, the rest implied by the notes) and its notes, never anything
-  // outside it, in tree order.
-  const sources = useMemo(() => {
-    const inside = files.filter(
-      (file) => file.startsWith(`${realm.path}/`) && file.endsWith(".md") && !isDotfileNote(file),
-    );
-    const all = new Set<string>((folders ?? []).filter((folder) => folder.startsWith(`${realm.path}/`)));
-    for (const file of inside) {
-      all.add(file);
-      const parts = file.split("/");
-      for (let depth = 2; depth < parts.length; depth += 1) all.add(`${parts.slice(0, depth).join("/")}/`);
-    }
-    return [...all].sort();
-  }, [files, folders, realm.path]);
 
   // A hand-written list the Service would refuse cannot be saved as it is,
   // and saving only what the page shows would silently drop the rest. So the
@@ -317,8 +279,6 @@ export function LayoutEditor({
                     name={name}
                     entry={entry}
                     widget={known}
-                    sources={sources}
-                    foldersKnown={folders !== null}
                     onPatch={(patch) => commit(patchEntry(entries, index, patch))}
                   />
                 )}
@@ -379,6 +339,8 @@ export function LayoutEditor({
 
 /**
  * The options section of one instance: the fields its catalogue entry names.
+ * A Flashcards `source` is not one of them: it is chosen in the widget itself,
+ * and an entry's `source` is carried through every edit made here.
  * The title saves when the field is left or Enter is pressed rather than on
  * every keystroke, which would write `.realm.md` once per letter.
  */
@@ -386,24 +348,17 @@ function WidgetOptions({
   name,
   entry,
   widget,
-  sources,
-  foldersKnown,
   onPatch,
 }: {
   name: string;
   entry: LayoutEntry;
   widget: CatalogueWidget;
-  sources: readonly string[];
-  /** Whether `sources` holds every folder, empty ones included. */
-  foldersKnown: boolean;
   onPatch: (patch: Record<string, unknown>) => void;
 }) {
   const savedTitle = typeof entry.title === "string" ? entry.title : "";
   const [title, setTitle] = useState(savedTitle);
   useEffect(() => setTitle(savedTitle), [savedTitle]);
-  const source = typeof entry.source === "string" ? entry.source : "";
   const titleId = useId();
-  const sourceId = useId();
 
   const saveTitle = () => {
     const next = title.trim();
@@ -430,36 +385,6 @@ function WidgetOptions({
               }
             }}
           />
-        </div>
-      )}
-      {widget.options.includes("source") && (
-        <div className="layout-editor-field">
-          <label htmlFor={sourceId}>Source</label>
-          <select
-            id={sourceId}
-            className="layout-editor-select"
-            value={source}
-            onChange={(event) => onPatch({ source: event.target.value === "" ? undefined : event.target.value })}
-          >
-            <option value="">Whole Realm</option>
-            {/* A saved source the picker does not list stays visible, so it
-                never quietly shows "Whole Realm" for it. It is called missing
-                only once the folders are known: before then, or if they never
-                arrive, an empty folder would be called missing wrongly. */}
-            {source !== "" && !sources.includes(source) && (
-              <option value={source}>{foldersKnown ? `${source} (missing)` : source}</option>
-            )}
-            {sources.map((path) => {
-              const folder = path.endsWith("/");
-              const parts = path.replace(/\/$/, "").split("/");
-              const depth = parts.length - 2;
-              return (
-                <option key={path} value={path}>
-                  {`${"  ".repeat(depth)}${parts.at(-1) ?? path}${folder ? "/" : ""}`}
-                </option>
-              );
-            })}
-          </select>
         </div>
       )}
     </div>

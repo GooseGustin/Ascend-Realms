@@ -1487,6 +1487,15 @@ button, input, textarea { font: inherit; color: inherit; }
 .flashcards-stats dd { margin: 2px 0 0; font-size: 22px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .flashcards-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .flashcards-note { font-size: 12px; color: var(--ink-dim); }
+.flashcards-source { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-dim); }
+.flashcards-source-icon { flex: none; }
+.flashcards-source-select {
+  min-width: 0; max-width: 100%; flex: 1 1 auto; font-size: 12px; color: var(--ink);
+  padding: 2px 4px; border-radius: 6px; text-overflow: ellipsis;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--wash) 35%, transparent);
+}
+.flashcards-source[data-span="third"] .flashcards-source-select { max-width: 8rem; }
 
 /* Fixed height: the Card scrolls inside, so the page below never moves. */
 .flashcards-card {

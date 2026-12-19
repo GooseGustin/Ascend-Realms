@@ -70,7 +70,6 @@ function renderSettings(overrides: Partial<Props> = {}) {
     onRename: mock(async (_realm: string, _name: string) => undefined),
     onDelete: mock(async (_realm: string) => undefined),
     onSaveLayout: mock<SaveLayout>(async () => undefined),
-    loadFolders: mock(async (_realm: string) => ["Studying/Anatomy/", "Studying/Empty/"]),
     catalogue: CATALOGUE,
     onShowFocus: mock(() => undefined),
     onClose: mock(() => undefined),
@@ -195,7 +194,7 @@ describe("the catalogue", () => {
     await waitFor(() => expect(lastSaved(props.onSaveLayout).at(-1)).toEqual({ id: "projects", span: "full" }));
   });
 
-  test("a second Flashcards gets its own key, and its source picker offers only this Realm", async () => {
+  test("a second Flashcards gets its own key and offers only a title, not a source", async () => {
     const props = renderSettings();
     const layout = layoutOf("Studying");
     fireEvent.click(within(layout).getByRole("button", { name: "Add widget" }));
@@ -204,27 +203,10 @@ describe("the catalogue", () => {
       expect(lastSaved(props.onSaveLayout).at(-1)).toEqual({ id: "flashcards", key: "flashcards-2", span: "full" }),
     );
 
-    // A new instance with options opens them, so its source can be chosen.
+    // A new instance with options opens them; the source is chosen in the widget.
     const options = await within(layout).findByRole("group", { name: "Options for Flashcards (flashcards-2)" });
-    const source = within(options).getByLabelText("Source") as HTMLSelectElement;
-    await waitFor(() => expect([...source.options].map((option) => option.value)).toContain("Studying/Empty/"));
-    const offered = [...source.options].map((option) => option.value);
-    expect(offered[0]).toBe("");
-    expect(source.options[0]?.textContent).toBe("Whole Realm");
-    expect(offered).toContain("Studying/Anatomy/");
-    expect(offered).toContain("Studying/Anatomy/Arm.md");
-    expect(offered.some((value) => value.startsWith("Core/"))).toBe(false);
-    expect(offered).not.toContain("Studying/.realm.md");
-
-    fireEvent.change(source, { target: { value: "Studying/Anatomy/" } });
-    await waitFor(() =>
-      expect(lastSaved(props.onSaveLayout).at(-1)).toEqual({
-        id: "flashcards",
-        key: "flashcards-2",
-        span: "full",
-        source: "Studying/Anatomy/",
-      }),
-    );
+    expect(within(options).getByLabelText("Title")).toBeTruthy();
+    expect(within(options).queryByLabelText("Source")).toBeNull();
   });
 
   test("uniqueKey and addWidget never reuse a key", () => {
@@ -298,36 +280,46 @@ describe("a Layout the editor cannot write back", () => {
   });
 });
 
-describe("the source picker before its folders arrive", () => {
-  const withSource = (source: string): Realm[] => [
-    { ...STUDYING, config: { widgets: [{ id: "flashcards", source }] } },
+describe("a Flashcards source in the Layout editor", () => {
+  const WITH_SOURCE: Realm[] = [
+    {
+      ...STUDYING,
+      config: {
+        widgets: [
+          { id: "notes", span: "full" },
+          { id: "flashcards", span: "half", title: "Deck", source: "Studying/Anatomy/", custom: 1 },
+        ],
+      },
+    },
   ];
 
-  async function sourceSelect(): Promise<HTMLSelectElement> {
+  test("shows no Source control, only the title", async () => {
+    renderSettings({ realms: WITH_SOURCE });
     const layout = layoutOf("Studying");
-    fireEvent.click(within(layout).getByRole("button", { name: "Options for Flashcards" }));
-    const options = await within(layout).findByRole("group", { name: "Options for Flashcards" });
-    return within(options).getByLabelText("Source") as HTMLSelectElement;
-  }
-
-  test("calls an empty-folder source nothing while loading, nor when loading fails", async () => {
-    renderSettings({ realms: withSource("Studying/Empty/"), loadFolders: mock(() => new Promise<string[]>(() => undefined)) });
-    let select = await sourceSelect();
-    expect(select.value).toBe("Studying/Empty/");
-    expect(select.textContent).not.toContain("missing");
-    cleanup();
-
-    renderSettings({ realms: withSource("Studying/Empty/"), loadFolders: mock(async () => Promise.reject(new Error("offline"))) });
-    select = await sourceSelect();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(select.value).toBe("Studying/Empty/");
-    expect(select.textContent).not.toContain("missing");
+    fireEvent.click(within(layout).getByRole("button", { name: "Options for Deck" }));
+    const options = await within(layout).findByRole("group", { name: "Options for Deck" });
+    expect(within(options).getByLabelText("Title")).toBeTruthy();
+    expect(within(options).queryByLabelText("Source")).toBeNull();
   });
 
-  test("marks a source missing once the folders are known and it is not among them", async () => {
-    renderSettings({ realms: withSource("Studying/Gone/") });
-    const select = await sourceSelect();
-    await waitFor(() => expect(select.textContent).toContain("Studying/Gone/ (missing)"));
+  test("keeps the source through a span change, a reorder and a rename", async () => {
+    const props = renderSettings({ realms: WITH_SOURCE });
+    const layout = layoutOf("Studying");
+    const expected = { id: "flashcards", title: "Deck", source: "Studying/Anatomy/", custom: 1 };
+
+    fireEvent.change(within(layout).getByLabelText("Span of Deck"), { target: { value: "third" } });
+    await waitFor(() => expect(lastSaved(props.onSaveLayout).at(-1)).toEqual({ ...expected, span: "third" }));
+
+    fireEvent.keyDown(within(layout).getByRole("button", { name: "Move Deck" }), { key: "ArrowUp" });
+    await waitFor(() => expect(lastSaved(props.onSaveLayout)[0]).toEqual({ ...expected, span: "third" }));
+
+    fireEvent.click(within(layout).getByRole("button", { name: "Options for Deck" }));
+    const title = within(layout).getByLabelText("Title") as HTMLInputElement;
+    fireEvent.change(title, { target: { value: "Anatomy deck" } });
+    fireEvent.blur(title);
+    await waitFor(() =>
+      expect(lastSaved(props.onSaveLayout)[0]).toEqual({ ...expected, span: "third", title: "Anatomy deck" }),
+    );
   });
 });
 

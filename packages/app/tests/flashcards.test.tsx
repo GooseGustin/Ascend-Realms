@@ -9,8 +9,8 @@ import path from "node:path";
 import { useState } from "react";
 import type { CardQueue, CardReviewRequest, CardReviewResult, CardStats, ScheduledCard } from "@ascend/shared";
 import { FlashcardsWidget, type CardsClient } from "../src/flashcards/FlashcardsWidget";
-import { cardOrigin, formatInterval, formatRetention } from "../src/flashcards/model";
-import { widgetsFor, type Span } from "../src/layout";
+import { cardOrigin, formatInterval, formatRetention, withEntrySource } from "../src/flashcards/model";
+import { entryKey, widgetsFor, type LayoutEntry, type Span } from "../src/layout";
 import { canAdd, catalogueWidget } from "../src/settings/widgetCatalogue";
 
 afterEach(cleanup);
@@ -106,9 +106,9 @@ describe("the summary", () => {
 });
 
 describe("a widget is on the page like any other", () => {
-  test("the catalogue offers Flashcards, any number of times, with a title and a source", () => {
+  test("the catalogue offers Flashcards, any number of times, with a title", () => {
     const entry = catalogueWidget("flashcards");
-    expect(entry).toMatchObject({ tier: "specialised", single: false, options: ["title", "source"] });
+    expect(entry).toMatchObject({ tier: "specialised", single: false, options: ["title"] });
     expect(canAdd(entry!, [{ id: "flashcards" }])).toBe(true);
   });
 
@@ -327,5 +327,157 @@ describe("colour", () => {
       .map((match) => match[1])
       .join("\n");
     expect(values).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|oklch\(|\b(red|green|blue|orange|yellow|white|black)\b/);
+  });
+});
+
+describe("the source picker", () => {
+  const FILES = [
+    "Core/Inbox.md",
+    "Studying/.realm.md",
+    "Studying/a.md",
+    "Studying/Anatomy/Arm.md",
+    "Studying/Anatomy/Leg.md",
+  ];
+  const FOLDERS = ["Studying/Anatomy/", "Studying/Empty/", "Core/Elsewhere/"];
+
+  /** Instances over one layout, saved through the same helper the page uses. */
+  function Page({
+    client,
+    save,
+    folders = async () => FOLDERS,
+    initial,
+    span = "full",
+  }: {
+    client: CardsClient;
+    save: (entries: LayoutEntry[]) => Promise<void>;
+    folders?: (realm: string) => Promise<string[]>;
+    initial: LayoutEntry[];
+    span?: Span;
+  }) {
+    const [entries, setEntries] = useState(initial);
+    return (
+      <>
+        {entries.map((entry) => {
+          const key = entryKey(entry);
+          return (
+            <section key={key} aria-label={key}>
+              <FlashcardsWidget
+                realm="Studying"
+                source={typeof entry.source === "string" ? entry.source : undefined}
+                span={span}
+                revision={0}
+                onReviewed={() => undefined}
+                onOpenCard={() => undefined}
+                client={client}
+                sourcePicker={{
+                  files: FILES,
+                  loadFolders: folders,
+                  onChange: async (next) => {
+                    const written = withEntrySource(entries, key, next);
+                    if (!written) throw new Error("gone");
+                    await save(written);
+                    setEntries(written);
+                  },
+                }}
+              />
+            </section>
+          );
+        })}
+      </>
+    );
+  }
+
+  const picker = (key: string) =>
+    within(screen.getByRole("region", { name: key })).getByLabelText("Source") as HTMLSelectElement;
+  const TWO: LayoutEntry[] = [
+    { id: "flashcards", span: "half", custom: true },
+    { id: "flashcards", key: "flashcards-2", span: "half", source: "Studying/a.md" },
+  ];
+
+  test("lists Whole Realm, the Realm's folders (empty ones too) and its notes, nothing else", async () => {
+    const { client } = fakeClient({ "": [] });
+    render(<Page client={client} save={async () => undefined} initial={TWO} />);
+    const select = picker("flashcards");
+    await waitFor(() => expect([...select.options].map((o) => o.value)).toContain("Studying/Empty/"));
+    expect([...select.options].map((o) => o.value)).toEqual([
+      "",
+      "Studying/Anatomy/",
+      "Studying/Anatomy/Arm.md",
+      "Studying/Anatomy/Leg.md",
+      "Studying/Empty/",
+      "Studying/a.md",
+    ]);
+    expect(select.options[0]?.textContent).toBe("Whole Realm");
+  });
+
+  test("choosing writes that instance's entry by key, and Whole Realm removes the key", async () => {
+    const { client, stats } = fakeClient({ "": ["a"], "Studying/Anatomy/": ["b"] });
+    const save = mock(async (_entries: LayoutEntry[]) => undefined);
+    render(<Page client={client} save={save} initial={TWO} />);
+    await waitFor(() => expect(picker("flashcards").options.length).toBeGreaterThan(2));
+
+    fireEvent.change(picker("flashcards"), { target: { value: "Studying/Anatomy/" } });
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]?.[0]).toEqual([
+      { id: "flashcards", span: "half", custom: true, source: "Studying/Anatomy/" },
+      TWO[1]!,
+    ]);
+    // The widget now reads the new source: stats are fetched again for it.
+    await waitFor(() => expect(stats).toHaveBeenCalledWith("Studying", "Studying/Anatomy/"));
+
+    fireEvent.change(picker("flashcards-2"), { target: { value: "" } });
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    const second = save.mock.calls[1]?.[0] ?? [];
+    expect(second[1]).toEqual({ id: "flashcards", key: "flashcards-2", span: "half" });
+    expect("source" in (second[1] ?? {})).toBe(false);
+    expect(second[0]).toMatchObject({ source: "Studying/Anatomy/" });
+  });
+
+  test("a refused save shows an alert and keeps the previous source", async () => {
+    const { client } = fakeClient({ "": [] });
+    const save = mock(async (_entries: LayoutEntry[]) => {
+      throw new Error("The Service refused the Layout");
+    });
+    render(<Page client={client} save={save} initial={TWO} />);
+    await waitFor(() => expect(picker("flashcards-2").options.length).toBeGreaterThan(2));
+    fireEvent.change(picker("flashcards-2"), { target: { value: "Studying/Anatomy/" } });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The Service refused the Layout");
+    expect(picker("flashcards-2").value).toBe("Studying/a.md");
+  });
+
+  test("a saved source that is not listed stays visible, called missing only once folders are known", async () => {
+    const { client } = fakeClient({ "": [] });
+    const initial: LayoutEntry[] = [{ id: "flashcards", source: "Studying/Gone/" }];
+    // Folders never arrive: not called missing.
+    const { unmount } = render(
+      <Page client={client} save={async () => undefined} initial={initial} folders={() => new Promise<string[]>(() => undefined)} />,
+    );
+    expect(picker("flashcards").value).toBe("Studying/Gone/");
+    expect(picker("flashcards").textContent).not.toContain("missing");
+    unmount();
+
+    render(<Page client={client} save={async () => undefined} initial={initial} />);
+    await waitFor(() => expect(picker("flashcards").textContent).toContain("Studying/Gone/ (missing)"));
+    expect(picker("flashcards").value).toBe("Studying/Gone/");
+  });
+
+  test("at third span it is still there, labelled Source", async () => {
+    const { client } = fakeClient({ "": [] });
+    render(<Page client={client} save={async () => undefined} initial={[{ id: "flashcards" }]} span="third" />);
+    expect(picker("flashcards")).toBeTruthy();
+  });
+
+  test("it appears only in the summary, not during a review", async () => {
+    const { client } = fakeClient({ "": ["a"] });
+    render(<Page client={client} save={async () => undefined} initial={[{ id: "flashcards" }]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    await screen.findByText("a");
+    expect(screen.queryByLabelText("Source")).toBeNull();
+  });
+
+  test("withEntrySource leaves other entries alone and ignores an unknown key", () => {
+    expect(withEntrySource(TWO, "nope", "x")).toBeUndefined();
+    expect(withEntrySource(TWO, "flashcards", "")).toEqual([{ id: "flashcards", span: "half", custom: true }, TWO[1]!]);
   });
 });

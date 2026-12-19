@@ -44,7 +44,6 @@ function renderSettings(overrides: Partial<Parameters<typeof RealmSettings>[0]> 
     onRename: mock(async (_realm: string, _name: string) => undefined),
     onDelete: mock(async (_realm: string) => undefined),
     onSaveLayout: mock(async () => undefined),
-    loadFolders: mock(async () => [] as string[]),
     onShowFocus: mock(() => undefined),
     onClose: mock(() => undefined),
     trash: trashClient([]),

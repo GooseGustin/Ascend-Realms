@@ -14,7 +14,7 @@ import { entryKey, type LayoutEntry } from "../layout";
 export type WidgetTier = "universal" | "specialised" | "generic";
 
 /** An option the editor can set on an instance, beyond span and default open. */
-export type WidgetOption = "title" | "source";
+export type WidgetOption = "title";
 
 /** One widget the catalogue offers. */
 export interface CatalogueWidget {
@@ -46,7 +46,7 @@ export const WIDGET_CATALOGUE: readonly CatalogueWidget[] = [
   { id: "yesterday-review", name: "Yesterday's Review", tier: "universal", single: true, options: [] },
   { id: "backlinks", name: "Backlinks", tier: "universal", single: true, options: [] },
   // Several decks on one page, each over its own folder or note.
-  { id: "flashcards", name: "Flashcards", tier: "specialised", single: false, options: ["title", "source"] },
+  { id: "flashcards", name: "Flashcards", tier: "specialised", single: false, options: ["title"] },
 ];
 
 /** The catalogue entry for a widget id, or undefined for one this version does not know. */
