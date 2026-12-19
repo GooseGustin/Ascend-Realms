@@ -298,7 +298,9 @@ PUT  /api/notes/:path  { content, baseVersion? }            → Note   409 note_
 PUT  /api/notes/:path/tags  { tags: string[], baseVersion? }  → Note   rewrites only `tags:` via frontmatter.ts; [] removes it; 409 as above
 DELETE /api/notes/:path          → { ok }                   no UI calls this yet
 GET  /api/tasks?realm=           → { tasks }
-GET  /api/cards?realm=&source=   → { cards }   IndexedCard[]; source is a folder/ (recursive) or a note, inside the Realm, else 400
+GET  /api/cards?realm=&source=   → { cards }   ScheduledCard[] (IndexedCard + text, state, due, intervals per grade in minutes); source is a folder/ (recursive) or a note, inside the Realm, else 400
+GET  /api/cards/queue?realm=&source= → CardQueue { cards, newRemaining }   learning due now, due, new (≤20 new/Realm/day), learning later today; interleaved across notes
+POST /api/cards/review { path, side, grade, blockId? | text, line? } → CardReviewResult   stamps ^blockid on first review (file lock), appends to Core/Reviews/YYYY-MM-DD.md; 404 card_not_found
 POST /api/tasks   { path, text }                            → Task
 PATCH /api/tasks  { path, line, blockId?, done }            → { ok, written: string[] }
 DELETE /api/tasks { path, line, blockId? }                  → { ok }
@@ -330,6 +332,7 @@ and `logs` — the routes work; nothing in the UI calls them yet.
 ├── .realm.md               ├── .realm.md        (kind: core)
 ├── Tasks.md                ├── Daily/           YYYY-MM-DD.md, no frontmatter
 ├── Inbox.md                ├── Sessions/        YYYY-MM-DD.md
+                            ├── Reviews/         YYYY-MM-DD.md, the Review Log (ADR-0034)
 ├── Projects/               ├── Presets.md
 └── free-form notes         ├── Profile.md, Schedule.md, Goals.md
                             ├── Inbox.md         the ONE inbox (ADR-0025)
