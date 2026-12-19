@@ -13,15 +13,8 @@ import { addWidget, uniqueKey, WIDGET_CATALOGUE, type CatalogueWidget } from "..
 
 afterEach(cleanup);
 
-/** A widget with options, standing in for Flashcards until #76 registers it. */
-const FLASHCARDS: CatalogueWidget = {
-  id: "flashcards",
-  name: "Flashcards",
-  tier: "specialised",
-  single: false,
-  options: ["title", "source"],
-};
-const CATALOGUE = [...WIDGET_CATALOGUE, FLASHCARDS];
+/** The real catalogue: Flashcards is registered, so the editor needs no stand-in for it. */
+const CATALOGUE = WIDGET_CATALOGUE;
 
 const STUDYING: Realm = {
   path: "Studying",

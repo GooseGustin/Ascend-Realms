@@ -48,6 +48,7 @@ import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
 import { createOutlineLink } from "./outline";
 import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
+import { FlashcardsWidget } from "./flashcards/FlashcardsWidget";
 
 import { GitConsentPanel } from "./GitConsent";
 import { type GitStatus, isNotice } from "@ascend/shared";
@@ -141,6 +142,9 @@ export function App() {
   const [realmSettings, setRealmSettings] = useState<"realms" | "trash" | null>(null);
   /** Moves when Core/Presets.md may have changed, so every view of the Presets reads them again. */
   const [presetRevision, setPresetRevision] = useState(0);
+  // Bumped whenever a review was logged, here or elsewhere, so every
+  // Flashcards widget reads its counts again and overlapping decks agree.
+  const [cardsRevision, setCardsRevision] = useState(0);
   /** Moves on each `protection.gap` event, so an open Focus settings page re-reads its gaps. */
   const [gapRevision, setGapRevision] = useState(0);
   const [taskText, setTaskText] = useState("");
@@ -210,6 +214,14 @@ export function App() {
             const paths = (event.payload as { paths?: unknown } | undefined)?.paths;
             if (!Array.isArray(paths) || paths.includes(PRESETS_PATH)) {
               setPresetRevision((count) => count + 1);
+            }
+            // A review was logged, or a note holding Cards changed: the
+            // Flashcards counts may be out of date.
+            if (
+              !Array.isArray(paths) ||
+              paths.some((item) => typeof item === "string" && item.endsWith(".md"))
+            ) {
+              setCardsRevision((count) => count + 1);
             }
             // The open note changed on disk: our own save, a Service write
             // such as a stamped block id, or an edit in Obsidian. The session
@@ -802,6 +814,17 @@ export function App() {
       await openNote(resolved);
     }, "Unable to follow that link");
 
+  /**
+   * Opens a Card's note with its line flashed. The line is cleared first so
+   * opening the same Card twice runs the editor's highlight effect twice.
+   */
+  const openCard = (path: string, line: number) =>
+    void guard(async () => {
+      setHighlightLine(undefined);
+      if (!(await openNote(path))) return;
+      setHighlightLine(line);
+    }, `Unable to open ${path}`);
+
   const createTask = (event: FormEvent) => {
     event.preventDefault();
     const text = taskText.trim();
@@ -1028,6 +1051,21 @@ export function App() {
               onToggle={(task, done) => taskWrite(() => api.updateTask(task, done), "Unable to update task")}
               onRemove={(task) => taskWrite(() => api.removeTask(task), "Unable to remove task")}
               onError={(caught) => reportError(caught, "Unable to read what was committed today")}
+            />
+          </Widget>
+        );
+      case "flashcards":
+        // Each instance reads its own `source`, so two decks on one page are
+        // two widgets, told apart by key (ADR-0035).
+        return (
+          <Widget key={key} title={title ?? "Flashcards"} span={span} open={open} onToggle={onToggle}>
+            <FlashcardsWidget
+              realm={selectedRealm}
+              source={config.source}
+              span={span}
+              revision={cardsRevision}
+              onReviewed={() => setCardsRevision((count) => count + 1)}
+              onOpenCard={openCard}
             />
           </Widget>
         );
