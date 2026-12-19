@@ -79,3 +79,62 @@ machine-only: every table the cards feature adds is rebuildable.
 - Replay cost grows with history. It runs on rebuild, not on every scan; reviews made since are applied
   incrementally.
 - A review in a Dungeon is recorded in its Session as cards reviewed and the share passed.
+
+## Amendment: Q/A Cards live in the footnotes area
+
+Accepted, 2026-12-19. Supersedes only where the editor's Card button writes a Q/A Card; the Decision above
+and every other Card form stand.
+
+**What changes.** The Card button used to write a sibling line, `question :: answer`, under the source
+line. That put a question beside the passage it came from, in the reading flow, and broke a list or a
+quote it was inserted into. A Q/A Card is now a **footnote definition** at the bottom of the note:
+
+```markdown
+France's capital is Paris[^c1], on the Seine.
+
+---
+
+[^1]: an ordinary footnote
+[^c1]: What is the capital of France? :: Paris ^k3x9ab
+```
+
+- A marker `[^cN]` goes right after the selection, or at the end of the line's text (before any `^blockid`)
+  when the selection reaches it. `N` is one past the highest `[^cN]` already in the note, so ids never clash
+  with numeric footnotes (`[^1]`) and the Footnote button never takes a `c` id.
+- The Card is the definition `[^cN]: question :: answer`, or `:::` for both directions. If the note ends in
+  a footnotes area (a definition, with any lines indented under it) the new definition is appended after the
+  last one. If not, a `---` rule is added first, with a blank line each side, and the definition follows.
+- The marker is refused inside code, math, a link, a table, a heading, a cloze or another footnote marker,
+  and in a footnote definition.
+- The marker and the definition are one editor transaction: one undo step, the note's line endings, byte
+  order mark and final-newline state untouched, since text is inserted only at the marker and after the last
+  non-blank line.
+- Q/A is the popover's default whenever it is offered. Cloze stays, for a selection within one line, and
+  stays in place: a cloze is the text itself.
+
+**Grammar and index.** A footnote definition whose body is `question :: answer` (or `:::`) is a Card. The
+body is parsed with the same separator rule as any line, so the label never leaks into the front. Its identity
+is the `^blockid` ending the definition line, written by the first review exactly as for a sibling line, so a
+footnote renumber (`[^c1]` to `[^c3]`) keeps its history. A footnote definition with no spaced `::` is an
+ordinary footnote. The sibling `question :: answer` line, `:::` and clozes are read unchanged: existing notes
+keep working and nothing is migrated.
+
+For a definition Card the index also records `refLine`, the first line holding its `[^id]` marker outside code,
+and its heading trail is the one above that marker, not the end of the note. `GET /api/cards` returns
+`refLine`; the Flashcards "from: note › heading" line opens the note there, falling back to the definition
+line when the marker is gone.
+
+**Rendering.** `[^cN]` renders like any footnote marker, with the question and answer on hover. The definition
+is dimmed like every footnote definition, and the `---` before it is drawn as a rule off the cursor.
+
+**Rejected.** Keeping the sibling line as an option beside the footnote form: a second code path for the
+same button, with the same Card behind both. Footnote definitions are plain Markdown that Obsidian renders
+as footnotes, so the vault stays legible outside Ascend.
+
+**Costs.** A Card's source passage and its text are now apart; the marker is the link. Deleting the marker
+leaves a Card that still reviews but opens at its definition. The rebuildable `cards` table gains `ref_line`,
+so the schema version moves to 011.
+
+**Math and chemistry.** A Card's front and back draw `$…$` and `$$…$$` with KaTeX (`throwOnError: false`).
+The prose around the math is escaped as text; only KaTeX's output is inserted as HTML. KaTeX's mhchem
+extension is loaded once, so `$\ce{2H2 + O2 -> 2H2O}$` renders in the editor, tables and the widget.

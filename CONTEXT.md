@@ -117,7 +117,9 @@ _Avoid_: Asset, media, upload, file
 ### Study
 
 **Card**:
-A line in an ordinary Note written as `front :: back`, `front ::: back` (both directions) or with one or more `{{c1::answer}}` clozes, which the Flashcards widget asks back. One line can make several Cards, one per direction or cloze number. Cards are Realm-scoped. See ADR-0034.
+A line in an ordinary Note written as `front :: back`, `front ::: back` (both directions) or with one or more `{{c1::answer}}` clozes, which the Flashcards widget asks back. One line can make several Cards, one per direction or cloze number. A Q/A Card made with the editor's Card button is stored as a footnote definition, `[^c1]: question :: answer`, in the note's footnotes area, with a `[^c1]` marker in the text it came from; the marker's line is where "open in note" lands. Cards are Realm-scoped. See ADR-0034 and its amendment.
+
+A Card's front and back show `$inline$` and `$$display$$` math with KaTeX, and chemistry through its mhchem extension: `$\ce{H2O}$`, `$\ce{2H2 + O2 -> 2H2O}$`, `$\ce{Fe^{3+}}$`, `$\ce{CO2 + H2O <=> H2CO3}$`. Chemistry is only ever inside math delimiters; the same syntax renders in the editor and in tables.
 _Avoid_: Flashcard (the widget's name), note card, deck item, question
 
 **Review**:
