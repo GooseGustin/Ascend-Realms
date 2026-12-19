@@ -17,6 +17,7 @@ import {
   handleMessage,
   type ProtocolContext,
 } from "../src/protocol.js";
+import { reviewCard } from "../src/reviews.js";
 import { appendSession, recoverDungeon, renderSession, tickDungeon } from "../src/dungeon.js";
 import { handleRequest } from "../src/api.js";
 import { createAuthState } from "../src/auth.js";
@@ -394,6 +395,38 @@ describe("a Service restart", () => {
     // Replaying the write, as a crash between the append and clearing the run would.
     expect(await appendSession(vault, ended)).toBe(false);
     expect((await dayFile()).match(/^## Session/gm)).toHaveLength(1);
+  });
+});
+
+describe("flashcards in a Session", () => {
+  const NOTE = "Coding/Deck.md";
+
+  test("reviews logged while the run lasted are counted, and only those", async () => {
+    await writeFile(path.join(vault, NOTE), "a :: 1\nb :: 2\nc :: 3\nd :: 4\n", "utf8");
+    await rebuildIndex(database, vault);
+    const reviewAt = (at: number, text: string, grade: string) =>
+      reviewCard({ vault, database, now: () => at }, { path: NOTE, side: "fwd", text, grade });
+
+    await reviewAt(START - 10 * MINUTE, "a :: 1", "good"); // before the run
+    await ok("dungeon.start", { realm: "Coding", preset: "Deep", minutes: 25 });
+    await reviewAt(START + 3 * MINUTE, "b :: 2", "good");
+    await reviewAt(START + 4 * MINUTE, "c :: 3", "again");
+    await reviewAt(START + 5 * MINUTE, "d :: 4", "easy");
+    advance(25);
+    await reviewAt(START + 30 * MINUTE, "a :: 1", "good"); // after it
+    advance(1);
+    const ended = await tickDungeon(dungeonContext(context));
+
+    expect(ended).toMatchObject({ cardsReviewed: 3, cardsPassed: 2 });
+    expect(await dayFile()).toContain("- Cards reviewed: 3\n- Passed: 67%\n");
+  });
+
+  test("a run with no reviews adds no card lines", async () => {
+    await ok("dungeon.start", { realm: "Coding", preset: "Deep", minutes: 5 });
+    advance(6);
+    const ended = await tickDungeon(dungeonContext(context));
+    expect(ended).not.toHaveProperty("cardsReviewed");
+    expect(await dayFile()).not.toContain("Cards reviewed");
   });
 });
 

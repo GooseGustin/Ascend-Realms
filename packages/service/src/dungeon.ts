@@ -20,6 +20,7 @@ import {
   resolveEffectiveRules,
 } from "@ascend/shared";
 import { queryRealms, reindexNote } from "./indexer.js";
+import { toLoggedMinute } from "./review-log.js";
 import { type OperationContext, OperationError } from "./operations.js";
 import { loadPresets } from "./presets.js";
 import { writeFileAtomic } from "./vault.js";
@@ -184,7 +185,7 @@ export function dungeonState(context: DungeonContext): DungeonState {
   // A run that has ended but whose Session is still being written is shown as
   // ended already: the user is done with it, whatever the disk is doing.
   const last =
-    stored && stored.endedAt !== undefined ? toRecord(stored) : readSlot<SessionRecord>(context, "last");
+    stored && stored.endedAt !== undefined ? toRecord(context, stored) : readSlot<SessionRecord>(context, "last");
   return { now: clock(context), run, last };
 }
 
@@ -453,9 +454,27 @@ export function dismissSession(context: DungeonContext): DungeonState {
 
 // ----------------------------------------------------------------- the end
 
-function toRecord(run: StoredRun): SessionRecord {
+/**
+ * The reviews the Review Log holds between the run's start and its end. The
+ * log is the one durable record of a review (ADR-0034), so counting from it
+ * needs no counter on the run to keep in step, and survives a restart. The
+ * log keeps minutes, so the window opens at the minute the run started in.
+ */
+function cardCounts(context: DungeonContext, run: StoredRun, endedAt: number): { reviewed: number; passed: number } {
+  const row = context.database
+    .query(
+      `SELECT COUNT(*) AS reviewed, COALESCE(SUM(grade <> 'again'), 0) AS passed
+         FROM review_log WHERE at >= ? AND at <= ?`,
+    )
+    .get(toLoggedMinute(run.startedAt), endedAt) as { reviewed: number; passed: number };
+  return row;
+}
+
+function toRecord(context: DungeonContext, run: StoredRun): SessionRecord {
   const endedAt = run.endedAt ?? run.endsAt;
+  const cards = cardCounts(context, run, endedAt);
   return {
+    ...(cards.reviewed > 0 ? { cardsReviewed: cards.reviewed, cardsPassed: cards.passed } : {}),
     id: run.id,
     realm: run.realm,
     preset: run.preset,
@@ -494,6 +513,12 @@ export function renderSession(record: SessionRecord): string {
     `- Interruptions: ${record.interruptions}`,
     `- Overrides: ${record.overrides}`,
     `- Blocked attempts: ${record.blockedAttempts}`,
+    ...(record.cardsReviewed
+      ? [
+          `- Cards reviewed: ${record.cardsReviewed}`,
+          `- Passed: ${Math.round(((record.cardsPassed ?? 0) / record.cardsReviewed) * 100)}%`,
+        ]
+      : []),
     "",
   ].join("\n");
 }
@@ -543,7 +568,7 @@ async function finish(
 
 /** Writes an ended run's Session, then moves it from `run` to `last`. */
 async function flush(context: DungeonContext, ended: StoredRun): Promise<SessionRecord> {
-  const record = toRecord(ended);
+  const record = toRecord(context, ended);
   const written = await appendSession(context.vault, record);
   await reindexNote(context.database, context.vault, record.path);
   context.database.transaction(() => {
