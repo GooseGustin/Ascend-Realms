@@ -1000,7 +1000,6 @@ export function App() {
                 tabs={openTabs[selectedRealm] ?? []}
                 pins={pins}
                 selectedPath={selectedPath}
-                title={note.title}
                 open={isOpen}
                 onSelect={show}
                 onClose={closeTab}
