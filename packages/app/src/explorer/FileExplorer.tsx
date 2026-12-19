@@ -11,6 +11,7 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  History,
   Inbox,
   MoreHorizontal,
   PanelLeftClose,
@@ -185,7 +186,10 @@ function buildTree(files: string[], realm: string): ExplorerNode[] {
 
   const own = files
     .filter((file) => file.startsWith(`${realm}/`) && !isDotfile(file))
-    .filter((file) => !file.startsWith("Core/Daily/") && !file.startsWith("Core/Sessions/"))
+    .filter(
+      (file) =>
+        !file.startsWith("Core/Daily/") && !file.startsWith("Core/Sessions/") && !file.startsWith("Core/Reviews/"),
+    )
     .filter((file) => file !== "Core/Inbox.md")
     .filter((file) => !STANDING_FILES.has(file))
     .sort();
@@ -649,6 +653,16 @@ export function FileExplorer({
         .reverse(),
     [files],
   );
+  // The Review Log (ADR-0034) is a dated log like Sessions, so it is grouped
+  // the same way rather than listed among the notes it reviews.
+  const reviews = useMemo(
+    () =>
+      files
+        .filter((file) => file.startsWith("Core/Reviews/"))
+        .sort()
+        .reverse(),
+    [files],
+  );
   const inbox = isCore ? files.find((file) => file === "Core/Inbox.md") : undefined;
   const standing = useMemo(
     () => (isCore ? STANDING_CONTEXT.filter((entry) => files.includes(`Core/${entry.file}`)) : []),
@@ -750,6 +764,14 @@ export function FileExplorer({
               title="Sessions"
               icon={<Clock className="w-3.5 h-3.5 text-[var(--ink-dim)] shrink-0" />}
               paths={sessions}
+              selected={selected}
+              onSelect={onSelect}
+              startOpen={false}
+            />
+            <DatedGroup
+              title="Reviews"
+              icon={<History className="w-3.5 h-3.5 text-[var(--ink-dim)] shrink-0" />}
+              paths={reviews}
               selected={selected}
               onSelect={onSelect}
               startOpen={false}
