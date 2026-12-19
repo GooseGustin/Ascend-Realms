@@ -1,5 +1,9 @@
 import type {
   DungeonOverview,
+  CardQueue,
+  CardReviewRequest,
+  CardReviewResult,
+  CardStats,
   DungeonState,
   ExtensionConnection,
   GitStatus,
@@ -99,6 +103,13 @@ function getAuthHeaders(): HeadersInit {
     headers["x-ascend-token"] = authToken;
   }
   return headers;
+}
+
+/** The query string the card routes share: the Realm, and `source` when the widget names one. */
+function cardsQuery(realm: string, source: string | undefined): string {
+  const params = new URLSearchParams({ realm });
+  if (source) params.set("source", source);
+  return `?${params.toString()}`;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -216,6 +227,19 @@ export const api = {
   /** Every folder inside a Realm, empty ones too, spelled as a widget `source` (trailing `/`). */
   realmFolders: (realm: string) =>
     request<{ folders: string[] }>(`/api/realm/folders?realm=${encodeURIComponent(realm)}`),
+  /**
+   * What the Flashcards summary shows for a Realm, narrowed to `source` (a
+   * folder or note inside it) when one is given. The Service refuses a source
+   * outside the Realm with a 400.
+   */
+  cardStats: (realm: string, source?: string) =>
+    request<CardStats>(`/api/cards/stats${cardsQuery(realm, source)}`),
+  /** Today's review queue for a Realm, or for `source` inside it. */
+  cardQueue: (realm: string, source?: string) =>
+    request<CardQueue>(`/api/cards/queue${cardsQuery(realm, source)}`),
+  /** Grades one Card; the Service stamps its block id first when it has none. */
+  reviewCard: (review: CardReviewRequest) =>
+    request<CardReviewResult>("/api/cards/review", { method: "POST", body: JSON.stringify(review) }),
   notes: (path: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`),
   createNote: (realm: string, title: string, path?: string, content = "") =>
     request<Note>("/api/notes", {

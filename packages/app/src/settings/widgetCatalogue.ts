@@ -4,10 +4,10 @@ import { entryKey, type LayoutEntry } from "../layout";
  * The widgets a Realm's Layout can hold, and the edits the Layout editor makes
  * to a `widgets:` list (ADR-0035).
  *
- * The catalogue lists only widgets the Realm page can draw. A widget that is
- * not built yet (Flashcards is #76) joins by adding one entry here, with the
- * options it understands; the editor shows the options section for any entry
- * that names some, so no editor code changes when it lands.
+ * The catalogue lists only widgets the Realm page can draw. A widget joins by
+ * adding one entry here, with the options it understands; the editor shows
+ * the options section for any entry that names some, so no editor code
+ * changes when one lands (Flashcards did, #76).
  */
 
 /** Where a widget sits in the taxonomy, and the group the catalogue shows it under. */
@@ -45,6 +45,8 @@ export const WIDGET_CATALOGUE: readonly CatalogueWidget[] = [
   { id: "projects", name: "Projects", tier: "universal", single: true, options: [] },
   { id: "yesterday-review", name: "Yesterday's Review", tier: "universal", single: true, options: [] },
   { id: "backlinks", name: "Backlinks", tier: "universal", single: true, options: [] },
+  // Several decks on one page, each over its own folder or note.
+  { id: "flashcards", name: "Flashcards", tier: "specialised", single: false, options: ["title", "source"] },
 ];
 
 /** The catalogue entry for a widget id, or undefined for one this version does not know. */
