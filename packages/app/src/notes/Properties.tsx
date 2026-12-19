@@ -45,16 +45,6 @@ export function splitNote(content: string): SplitNote {
 }
 
 /**
- * A draft moved onto a note the Service has just written: the frontmatter
- * block from `written`, the body from `draft`. A tag save rewrites only the
- * block, and the editor holds only the body, so this keeps every word typed
- * while the request was out instead of replacing it with the reply.
- */
-export function rebaseDraft(draft: string, written: string): string {
-  return splitNote(written).head + splitNote(draft).body;
-}
-
-/**
  * How one frontmatter value reads in the properties row. The value arrives
  * already parsed, in `Note.properties`; this only formats it.
  */

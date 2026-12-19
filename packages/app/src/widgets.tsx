@@ -12,7 +12,7 @@ import { TagsField, formatProperty, splitNote } from "./notes/Properties";
 import { NoteStatus } from "./notes/NoteTabs";
 import type { LinkTarget, TaskToggle } from "./decorations";
 import type { Extension } from "@codemirror/state";
-import type { SaveState } from "./App";
+import type { SaveState } from "./notes/noteSession";
 
 /**
  * Hook to calculate the available height for the note editor.
@@ -89,6 +89,8 @@ export function NotesWidget({
   note,
   draft,
   saveState,
+  conflict,
+  onResolve,
   pinned,
   onChange,
   onTags,
@@ -104,6 +106,13 @@ export function NotesWidget({
   note: SharedNote;
   draft: string;
   saveState: SaveState;
+  /**
+   * The file as it now is, when it changed on disk under typing that could
+   * not be merged with it. The editor keeps the typing; the bar above it
+   * asks which version to keep.
+   */
+  conflict?: SharedNote | null | undefined;
+  onResolve?: ((choice: "mine" | "theirs") => void) | undefined;
   pinned: boolean;
   onChange: (value: string) => void;
   /** Sets the open note's tags; the Service rewrites its frontmatter. */
@@ -166,6 +175,22 @@ export function NotesWidget({
         onPin={onPin}
         pinned={pinned}
       />
+      {conflict && onResolve && (
+        <div className="note-conflict" role="alert">
+          <span>
+            This note changed on disk while you were typing, in the same place. Your text is
+            still here and has not been saved.
+          </span>
+          <div className="note-conflict-actions">
+            <button className="primary-button" type="button" onClick={() => onResolve("mine")}>
+              Keep mine
+            </button>
+            <button className="ghost-button" type="button" onClick={() => onResolve("theirs")}>
+              Use the file on disk
+            </button>
+          </div>
+        </div>
+      )}
       <div className="note-paper">
         {/* Every note, Daily included, opens in the editor (#53). Its live
             preview is the only rendering, so there is no second Markdown

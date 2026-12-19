@@ -102,12 +102,14 @@ export interface NoteSession {
    */
   refresh: () => Promise<void>;
   /**
-   * A write that answers with the open note as it now is (a tag change, say).
-   * The draft is saved first, `work` gets the path and the version it is
-   * based on, and the note it returns is reconciled with anything typed
-   * while it ran. False when the draft could not be saved first.
+   * A write to `path` that answers with the note as it now is (a tag change,
+   * say). The draft is saved first, `work` gets the version it is based on,
+   * and the note it returns is reconciled with anything typed while it ran.
+   * False, with nothing written, when the draft could not be saved first or
+   * `path` is no longer the open note: a tags field that commits as its note
+   * is left must not write to the note opened next.
    */
-  write: (work: (path: string, baseVersion: string | undefined) => Promise<Note>) => Promise<boolean>;
+  write: (path: string, work: (baseVersion: string | undefined) => Promise<Note>) => Promise<boolean>;
   /**
    * Settles a conflict. "mine" saves the draft over the newer file; "theirs"
    * drops the draft and takes the file.
@@ -343,15 +345,20 @@ export function createNoteSession({ client = DEFAULT_CLIENT, onError }: NoteSess
       const ticket = (latestOpen += 1);
       return enqueue(async () => {
         if (ticket !== latestOpen) return false;
+        // Opening the note already open is a re-read, as after a workspace
+        // reload. It does not save first: the draft is reconciled with what
+        // is on disk, and autosave carries it from there.
+        if (path === state.path) {
+          const mine = generation;
+          const note = await client.read(path);
+          if (mine === generation && ticket === latestOpen) reconcile(note);
+          return true;
+        }
         if (!(await save({}))) return false;
         const note = await client.read(path);
         // A later `open`, or a Realm switch's, asked for another note while
         // this one was being read.
         if (ticket !== latestOpen) return false;
-        if (path === state.path) {
-          reconcile(note);
-          return true;
-        }
         // Typing during the read belongs to the note being left.
         if (!(await save({}))) return false;
         adopt(note);
@@ -394,13 +401,12 @@ export function createNoteSession({ client = DEFAULT_CLIENT, onError }: NoteSess
         }
         if (mine === generation) reconcile(note);
       }),
-    write: (work) =>
+    write: (path, work) =>
       enqueue(async () => {
+        if (path !== state.path) return false;
         if (!(await save({}))) return false;
-        const { path, version } = state;
-        if (path === null) return false;
         const mine = generation;
-        const note = await work(path, version);
+        const note = await work(state.version);
         if (mine === generation) reconcile(note);
         return true;
       }),
