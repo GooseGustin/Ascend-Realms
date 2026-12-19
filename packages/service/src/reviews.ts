@@ -15,6 +15,7 @@ import type {
   CardQueue,
   CardReviewResult,
   CardSide,
+  CardStats,
   CardState,
   IndexedCard,
   ScheduledCard,
@@ -294,6 +295,49 @@ export function queryCardQueue(database: Database, query: CardQuery, now: number
   return {
     cards: [...interleave(learningNow), ...interleave(due), ...fresh, ...interleave(learningLater)],
     newRemaining: allowance - fresh.length,
+  };
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The counts the Flashcards summary shows. Due and new come from the same
+ * queue Review will walk, so the number on the button is the number of Cards
+ * it asks. Retention is the share of the last 30 days' logged reviews not
+ * graded `again`, over the same `source` as the queue; a review of a Card
+ * since deleted still counts, because it still happened.
+ */
+export function queryCardStats(database: Database, query: CardQuery, now: number): CardStats {
+  const { cards } = queryCardQueue(database, query, now);
+  const endOfDay = new Date(now);
+  endOfDay.setHours(24, 0, 0, 0);
+  const endOfTomorrow = new Date(endOfDay);
+  endOfTomorrow.setDate(endOfTomorrow.getDate() + 1);
+  const tomorrow = queryScheduledCards(database, query, now).filter((card) => {
+    const due = card.due === undefined ? Number.NaN : Date.parse(card.due);
+    return card.state !== "new" && due >= endOfDay.getTime() && due < endOfTomorrow.getTime();
+  }).length;
+
+  const realmPrefix = `${query.realm}/`;
+  const source = query.source ?? realmPrefix;
+  const row = database
+    .query(
+      `SELECT COUNT(*) AS reviews, COALESCE(SUM(grade <> 'again'), 0) AS kept
+         FROM review_log
+        WHERE at >= ?4
+          AND substr(note_path, 1, length(?1)) = ?1
+          AND (CASE WHEN ?3 THEN substr(note_path, 1, length(?2)) = ?2 ELSE note_path = ?2 END)`,
+    )
+    .get(realmPrefix, source, source.endsWith("/") ? 1 : 0, now - 30 * DAY_MS) as {
+    reviews: number;
+    kept: number;
+  };
+  return {
+    due: cards.filter((card) => card.state !== "new").length,
+    new: cards.filter((card) => card.state === "new").length,
+    tomorrow,
+    reviews: row.reviews,
+    retention: row.reviews === 0 ? undefined : row.kept / row.reviews,
   };
 }
 

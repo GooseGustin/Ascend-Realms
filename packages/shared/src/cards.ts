@@ -119,6 +119,23 @@ export interface CardQueue {
   newRemaining: number;
 }
 
+/**
+ * What the Flashcards widget's summary shows, from `GET /api/cards/stats`:
+ * counts over the same Cards (and the same `source`) the queue draws from.
+ */
+export interface CardStats {
+  /** Learning and review Cards in today's queue: what Review would ask first. */
+  due: number;
+  /** New Cards in today's queue, after the Realm's daily cap. */
+  new: number;
+  /** Cards that fall due during the next local day, beyond today's queue. */
+  tomorrow: number;
+  /** Reviews logged in the last 30 days. */
+  reviews: number;
+  /** The share of those reviews not graded `again`, 0 to 1; undefined when there are none. */
+  retention: number | undefined;
+}
+
 /** The body of `POST /api/cards/review`. */
 export interface CardReviewRequest {
   /** Vault-relative path of the note holding the Card. */

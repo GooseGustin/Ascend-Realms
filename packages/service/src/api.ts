@@ -69,7 +69,7 @@ import {
 import { isDungeonCommand, runDungeonCommand } from "./dungeon.js";
 import { isPresetCommand, runPresetCommand } from "./presets.js";
 import { listProtectionGaps } from "./protection-gaps.js";
-import { queryCardQueue, queryScheduledCards, reviewCard } from "./reviews.js";
+import { queryCardQueue, queryCardStats, queryScheduledCards, reviewCard } from "./reviews.js";
 
 /** Everything a route needs, passed in explicitly by `server.ts`. */
 export interface RequestContext {
@@ -743,7 +743,10 @@ export async function handleRequest(request: Request, context: RequestContext): 
      * refused rather than answered with nothing, so a mistyped widget `source`
      * shows up as an error instead of a deck that is quietly empty.
      */
-    if ((url.pathname === "/api/cards" || url.pathname === "/api/cards/queue") && request.method === "GET") {
+    if (
+      (url.pathname === "/api/cards" || url.pathname === "/api/cards/queue" || url.pathname === "/api/cards/stats") &&
+      request.method === "GET"
+    ) {
       const realm = url.searchParams.get("realm")?.trim().replace(/\/+$/, "");
       if (!realm) return sendError("A realm is required", 400, undefined, request, port);
       const requested = url.searchParams.get("source")?.trim() || undefined;
@@ -760,7 +763,9 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(
         url.pathname === "/api/cards"
           ? { cards: queryScheduledCards(context.database, query, Date.now()) }
-          : queryCardQueue(context.database, query, Date.now()),
+          : url.pathname === "/api/cards/stats"
+            ? queryCardStats(context.database, query, Date.now())
+            : queryCardQueue(context.database, query, Date.now()),
         {},
         request,
         port,
