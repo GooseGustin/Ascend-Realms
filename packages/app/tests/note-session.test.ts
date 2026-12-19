@@ -151,6 +151,34 @@ describe("a write that touches the open note", () => {
   });
 });
 
+describe("a Card's first review stamping the open note (issue #83)", () => {
+  const NOTE = "Studying/Anatomy.md";
+
+  test("a clean editor reloads with the block id", async () => {
+    const { session, disk, saves } = setup({ [NOTE]: "# Anatomy\nheart ::: pump\n" });
+    await session.open(NOTE);
+    // The Service appends `^blockid` to the Card's line, then announces the
+    // write through `index.changed`, which refreshes the open note.
+    disk.set(NOTE, "# Anatomy\nheart ::: pump ^a1b2c3\n");
+
+    await session.refresh();
+    expect(session.snapshot().draft).toBe("# Anatomy\nheart ::: pump ^a1b2c3\n");
+    expect(session.snapshot().dirty).toBe(false);
+    expect(saves).toEqual([]);
+  });
+
+  test("typing elsewhere in the note keeps both the typing and the stamp", async () => {
+    const { session, disk } = setup({ [NOTE]: "# Anatomy\nheart ::: pump\n\nNotes:\n" });
+    await session.open(NOTE);
+    session.edit("# Anatomy\nheart ::: pump\n\nNotes: the heart has four chambers\n");
+    disk.set(NOTE, "# Anatomy\nheart ::: pump ^a1b2c3\n\nNotes:\n");
+
+    await session.refresh();
+    expect(await session.flush()).toBe(true);
+    expect(disk.get(NOTE)).toBe("# Anatomy\nheart ::: pump ^a1b2c3\n\nNotes: the heart has four chambers\n");
+  });
+});
+
 describe("an external edit to the open note", () => {
   test("a clean editor reloads", async () => {
     const { session, disk } = setup({ "Core/a.md": "one\n" });
