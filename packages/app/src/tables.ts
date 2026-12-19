@@ -3,8 +3,7 @@ import { type Command, EditorView, WidgetType } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
-import katex from "katex";
-import { findMath } from "./math";
+import { findMath, renderMathHtml } from "./math";
 import { findImages, imageElement } from "./media";
 
 /**
@@ -149,7 +148,7 @@ export function renderCell(cell: HTMLElement, text: string, resolve: (target: st
       node: () => {
         const element = document.createElement("span");
         element.className = "cm-math";
-        element.innerHTML = katex.renderToString(span.tex, { displayMode: false, throwOnError: false });
+        element.innerHTML = renderMathHtml(span.tex, false);
         return element;
       },
     })),
