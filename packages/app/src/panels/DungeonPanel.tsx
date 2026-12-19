@@ -501,6 +501,16 @@ function Ended({
         <dd className="text-[var(--ink)] font-mono">{record.overrides}</dd>
         <dt className="text-[var(--ink-dim)]">Blocked attempts</dt>
         <dd className="text-[var(--ink)] font-mono">{record.blockedAttempts}</dd>
+        {record.cardsReviewed ? (
+          <>
+            <dt className="text-[var(--ink-dim)]">Cards reviewed</dt>
+            <dd className="text-[var(--ink)] font-mono">{record.cardsReviewed}</dd>
+            <dt className="text-[var(--ink-dim)]">Passed</dt>
+            <dd className="text-[var(--ink)] font-mono">
+              {Math.round(((record.cardsPassed ?? 0) / record.cardsReviewed) * 100)}%
+            </dd>
+          </>
+        ) : null}
       </dl>
       <button
         type="button"

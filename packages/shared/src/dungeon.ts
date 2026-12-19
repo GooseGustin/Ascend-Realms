@@ -79,6 +79,13 @@ export interface SessionRecord {
   overrides: number;
   blockedAttempts: number;
   reason: SessionEndReason;
+  /**
+   * Cards reviewed while the run lasted, counted from the Review Log. Absent
+   * when none were, so a Session without flashcards reads as it always did.
+   */
+  cardsReviewed?: number;
+  /** How many of those were not graded `again`. Present exactly when `cardsReviewed` is. */
+  cardsPassed?: number;
   /** The vault-relative Session note the record was appended to. */
   path: string;
 }
