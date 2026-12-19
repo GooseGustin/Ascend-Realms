@@ -14,6 +14,10 @@
 --
 -- headings_json is the trail of headings above the line, outermost first, so a
 -- failed Card can say where in its lecture note it came from.
+--
+-- ref_line is set only for a Card stored as a footnote definition at the end
+-- of the note: the line of its `[^cN]` marker, the passage it came from. Added
+-- in place, since the table is rebuildable and 011 bumps the schema version.
 
 CREATE TABLE IF NOT EXISTS cards (
   note_path     TEXT NOT NULL,
@@ -24,6 +28,7 @@ CREATE TABLE IF NOT EXISTS cards (
   front         TEXT NOT NULL,
   back          TEXT NOT NULL,
   headings_json TEXT NOT NULL,
+  ref_line      INTEGER,
   PRIMARY KEY (note_path, line_no, side)
 );
 

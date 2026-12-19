@@ -221,3 +221,68 @@ describe("findClozeSpans", () => {
     ]);
   });
 });
+
+describe("footnote-definition Cards (ADR-0034 amendment)", () => {
+  test("`[^c1]: q :: a` is a Card whose front is the question, not the label", () => {
+    expect(parseCardLine("[^c1]: Capital of France? :: Paris")).toEqual({
+      blockId: undefined,
+      footnoteId: "c1",
+      cards: [{ side: "fwd", front: "Capital of France?", back: "Paris" }],
+    });
+  });
+
+  test("`:::` is reversible, and a trailing block id is the identity, not text", () => {
+    const line = parseCardLine("[^c2]: hund ::: dog ^abc123");
+    expect(line.blockId).toBe("abc123");
+    expect(line.cards).toEqual([
+      { side: "fwd", front: "hund", back: "dog" },
+      { side: "rev", front: "dog", back: "hund" },
+    ]);
+  });
+
+  test("a plain footnote and a numeric id without `::` are not Cards", () => {
+    expect(parseCardLine("[^1]: just a note").cards).toEqual([]);
+    expect(parseCardLine("[^c1]: see std::vector").cards).toEqual([]);
+  });
+
+  test("findCards reports the marker line and the headings above the marker", () => {
+    const lines = [
+      "# Anatomy",
+      "## Heart",
+      "The heart pumps blood.[^c1]",
+      "## Lungs",
+      "Nothing here.",
+      "",
+      "---",
+      "",
+      "[^1]: an ordinary footnote",
+      "[^c1]: What pumps blood? :: The heart ^abc123",
+    ];
+    const cards = findCards(lines);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      line: 10,
+      refLine: 3,
+      blockId: "abc123",
+      headings: ["Anatomy", "Heart"],
+      front: "What pumps blood?",
+    });
+  });
+
+  test("a marker inside inline code or a fence is not the passage", () => {
+    const lines = ["# A", "`[^c1]` is syntax", "```", "[^c1]", "```", "# B", "real[^c1]", "", "[^c1]: q :: a"];
+    expect(findCards(lines)[0]).toMatchObject({ refLine: 7, headings: ["B"] });
+  });
+
+  test("a definition with no marker still works, with no refLine", () => {
+    const card = findCards(["# H", "[^c9]: q :: a"])[0];
+    expect(card?.refLine).toBeUndefined();
+    expect(card?.headings).toEqual(["H"]);
+  });
+
+  test("the old sibling forms keep working", () => {
+    const cards = findCards(["# H", "Paris is the capital", "Capital? :: Paris", "a {{c1::b}}", "x ::: y"]);
+    expect(cards.map((card) => card.side)).toEqual(["fwd", "c1", "fwd", "rev"]);
+    expect(cards.every((card) => card.refLine === undefined)).toBe(true);
+  });
+});

@@ -8,6 +8,13 @@
  * | `front :: back`                        | one, side `fwd`               |
  * | `front ::: back`                       | two, sides `fwd` and `rev`    |
  * | `… {{c1::answer}} … {{c2::ans::hint}}` | one per distinct `cN`         |
+ * | `[^cN]: front :: back`                 | one, side `fwd` (`:::`: two)  |
+ *
+ * The last form is how the editor's Card button stores a Q/A Card: a footnote
+ * definition in the note's footnotes area, with a `[^cN]` marker in the text it
+ * came from. Its identity is the `^blockid` ending the definition line, like
+ * any other Card's. A footnote definition without a spaced `::` is an ordinary
+ * footnote, and the older sibling-line forms above keep working.
  *
  * This is the only definition of the grammar. The Service's indexer reads Cards
  * with it, and the editor's Card button (issue #79) writes them with it, so the
@@ -49,6 +56,8 @@ export interface CardFace {
 export interface CardLine {
   /** The line's six-character `^blockid`, or undefined for a Card not yet reviewed. */
   blockId: string | undefined;
+  /** The `id` of `[^id]:` when the line is a footnote definition; absent otherwise. */
+  footnoteId?: string;
   /** Empty when the line is not a Card. */
   cards: CardFace[];
 }
@@ -63,7 +72,13 @@ export interface FoundCard extends CardFace {
    */
   text: string;
   blockId: string | undefined;
-  /** The headings above the Card, outermost first. */
+  /**
+   * For a footnote-definition Card, the 1-based line of its `[^id]` marker in
+   * the text, the passage the Card came from. Absent for every other Card, and
+   * when the marker is missing. `headings` then are the ones above the marker.
+   */
+  refLine?: number;
+  /** The headings above the Card (above its marker, for a footnote Card), outermost first. */
   headings: string[];
 }
 
@@ -79,6 +94,8 @@ export interface IndexedCard extends CardFace {
    */
   text: string;
   blockId: string | undefined;
+  /** See `FoundCard.refLine`: where to open the note for a footnote-definition Card. */
+  refLine?: number;
   /** The headings above the Card, outermost first. */
   headings: string[];
 }
@@ -178,6 +195,10 @@ const CLOZE = /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/dg;
 const SEPARATOR_PATTERN = /(?<=\s)(:{2,3})(?=\s)/;
 /** List bullet or number, optional checkbox, and any blockquote markers before them. */
 const LEADING_MARKER = /^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?)?/;
+/** A footnote definition's opening `[^id]:`, with the space after it. */
+const FOOTNOTE_DEFINITION = /^[ \t]*\[\^([^\]\s]+)\]:[ \t]*/;
+/** A `[^id]` footnote marker. */
+const FOOTNOTE_MARKER = /\[\^([^\]\s]+)\]/g;
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/;
 /**
  * A fence at any indent, after any blockquote markers, so a fence nested in a
@@ -336,12 +357,15 @@ function headingText(line: string): string | undefined {
 export function parseCardLine(line: string): CardLine {
   const blockId = BLOCK_ID_PATTERN.exec(line)?.[1];
   if (headingText(line) !== undefined) return { blockId, cards: [] };
-  const content = line
-    .replace(BLOCK_ID_PATTERN, "")
-    .replace(LEADING_MARKER, "")
-    .trimEnd();
+  const withoutId = line.replace(BLOCK_ID_PATTERN, "");
+  // A footnote definition's body is the Card, never its `[^id]:` label.
+  const footnote = FOOTNOTE_DEFINITION.exec(withoutId);
+  const content = footnote
+    ? withoutId.slice(footnote[0].length).trimEnd()
+    : withoutId.replace(LEADING_MARKER, "").trimEnd();
   const clozes = findClozes(content);
-  return { blockId, cards: clozes.length ? clozeCards(content, clozes) : separatorCards(content) };
+  const cards = clozes.length ? clozeCards(content, clozes) : separatorCards(content);
+  return { blockId, ...(footnote?.[1] ? { footnoteId: footnote[1] } : {}), cards };
 }
 
 /**
@@ -368,6 +392,10 @@ export function findCards(lines: readonly string[], startIndex = 0): FoundCard[]
   let listContent: number | undefined;
   // Whether the previous line was paragraph text, which an indented line continues rather than starting code.
   let paragraphOpen = false;
+  // Where each footnote marker first appears, with the headings above it, so a
+  // footnote-definition Card (which sits at the end of the note) can say which
+  // passage and section it came from.
+  const markers = new Map<string, { line: number; headings: string[] }>();
 
   lines.forEach((line, index) => {
     if (index < startIndex) return;
@@ -421,14 +449,23 @@ export function findCards(lines: readonly string[], startIndex = 0): FoundCard[]
     }
     paragraphOpen = true;
 
-    const { blockId, cards } = parseCardLine(line);
+    const { blockId, footnoteId, cards } = parseCardLine(line);
+    const trail = headings.map((entry) => entry.text);
+    if (footnoteId === undefined) {
+      for (const match of maskInlineCode(line).matchAll(FOOTNOTE_MARKER)) {
+        const id = match[1] ?? "";
+        if (!markers.has(id)) markers.set(id, { line: index + 1, headings: trail });
+      }
+    }
+    const marker = footnoteId === undefined ? undefined : markers.get(footnoteId);
     for (const card of cards) {
       found.push({
         ...card,
         line: index + 1,
         text: line,
         blockId,
-        headings: headings.map((entry) => entry.text),
+        ...(marker ? { refLine: marker.line } : {}),
+        headings: marker ? marker.headings : trail,
       });
     }
   });
