@@ -10,8 +10,9 @@ const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 
 /** The text of the first rule whose selector line starts with `selector`. */
 function rule(selector: string): string {
-  const start = css.indexOf(`${selector} {`);
-  expect(start).toBeGreaterThanOrEqual(0);
+  const start = css.indexOf(`
+${selector} {`) + 1;
+  expect(start).toBeGreaterThan(0);
   return css.slice(start, css.indexOf("}", start));
 }
 
@@ -35,7 +36,7 @@ describe("task pool composer", () => {
 
 describe("document lock", () => {
   test("html and body never scroll and do not chain scroll", () => {
-    const at = css.indexOf("html, body");
+    const at = css.indexOf("html, body {");
     const block = css.slice(at, css.indexOf("}", at));
     expect(block).toContain("overflow: hidden");
     expect(block).toContain("overscroll-behavior: none");
