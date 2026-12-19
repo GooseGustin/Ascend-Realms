@@ -3,6 +3,7 @@ import type { CardGrade, CardQueue, CardReviewRequest, CardReviewResult, CardSta
 import { CARD_GRADES } from "@ascend/shared";
 import { ArrowUpRight, Folder } from "lucide-react";
 import { api, describeError } from "../api";
+import { CardText } from "../cardText";
 import type { Span } from "../layout";
 import {
   cardOrigin,
@@ -246,7 +247,7 @@ export function FlashcardsWidget({
             setRevealed(true);
           }}
           onGrade={grade}
-          onOpen={() => onOpenCard(card.path, card.line)}
+          onOpen={() => onOpenCard(card.path, card.refLine ?? card.line)}
         />
       ) : (
         <Summary
@@ -399,9 +400,9 @@ function Review({
       {/* A fixed height, scrolling inside: revealing the back or moving to a
           longer Card never pushes the widgets below it. */}
       <div className="flashcards-card" tabIndex={-1}>
-        <p className="flashcards-face flashcards-front">{card.front}</p>
+        <p className="flashcards-face flashcards-front"><CardText text={card.front} /></p>
         {revealed ? (
-          <p className="flashcards-face flashcards-back">{card.back}</p>
+          <p className="flashcards-face flashcards-back"><CardText text={card.back} /></p>
         ) : (
           <button className="ghost-button compact flashcards-reveal" type="button" onClick={onReveal}>
             Show answer <kbd>Space</kbd>

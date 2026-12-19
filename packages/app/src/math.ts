@@ -1,4 +1,7 @@
 import katex from "katex";
+// KaTeX's chemistry extension: registers `\ce{…}` and `\pu{…}` with KaTeX once,
+// for every renderer below, so `$\ce{2H2 + O2 -> 2H2O}$` is a reaction.
+import "katex/contrib/mhchem";
 import { WidgetType } from "@codemirror/view";
 
 /**
@@ -74,6 +77,40 @@ export function findMath(text: string, excluded: readonly { from: number; to: nu
   return spans.sort((a, b) => a.from - b.from);
 }
 
+/**
+ * KaTeX's HTML for some TeX. Bad TeX comes back as KaTeX's own red error text
+ * and never throws. The one place the app calls KaTeX, so the editor, tables
+ * and the Flashcards widget all draw math, and chemistry, the same way. The
+ * returned string is KaTeX's output only: it escapes the TeX it was given.
+ */
+export function renderMathHtml(tex: string, display: boolean): string {
+  return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: "htmlAndMathml" });
+}
+
+/** A piece of plain text, or of math in it. */
+export type TextPiece = { math: false; text: string } | { math: true; tex: string; display: boolean };
+
+/**
+ * Splits plain text, such as a Card's front or back, into prose and math, so a
+ * caller can render the prose as text (escaped by whatever draws it) and only
+ * the math through KaTeX. Inline code is left as prose, as in a note.
+ */
+export function splitMath(text: string): TextPiece[] {
+  const code = [...text.matchAll(/`[^`\n]*`/g)].map((match) => ({
+    from: match.index,
+    to: match.index + match[0].length,
+  }));
+  const pieces: TextPiece[] = [];
+  let cursor = 0;
+  for (const span of findMath(text, code)) {
+    if (span.from > cursor) pieces.push({ math: false, text: text.slice(cursor, span.from) });
+    pieces.push({ math: true, tex: span.tex, display: span.display });
+    cursor = span.to;
+  }
+  if (cursor < text.length) pieces.push({ math: false, text: text.slice(cursor) });
+  return pieces;
+}
+
 /** Rendered math. TeX that does not parse shows KaTeX's own red error text, never throws. */
 export class MathWidget extends WidgetType {
   constructor(
@@ -90,11 +127,7 @@ export class MathWidget extends WidgetType {
   toDOM(): HTMLElement {
     const element = document.createElement(this.display ? "div" : "span");
     element.className = this.display ? "cm-math cm-math-display" : "cm-math";
-    element.innerHTML = katex.renderToString(this.tex, {
-      displayMode: this.display,
-      throwOnError: false,
-      output: "htmlAndMathml",
-    });
+    element.innerHTML = renderMathHtml(this.tex, this.display);
     return element;
   }
 
