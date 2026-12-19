@@ -205,7 +205,7 @@ const HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/;
  * list item is still a fence. Group 2 is the rest of the line: the info string
  * on an opening fence, and nothing but whitespace on a closing one.
  */
-const FENCE = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})(.*)$/;
+export const FENCE = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})(.*)$/;
 /** A list item's indent, marker and the spaces after it, which together give its content column. */
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
 

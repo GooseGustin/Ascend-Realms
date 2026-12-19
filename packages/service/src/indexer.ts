@@ -3,7 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Database } from "bun:sqlite";
 import type { IndexedCard, Note, Project, Realm, Task } from "@ascend/shared";
-import { findCards, parseReminderTime } from "@ascend/shared";
+import { FENCE, findCards, parseReminderTime } from "@ascend/shared";
 import { locateFrontmatter } from "./frontmatter.js";
 import {
   isRepeating,
@@ -75,10 +75,48 @@ function realmIdForPath(notePath: string, realmIds: Map<string, string>): string
   return realmIds.get(head) ?? null;
 }
 
-function titleFor(content: string, notePath: string): string {
-  const heading = content.split(/\r?\n/).find((line) => line.startsWith("# "));
-  const fromHeading = heading?.slice(2).trim();
-  return fromHeading || path.basename(notePath, ".md");
+/** An ATX H1: up to three spaces of indent, `# `, then text. `#tag` and `##` do not match. */
+const H1 = /^ {0,3}#(?:[ \t]+(.*))?$/;
+
+/**
+ * A note's title: its first ATX H1 outside the frontmatter block and outside
+ * fenced code, else the file name. A bare `startsWith("# ")` scan took a YAML
+ * comment or a shell comment in a code block for the title. Fences follow the
+ * Card indexer's rule: same character, at least as long, nothing after it.
+ */
+export function titleFor(content: string, notePath: string): string {
+  const text = content.replace(/\r\n?/g, "\n");
+  const bounds = locateFrontmatter(text);
+  const lines = bounds ? bounds.lines.slice(bounds.closing + 1) : text.split("\n");
+  let fence: { marker: string; length: number } | undefined;
+  for (const raw of lines) {
+    const line = raw.replace(/\n$/, "");
+    const fenceMatch = FENCE.exec(line);
+    const run = fenceMatch?.[1];
+    if (fence) {
+      if (
+        run !== undefined &&
+        run[0] === fence.marker &&
+        run.length >= fence.length &&
+        (fenceMatch?.[2] ?? "").trim() === ""
+      ) {
+        fence = undefined;
+      }
+      continue;
+    }
+    // A backtick fence's info string may not hold a backtick; that line is inline code.
+    if (run !== undefined && !(run.startsWith("`") && (fenceMatch?.[2] ?? "").includes("`"))) {
+      fence = { marker: run[0] ?? "`", length: run.length };
+      continue;
+    }
+    const match = H1.exec(line);
+    if (match) {
+      // Closing hashes only count when set off by a space: `# C#` keeps its `#`.
+      const heading = (match[1] ?? "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim();
+      if (heading) return heading;
+    }
+  }
+  return path.basename(notePath, ".md");
 }
 
 function tasksEnabled(frontmatter: Record<string, unknown>): boolean {
