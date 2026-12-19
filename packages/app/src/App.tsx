@@ -293,6 +293,19 @@ export function App() {
   const realmBackground = (realm?.config.view as Record<string, unknown> | undefined)?.background;
   const realmTone = typeof realmBackground === "string" && isLightColour(realmBackground) ? "light" : "dark";
 
+  // The Realm's colours live on .app-shell, which <html> cannot inherit from.
+  // Mirror them onto the root so the document behind the shell (before it
+  // paints, and in any overscroll) is the Realm's canvas, not the fallback.
+  useEffect(() => {
+    const root = document.documentElement;
+    const names = Object.keys(realmStyle);
+    for (const name of names) root.style.setProperty(name, String((realmStyle as Record<string, unknown>)[name]));
+    root.dataset.tone = realmTone;
+    return () => {
+      for (const name of names) root.style.removeProperty(name);
+    };
+  }, [realmStyle, realmTone]);
+
   const openTab = useCallback((path: string, forRealm: string) => {
     setOpenTabs((current) => {
       const existing = current[forRealm] ?? [];
