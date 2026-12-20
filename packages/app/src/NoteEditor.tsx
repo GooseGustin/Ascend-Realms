@@ -30,6 +30,8 @@ import { insertFootnote, selectionToolbar, toggleHighlight } from "./annotations
 import { cardKey } from "./cardButton";
 import { inTable, insertTable, nextCell, previousCell, tableEnter } from "./tables";
 import { InsertBar } from "./InsertBar";
+import { linkImageKeys, markPastedImageLinks } from "./linkImages";
+import { linkOpening } from "./linkOpen";
 import type { ReadingPosition } from "./api";
 import { capturePosition, clampPosition, startRestore, type Restore } from "./notes/readingPosition";
 
@@ -191,10 +193,13 @@ function baseExtensions(
         { key: "Mod-Shift-h", run: toggleHighlight },
         { key: "Mod-Alt-f", run: insertFootnote },
         cardKey,
+        ...linkImageKeys,
       ]),
     ),
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
     imageDropAndPaste,
+    markPastedImageLinks,
+    linkOpening,
     selectionToolbar,
     search({ top: true }),
     EditorState.readOnly.of(readOnly),

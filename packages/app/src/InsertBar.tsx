@@ -3,13 +3,16 @@ import type { EditorView } from "@codemirror/view";
 import {
   Columns3,
   Image as ImageIcon,
+  ImagePlus,
   Link2,
   Minus,
   Plus,
+  Replace,
   Rows3,
   Table as TableIcon,
   Upload,
 } from "lucide-react";
+import { markLinksAsImages, toggleLinkImage } from "./linkImages";
 import { insertImages } from "./media";
 import { addColumn, addRow, deleteColumn, deleteRow, insertTable } from "./tables";
 
@@ -95,6 +98,26 @@ export function InsertBar({
             }}
           />
         )}
+      </div>
+      <div className="insert-group" role="group" aria-label="Links as images">
+        <button
+          type="button"
+          className="insert-button"
+          title="Mark links as images: the selection, or the whole note (Ctrl+Alt+I)"
+          aria-label="Mark links as images"
+          onClick={() => run(markLinksAsImages)}
+        >
+          <ImagePlus className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          className="insert-button"
+          title="Toggle image on the link under the cursor (Ctrl+Alt+Shift+I)"
+          aria-label="Toggle image on the link under the cursor"
+          onClick={() => run(toggleLinkImage)}
+        >
+          <Replace className="w-3.5 h-3.5" />
+        </button>
       </div>
       <div className="insert-anchor">
         <button
