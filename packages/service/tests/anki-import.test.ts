@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { zipSync, strToU8 } from "fflate";
-import { createEmptyCard, fsrs, generatorParameters, Rating } from "ts-fsrs";
+import { createEmptyCard, fsrs, generatorParameters, Rating, type Grade } from "ts-fsrs";
 import type { AnkiImportReport } from "@ascend/shared";
 import { handleRequest, type RequestContext } from "../src/api.js";
 import { createAuthState } from "../src/auth.js";
@@ -370,7 +370,7 @@ describe("importing an .apkg", () => {
     // The reference: the same three real reviews of the first card through FSRS directly.
     const scheduler = fsrs(generatorParameters({ request_retention: 0.9, enable_fuzz: false }));
     let card = createEmptyCard(new Date(toLoggedMinute(at(2026, 1, 5))));
-    const history: Array<[number, Rating]> = [
+    const history: Array<[number, Grade]> = [
       [at(2026, 1, 5), Rating.Good],
       [at(2026, 1, 6), Rating.Good],
       [at(2026, 1, 16), Rating.Again],

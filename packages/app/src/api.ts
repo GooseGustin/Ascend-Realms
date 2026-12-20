@@ -1,4 +1,5 @@
 import type {
+  AnkiImportReport,
   DungeonOverview,
   CardQueue,
   CardReviewRequest,
@@ -114,7 +115,8 @@ function cardsQuery(realm: string, source: string | undefined): string {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body !== undefined && !headers.has("content-type")) {
+  // A FormData body carries its own multipart boundary; setting a type would break it.
+  if (init.body !== undefined && !headers.has("content-type") && !(init.body instanceof FormData)) {
     headers.set("content-type", "application/json");
   }
   // Add auth token to all requests
@@ -196,6 +198,13 @@ export const api = {
       headers: { "content-type": "image/webp" },
       body: image,
     }),
+  /** Imports an Anki export (.apkg or CSV) into a Realm; the report says what was written. */
+  importAnki: (realm: string, file: File) => {
+    const form = new FormData();
+    form.set("realm", realm);
+    form.set("file", file);
+    return request<AnkiImportReport>("/api/import/anki", { method: "POST", body: form });
+  },
   /** Renames a Realm's folder; links, pins and view state follow it. Core is refused. */
   renameRealm: (realm: string, name: string) =>
     request<{ from: string; to: string }>("/api/realm/rename", {

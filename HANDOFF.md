@@ -301,6 +301,7 @@ GET  /api/tasks?realm=           → { tasks }
 GET  /api/cards?realm=&source=   → { cards }   ScheduledCard[] (IndexedCard + text, state, due, intervals per grade in minutes); source is a folder/ (recursive) or a note, inside the Realm, else 400
 GET  /api/cards/queue?realm=&source= → CardQueue { cards, newRemaining }   learning due now, due, new (≤20 new/Realm/day), learning later today; interleaved across notes
 POST /api/cards/review { path, side, grade, blockId? | text, line? } → CardReviewResult   stamps ^blockid on first review (file lock), appends to Core/Reviews/YYYY-MM-DD.md; 404 card_not_found
+POST /api/import/anki  multipart { file, realm, deck? } → AnkiImportReport   .apkg (legacy collection) or CSV into <Realm>/Decks; anki21b is a 400 with the re-export instruction; 413 over the size caps; atomic with rollback (#80)
 POST /api/tasks   { path, text }                            → Task
 PATCH /api/tasks  { path, line, blockId?, done }            → { ok, written: string[] }
 DELETE /api/tasks { path, line, blockId? }                  → { ok }

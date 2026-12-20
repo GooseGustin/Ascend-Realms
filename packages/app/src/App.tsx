@@ -141,7 +141,7 @@ export function App() {
     choose: ((name: string) => void) | undefined;
   } | null>(null);
   /** Settings → Realms, when open. The gear opens it; its tab switches to Focus settings. */
-  const [realmSettings, setRealmSettings] = useState<"realms" | "trash" | null>(null);
+  const [realmSettings, setRealmSettings] = useState<"realms" | "trash" | "import" | null>(null);
   /** Moves when Core/Presets.md may have changed, so every view of the Presets reads them again. */
   const [presetRevision, setPresetRevision] = useState(0);
   // Bumped whenever a review was logged, here or elsewhere, so every
@@ -1214,6 +1214,7 @@ export function App() {
           onDelete={deleteRealm}
           trash={api.trash}
           onRestored={restoredFromTrash}
+          onImported={restoredFromTrash}
           initialPage={realmSettings}
           selectedRealm={selectedRealm}
           onSaveLayout={saveLayout}

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ChevronDown, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 import type { Realm } from "@ascend/shared";
-import { ApiError } from "../api";
+import { api, ApiError } from "../api";
 import { LayoutEditor } from "./LayoutEditor";
+import { AnkiImport, type AnkiImportClient } from "./AnkiImport";
 import { type TrashClient, TrashSettings } from "./TrashSettings";
 import type { LayoutEntry } from "../layout";
 import { WIDGET_CATALOGUE, type CatalogueWidget } from "./widgetCatalogue";
@@ -13,7 +14,7 @@ function layoutId(realm: string): string {
 }
 
 /** The pages of Settings, as tabs across its header. */
-export type SettingsPage = "realms" | "trash" | "focus";
+export type SettingsPage = "realms" | "trash" | "import" | "focus";
 
 /**
  * Settings → Realms: each Realm as a collapsible row. The collapsed row
@@ -41,6 +42,8 @@ export function RealmSettings({
   trash,
   onRestored,
   initialPage = "realms",
+  anki,
+  onImported,
   selectedRealm,
   onSaveLayout,
   catalogue = WIDGET_CATALOGUE,
@@ -67,9 +70,13 @@ export function RealmSettings({
   trash: TrashClient;
   /** Reloads the workspace after a restore. */
   onRestored: () => Promise<void>;
-  initialPage?: "realms" | "trash" | undefined;
+  initialPage?: "realms" | "trash" | "import" | undefined;
+  /** The Service's Anki import, for Settings → Import; the app's own client unless a test supplies one. */
+  anki?: AnkiImportClient | undefined;
+  /** Reloads the workspace after an import wrote notes. */
+  onImported?: (() => void) | undefined;
 }) {
-  const [page, setPage] = useState<"realms" | "trash">(initialPage);
+  const [page, setPage] = useState<"realms" | "trash" | "import">(initialPage);
   /** The one Realm whose Layout is showing; Settings opens on the Realm in front. */
   const [expanded, setExpanded] = useState<string | null>(selectedRealm ?? null);
   /** The Realm whose row is open for renaming or confirming a delete. */
@@ -149,6 +156,8 @@ export function RealmSettings({
 
         {page === "trash" ? (
           <TrashSettings client={trash} onRestored={onRestored} />
+        ) : page === "import" ? (
+          <AnkiImport realms={realms} selectedRealm={selectedRealm} client={anki ?? api} onImported={onImported} />
         ) : (
           <div className="realm-settings">
             <p className="text-[11px] text-[var(--ink-dim)] mb-3">
@@ -304,6 +313,7 @@ export function SettingsTabs({
   const pages: Array<[SettingsPage, string]> = [
     ["realms", "Realms"],
     ["trash", "Trash"],
+    ["import", "Import"],
     ["focus", "Focus"],
   ];
   return (
