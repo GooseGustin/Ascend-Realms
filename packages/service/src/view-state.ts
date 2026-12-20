@@ -28,11 +28,34 @@ export interface ViewState {
    * starts from its `open:` in `.realm.md`.
    */
   collapsed: Record<string, Record<string, boolean>>;
+  /**
+   * Vault-relative folder path to whether the user expanded it (`true`) or
+   * collapsed it (`false`) in the file explorer. A folder with no entry is
+   * one the user never toggled, so the app's default applies: collapsed,
+   * unless a note open as a tab is inside it.
+   */
+  folders: Record<string, boolean>;
+  /**
+   * Note path to where the reader left it: the editor's scroll offset and
+   * cursor. The app restores it when the note comes back, and it is dropped
+   * or rekeyed with the note.
+   */
+  positions: Record<string, ReadingPosition>;
 }
+
+/** Where a note was left: scroll offset in pixels, and the selection as document offsets. */
+export interface ReadingPosition {
+  scrollTop: number;
+  anchor: number;
+  head: number;
+}
+
+/** The most notes whose position is kept; the oldest entries go first. */
+export const MAX_POSITIONS = 200;
 
 /** The view state of a machine that has saved nothing. */
 export function emptyViewState(): ViewState {
-  return { realm: null, notes: {}, tabs: {}, collapsed: {} };
+  return { realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} };
 }
 
 const KEY = "view_state";
@@ -69,11 +92,30 @@ export function normaliseViewState(input: unknown): ViewState {
       return kept.length > 0 ? [[realm, Object.fromEntries(kept)] as const] : [];
     }),
   );
+  const folders: Record<string, boolean> = Object.fromEntries(
+    (isRecord(source.folders) ? Object.entries(source.folders) : []).filter(
+      (entry): entry is [string, boolean] => entry[0] !== "" && typeof entry[1] === "boolean",
+    ),
+  );
+  const isOffset = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0;
+  const positions: Record<string, ReadingPosition> = Object.fromEntries(
+    (isRecord(source.positions) ? Object.entries(source.positions) : [])
+      .flatMap(([path, value]) => {
+        if (path === "" || !isRecord(value)) return [];
+        const { scrollTop, anchor, head } = value;
+        if (!isOffset(scrollTop) || !isOffset(anchor) || !isOffset(head)) return [];
+        return [[path, { scrollTop, anchor, head }] as const];
+      })
+      .slice(-MAX_POSITIONS),
+  );
   return {
     realm: typeof source.realm === "string" && source.realm !== "" ? source.realm : null,
     notes,
     tabs,
     collapsed,
+    folders,
+    positions,
   };
 }
 

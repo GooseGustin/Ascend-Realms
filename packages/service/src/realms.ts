@@ -108,6 +108,8 @@ export async function renameRealm(
     tabs: move(view.tabs, (list) => list.map((tab) => remapPath(tab, from, to))),
     // Widget keys are not paths, so only the Realm key moves.
     collapsed: move(view.collapsed, (widgets) => widgets),
+    folders: move(view.folders, (open) => open),
+    positions: move(view.positions, (position) => position),
   });
 
   await rebuildIndex(context.database, context.vault);
@@ -140,6 +142,8 @@ export async function deleteRealm(
     notes: keep(view.notes),
     tabs: keep(view.tabs),
     collapsed: keep(view.collapsed),
+    folders: keep(view.folders),
+    positions: keep(view.positions),
   });
 
   await rebuildIndex(context.database, context.vault);

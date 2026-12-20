@@ -45,6 +45,9 @@ describe("Rename from the explorer", () => {
         realm="Coding"
         files={FILES}
         selected={null}
+        folders={{}}
+        openNotes={[]}
+        onToggleFolder={() => undefined}
         loading={false}
         onSelect={() => undefined}
         onNewNote={() => undefined}

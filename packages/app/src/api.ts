@@ -31,6 +31,21 @@ export interface ViewState {
    * the user last left each widget on that Realm's page (ADR-0035).
    */
   collapsed: Collapsed;
+  /**
+   * Folder path to `true` (the user expanded it) or `false` (collapsed it) in
+   * the file explorer. A folder with no entry follows the default: collapsed,
+   * unless a note open as a tab is inside it.
+   */
+  folders: Record<string, boolean>;
+  /** Note path to where the reader left it, restored when the note comes back. */
+  positions: Record<string, ReadingPosition>;
+}
+
+/** The editor's scroll offset in pixels, and its selection as document offsets. */
+export interface ReadingPosition {
+  scrollTop: number;
+  anchor: number;
+  head: number;
 }
 
 /** Per Realm, the widgets the user collapsed (`true`) or expanded (`false`). */
@@ -427,8 +442,14 @@ export const api = {
     }),
   /** The Realm in front and the last note per Realm, so a reload lands back there. */
   viewState: () => request<ViewState>("/api/view-state"),
-  setViewState: (state: ViewState) =>
-    request<ViewState>("/api/view-state", { method: "PUT", body: JSON.stringify(state) }),
+  setViewState: (state: ViewState, options: { keepalive?: boolean } = {}) =>
+    request<ViewState>("/api/view-state", {
+      method: "PUT",
+      body: JSON.stringify(state),
+      // A page being hidden or closed cancels an ordinary fetch; keepalive lets
+      // the last reading position out.
+      ...(options.keepalive ? { keepalive: true } : {}),
+    }),
   pins: () => request<{ pins: string[] }>("/api/pins"),
   setPins: (pins: string[]) =>
     request<{ pins: string[] }>("/api/pins", {

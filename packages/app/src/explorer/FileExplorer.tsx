@@ -33,6 +33,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import type { RelocateMode } from "./DestinationPicker";
+import { folderIsOpen, foldersToReveal, type FolderChoices } from "./folderState";
 import { treeKeyMove } from "./treeKeys";
 
 /**
@@ -350,6 +351,9 @@ function Branch({
   onRename,
   onRelocate,
   onDelete,
+  folders,
+  revealed,
+  onToggleFolder,
 }: {
   node: ExplorerNode;
   depth: number;
@@ -360,8 +364,13 @@ function Branch({
   onRename: (source: string) => void;
   onRelocate: (mode: RelocateMode, source: string) => void;
   onDelete: (source: string) => void;
+  /** What the user chose for each folder they toggled. */
+  folders: FolderChoices;
+  /** The folders holding an open note, which show open unless the user chose otherwise. */
+  revealed: ReadonlySet<string>;
+  onToggleFolder: (folder: string, open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(true);
+  const open = folderIsOpen(folders, node.path, revealed);
   const isFolder = node.children.length > 0;
 
   if (!isFolder) {
@@ -408,7 +417,7 @@ function Branch({
           </>
         }
         text={`${node.name}/`}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => onToggleFolder(node.path, !open)}
         action={
           <>
             <button
@@ -457,6 +466,9 @@ function Branch({
             onRename={onRename}
             onRelocate={onRelocate}
             onDelete={onDelete}
+            folders={folders}
+            revealed={revealed}
+            onToggleFolder={onToggleFolder}
           />
         ))}
     </div>
@@ -614,8 +626,16 @@ export function FileExplorer({
   onRename,
   onRelocate,
   onDelete,
+  folders,
+  openNotes,
+  onToggleFolder,
 }: {
   realm: string;
+  /** The user's open/closed choice per folder they toggled; see `folderState.ts`. */
+  folders: FolderChoices;
+  /** The notes open as tabs, and the selected one: their folders show open by default. */
+  openNotes: readonly (string | null)[];
+  onToggleFolder: (folder: string, open: boolean) => void;
   purpose?: string | undefined;
   /** Hides the sidebar; `SidebarEdge` brings it back. */
   onCollapse: () => void;
@@ -635,6 +655,7 @@ export function FileExplorer({
 }) {
   const tree = useMemo(() => buildTree(files, realm), [files, realm]);
   const isCore = realm === "Core";
+  const revealed = useMemo(() => foldersToReveal(openNotes), [openNotes]);
 
   // Newest first: yesterday's note matters more than one from March.
   const daily = useMemo(
@@ -811,6 +832,9 @@ export function FileExplorer({
               onRename={onRename}
               onRelocate={onRelocate}
               onDelete={onDelete}
+              folders={folders}
+              revealed={revealed}
+              onToggleFolder={onToggleFolder}
             />
           ))
         )}

@@ -45,6 +45,8 @@ describe("renameRealm", () => {
       notes: { Studying: "Studying/Notes.md" },
       tabs: { Studying: ["Studying/Notes.md"] },
       collapsed: { Studying: { notes: true, "task-pool": false }, Core: { notes: true } },
+      folders: { "Studying/Sub": true, "Core/Daily": false },
+      positions: { "Studying/Notes.md": { scrollTop: 40, anchor: 3, head: 3 } },
     });
     const changed: string[][] = [];
     const result = await renameRealm({ vault, database, onChange: (paths) => changed.push(paths) }, "Studying", "Reading");
@@ -61,6 +63,8 @@ describe("renameRealm", () => {
       notes: { Reading: "Reading/Notes.md" },
       tabs: { Reading: ["Reading/Notes.md"] },
       collapsed: { Reading: { notes: true, "task-pool": false }, Core: { notes: true } },
+      folders: { "Reading/Sub": true, "Core/Daily": false },
+      positions: { "Reading/Notes.md": { scrollTop: 40, anchor: 3, head: 3 } },
     });
     expect(queryRealms(database).map((realm) => realm.path)).toContain("Reading");
     expect(changed).toEqual([["Studying", "Reading"]]);
@@ -119,6 +123,8 @@ describe("deleteRealm", () => {
       notes: { Studying: "Studying/Notes.md", Core: "Core/Inbox.md" },
       tabs: { Studying: ["Studying/Notes.md"] },
       collapsed: { Studying: { notes: true }, Core: { notes: false } },
+      folders: { "Studying/Sub": true, "Core/Daily": true },
+      positions: { "Studying/Notes.md": { scrollTop: 1, anchor: 0, head: 0 }, "Core/Inbox.md": { scrollTop: 2, anchor: 0, head: 0 } },
     });
     const { trashed } = await deleteRealm({ vault, database, cacheDirectory }, "Studying");
 
@@ -131,6 +137,8 @@ describe("deleteRealm", () => {
       notes: { Core: "Core/Inbox.md" },
       tabs: {},
       collapsed: { Core: { notes: false } },
+      folders: { "Core/Daily": true },
+      positions: { "Core/Inbox.md": { scrollTop: 2, anchor: 0, head: 0 } },
     });
 
     const trashContext = { vault, cacheDirectory, database };

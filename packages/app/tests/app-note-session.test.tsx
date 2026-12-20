@@ -63,7 +63,7 @@ async function route(url: URL, init: RequestInit | undefined): Promise<Response>
   const method = init?.method ?? "GET";
   const path = url.pathname;
   if (path === "/api/handshake") return json({ ok: true, port: 1, vault: "v", environment: "development" });
-  if (path === "/api/view-state") return json({ realm: "Core", notes: {}, tabs: {}, collapsed: {} });
+  if (path === "/api/view-state") return json({ realm: "Core", notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} });
   if (path === "/api/bootstrap") return json({ ok: true, vault: "v", realms: REALMS, files: [...disk.keys()], inboxCount: 0 });
   if (path === "/api/status") return json({ ok: true, port: 1, gitState: "unavailable" });
   if (path === "/api/tasks" && method === "GET") return json({ tasks: tasksIn(url.searchParams.get("realm") ?? "") });
