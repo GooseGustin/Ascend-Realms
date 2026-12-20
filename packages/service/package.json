@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@ascend/shared": "workspace:*",
+    "fflate": "0.8.4",
     "ts-fsrs": "5.4.2",
     "zod": "^3.22.4"
   },
