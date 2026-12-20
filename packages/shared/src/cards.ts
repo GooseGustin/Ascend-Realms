@@ -351,18 +351,28 @@ function headingText(line: string): string | undefined {
 }
 
 /**
+ * The part of a Card line that holds the Card: the line without its
+ * `^blockid`, its footnote label (`[^c1]:`), its list bullet and its
+ * blockquote markers. The Anki export reads a cloze line's text from here.
+ */
+export function cardLineContent(line: string): string {
+  const withoutId = line.replace(BLOCK_ID_PATTERN, "");
+  const footnote = FOOTNOTE_DEFINITION.exec(withoutId);
+  return footnote
+    ? withoutId.slice(footnote[0].length).trimEnd()
+    : withoutId.replace(LEADING_MARKER, "").trimEnd();
+}
+
+/**
  * The Cards one line makes, ignoring whether it sits in a code fence: use
  * `findCards` for a whole note. A heading makes none.
  */
 export function parseCardLine(line: string): CardLine {
   const blockId = BLOCK_ID_PATTERN.exec(line)?.[1];
   if (headingText(line) !== undefined) return { blockId, cards: [] };
-  const withoutId = line.replace(BLOCK_ID_PATTERN, "");
   // A footnote definition's body is the Card, never its `[^id]:` label.
-  const footnote = FOOTNOTE_DEFINITION.exec(withoutId);
-  const content = footnote
-    ? withoutId.slice(footnote[0].length).trimEnd()
-    : withoutId.replace(LEADING_MARKER, "").trimEnd();
+  const footnote = FOOTNOTE_DEFINITION.exec(line.replace(BLOCK_ID_PATTERN, ""));
+  const content = cardLineContent(line);
   const clozes = findClozes(content);
   const cards = clozes.length ? clozeCards(content, clozes) : separatorCards(content);
   return { blockId, ...(footnote?.[1] ? { footnoteId: footnote[1] } : {}), cards };
