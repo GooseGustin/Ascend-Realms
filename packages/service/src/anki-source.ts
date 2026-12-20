@@ -364,6 +364,12 @@ export function parseDelimited(text: string, delimiter: string): string[][] {
 
 const SEPARATORS: Record<string, string> = { tab: "\t", comma: ",", semicolon: ";", pipe: "|", space: " " };
 
+/** The Card shape a CSV's `#notetype` names: cloze, or reversed, else a plain front and back. */
+function kindOfTypeName(name: string): NoteKind {
+  if (/cloze/i.test(name)) return "cloze";
+  return /revers/i.test(name) ? "reversed" : "basic";
+}
+
 /**
  * Reads a CSV: front, back and an optional tags column, no history. Anki's own
  * text export opens with `#separator:` and `#html:` lines, which are honoured;
@@ -374,6 +380,8 @@ export function readCsv(text: string, deck: string): SourceSet {
   let body = text.startsWith("﻿") ? text.slice(1) : text;
   let delimiter: string | undefined;
   let html = false;
+  let fileKind: NoteKind = "basic";
+  let typeColumn: number | undefined;
   // Header lines are `#key:value`; they end at the first line that is not one.
   for (;;) {
     const match = /^#([A-Za-z ]+):([^\r\n]*)(?:\r?\n|$)/.exec(body);
@@ -382,6 +390,10 @@ export function readCsv(text: string, deck: string): SourceSet {
     const value = (match[2] ?? "").trim();
     if (key === "separator") delimiter = SEPARATORS[value.toLowerCase()] ?? (value.length === 1 ? value : undefined);
     if (key === "html") html = value.toLowerCase() === "true";
+    // The note type, for the whole file or per row from a column (what an
+    // Ascend export writes, #81); anything else is a plain front and back.
+    if (key === "notetype") fileKind = kindOfTypeName(value);
+    if (key === "notetype column") typeColumn = Number.parseInt(value, 10) - 1;
     body = body.slice(match[0].length);
   }
   if (delimiter === undefined) {
@@ -394,13 +406,14 @@ export function readCsv(text: string, deck: string): SourceSet {
 
   const notes: SourceNote[] = rows.map((row, index) => {
     const [front = "", back = "", tags = ""] = row;
+    const kind = typeColumn !== undefined && typeColumn >= 0 ? kindOfTypeName(row[typeColumn] ?? "") : fileKind;
     return {
       // A row has no guid, so its identity is its deck and text: the same row
       // in the same deck is the same Card on every import.
       guid: createHash("sha256").update(`csv\0${deck}\0${front}\0${back}`).digest("hex").slice(0, 32),
       order: index,
       deck,
-      kind: "basic",
+      kind,
       typeName: "CSV row",
       fields: [front, back],
       tags: tags.split(/[\s,]+/).filter(Boolean),

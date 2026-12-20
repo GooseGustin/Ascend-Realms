@@ -85,6 +85,22 @@ export function deriveBlockId(realm: string, guid: string, attempt: number): str
   return id;
 }
 
+const EXPORT_GUID = /^asc-([A-Za-z0-9]{6})$/;
+
+/**
+ * The Anki guid an Ascend export gives a Card line: `asc-` and its block id
+ * (#81). Reading it back (`blockIdOfGuid`) is what makes an export imported
+ * into a fresh vault write the same `^blockid` on the same line.
+ */
+export function exportGuid(blockId: string): string {
+  return `asc-${blockId}`;
+}
+
+/** The block id an Ascend export's guid carries, or `undefined` for any other guid. */
+export function blockIdOfGuid(guid: string): string | undefined {
+  return EXPORT_GUID.exec(guid)?.[1];
+}
+
 /**
  * One deck-name segment as a file or folder name that is safe on every
  * filesystem and inside the vault's path rules: no separator, colon, wiki-link
@@ -328,8 +344,11 @@ export async function importAnki(context: AnkiImportContext, input: AnkiImportIn
     const lookup = context.database.query("SELECT note_path FROM blocks WHERE block_id = ?");
     const claimed = new Set<string>();
     const claim = (guid: string): { blockId: string; existingPath: string | undefined } => {
+      // An Ascend export carries its own block id; it is tried first, and a
+      // clash with another Realm's id steps on to the derived ones.
+      const carried = blockIdOfGuid(guid);
       for (let attempt = 0; ; attempt += 1) {
-        const blockId = deriveBlockId(realm, guid, attempt);
+        const blockId = carried !== undefined && attempt === 0 ? carried : deriveBlockId(realm, guid, carried === undefined ? attempt : attempt - 1);
         if (claimed.has(blockId)) continue;
         const inDeck = idsInDeckNotes.get(blockId);
         const rows = lookup.all(blockId) as Array<{ note_path: string }>;

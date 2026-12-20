@@ -14,6 +14,7 @@ import { resolveVaultNote } from "./vault-path.js";
 import { readPins, readViewState, writePins, writeViewState } from "./view-state.js";
 import { deleteRealm, renameRealm } from "./realms.js";
 import { readVaultImage, saveAttachment } from "./attachments.js";
+import { exportAnki } from "./anki-export.js";
 import { importAnki } from "./anki-import.js";
 import { MAX_ARCHIVE_BYTES } from "./anki-source.js";
 import { withFileLock } from "./write-lock.js";
@@ -523,6 +524,27 @@ export async function handleRequest(request: Request, context: RequestContext): 
         request,
         port,
       );
+    }
+    // Cards as an Anki `.apkg` or CSV: `scope` is realm, folder or note, and
+    // `path` names it. A download; nothing is written into the vault.
+    if (url.pathname === "/api/export/anki" && request.method === "GET") {
+      const exported = await exportAnki(context, {
+        scope: url.searchParams.get("scope"),
+        path: url.searchParams.get("path"),
+        format: url.searchParams.get("format"),
+      });
+      return new Response(new Blob([exported.bytes as Uint8Array<ArrayBuffer>]), {
+        headers: {
+          "content-type": exported.contentType,
+          "content-disposition": `attachment; filename="${exported.filename}"`,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-ascend-notes": String(exported.notes),
+          "x-ascend-cards": String(exported.cards),
+          "x-ascend-media": String(exported.media),
+          ...corsHeaders(request, port),
+        },
+      });
     }
     if (url.pathname === "/api/view-state" && request.method === "GET") {
       return sendJson(readViewState(context.database), {}, request, port);
