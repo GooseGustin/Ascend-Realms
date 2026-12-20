@@ -1181,6 +1181,22 @@ button, input, textarea { font: inherit; color: inherit; }
 .settings-tabs button:hover { color: var(--ink); background: var(--realm-wash); }
 .settings-tabs button.active { color: var(--realm-accent-text); background: var(--realm-wash-hover); }
 .realm-settings { padding: 16px 20px; overflow-y: auto; }
+/* Settings → Import: the Anki file and Realm pickers, and the report after. */
+.anki-import-form { display: flex; flex-direction: column; gap: 12px; max-width: 28rem; }
+.anki-import-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-dim); }
+.anki-import-field input[type="file"] { font-size: 12px; color: var(--ink); }
+.anki-import-field input[type="file"]::file-selector-button {
+  margin-right: 8px; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 11px; font-weight: 600;
+  color: var(--ink); background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border: 1px solid var(--realm-hairline-strong);
+}
+.anki-import-report { border: 1px solid var(--realm-hairline); border-radius: 8px; padding: 10px 12px; }
+.anki-import-facts { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.anki-import-facts > div { display: grid; grid-template-columns: 11rem 1fr; gap: 8px; }
+.anki-import-facts dt { color: var(--ink-dim); }
+.anki-import-facts dd { color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
+.anki-import-tally { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 560px) { .anki-import-facts > div { grid-template-columns: 1fr; gap: 0; } }
 /* A Realm row: the header and, when expanded, its Layout (ADR-0035). */
 .realm-settings-item { border: 1px solid var(--realm-hairline); border-radius: 8px; }
 .realm-settings-item.expanded { border-color: var(--realm-hairline-strong); }

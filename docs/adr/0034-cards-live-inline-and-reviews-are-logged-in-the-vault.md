@@ -138,3 +138,22 @@ so the schema version moves to 011.
 **Math and chemistry.** A Card's front and back draw `$…$` and `$$…$$` with KaTeX (`throwOnError: false`).
 The prose around the math is escaped as text; only KaTeX's output is inserted as HTML. KaTeX's mhchem
 extension is loaded once, so `$\ce{2H2 + O2 -> 2H2O}$` renders in the editor, tables and the widget.
+
+## Amendment: Anki import identity
+
+Accepted, 2026-12-20 (#80). Import adds no state outside the vault and the cache.
+
+- **A re-import finds its own lines by block id.** Each Anki note's `^blockid` is derived from its `guid`:
+  six base-62 characters of SHA-256 over the Realm, the guid and an attempt number, the attempt stepping past a
+  collision deterministically (notes are claimed in Anki note-id order, so a re-import steps the same way). A
+  block id already present anywhere in the target Realm is "already imported": the line is left untouched, which
+  also keeps a deck note the user moved or edited. A CSV row has no guid, so its identity is a hash of its deck
+  and text.
+- **Review entries are identical by time, grade, side and block id**, compared with multiplicity against the
+  day's log, never by note path, so a moved deck note is not imported again as a second history.
+- **Rejected: a mapping table in the cache.** It would be lost on a schema bump or a new machine, and the
+  derivation recomputes the same answer without it. **Rejected: a guid comment on each line**, which would be an
+  app-only convention in the user's note.
+- **Costs.** Only the legacy collection (`collection.anki21`/`anki2`) is read; the zstd `anki21b` is refused.
+  A line deleted from the Realm comes back on the next import of the same file; edits made in Anki after the
+  first import are not merged into lines that already exist.
