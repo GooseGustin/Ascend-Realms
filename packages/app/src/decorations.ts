@@ -19,6 +19,8 @@ import {
   listFootnotes,
 } from "./annotations";
 import { findImages, ImageWidget, imageResolver } from "./media";
+import { findLinks } from "./linkImages";
+import { openableHref } from "./linkOpen";
 import { TableWidget } from "./tables";
 import type { SyntaxNode } from "@lezer/common";
 import { findClozeSpans, parseCardLine, parseReminderTime } from "@ascend/shared";
@@ -265,6 +267,37 @@ class LinkWidget extends WidgetType {
       this.follow(this.link);
     };
     return anchor;
+  }
+
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+/**
+ * The small arrow that stands where a rendered link's address was. Clicking
+ * it asks to open the link; the gesture itself is `linkOpening`'s, which reads
+ * the address from `data-link-open`. It does not ignore events, or CodeMirror
+ * would never offer the click to that handler.
+ */
+export class LinkOpenWidget extends WidgetType {
+  constructor(readonly href: string) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return other instanceof LinkOpenWidget && other.href === this.href;
+  }
+
+  override toDOM(): HTMLElement {
+    const arrow = document.createElement("span");
+    arrow.className = "cm-link-arrow";
+    arrow.textContent = "↗";
+    arrow.dataset.linkOpen = this.href;
+    arrow.setAttribute("role", "button");
+    arrow.setAttribute("aria-label", "Open link");
+    arrow.title = `Open ${this.href}`;
+    return arrow;
   }
 
   override ignoreEvent(): boolean {
@@ -533,6 +566,29 @@ export function buildPreview(
     if (nearCursor(state, highlight.from, highlight.to, focused)) continue;
     decorations.push(Decoration.replace({}).range(highlight.from, highlight.from + 2));
     decorations.push(Decoration.replace({}).range(highlight.to - 2, highlight.to));
+  }
+  // A Markdown link off the cursor shows only its text, underlined, with a
+  // small arrow where the address was. The text is marked rather than
+  // replaced, so emphasis inside a label keeps its look. Ctrl/Cmd+click on the
+  // text or a click on the arrow asks to open it (`linkOpen.ts`); a plain click
+  // moves the cursor in, which turns the line back into source. A destination
+  // that may not open is drawn inert, with no arrow.
+  for (const link of findLinks(text, covered())) {
+    if (link.image || link.attachment || link.labelTo <= link.labelFrom) continue;
+    if (nearCursor(state, link.from, link.to, focused)) continue;
+    const href = openableHref(link.destination);
+    decorations.push(Decoration.replace({}).range(link.from, link.labelFrom));
+    decorations.push(
+      Decoration.mark({
+        class: href ? "cm-mdlink" : "cm-mdlink cm-mdlink-inert",
+        attributes: href
+          ? { "data-link-url": href, title: `${href}\nCtrl+click to open` }
+          : { title: "This link cannot be opened from the note" },
+      }).range(link.labelFrom, link.labelTo),
+    );
+    decorations.push(
+      Decoration.replace(href ? { widget: new LinkOpenWidget(href) } : {}).range(link.labelTo, link.to),
+    );
   }
   // A cloze off the cursor is a pill holding its answer, so the line reads as
   // prose with the Card's blanks marked. The shared grammar decides what is a

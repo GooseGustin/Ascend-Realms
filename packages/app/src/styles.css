@@ -487,10 +487,56 @@ button, input, textarea { font: inherit; color: inherit; }
 /* Images: as wide as the note at most; a width from `|300` wins. */
 .cm-image-wrap { display: block; padding: 4px 0; }
 .cm-image { display: block; max-width: 100%; height: auto; border-radius: 6px; }
-.cm-image-missing {
-  display: inline-block; padding: 4px 8px; border-radius: 6px; font-size: 12px;
-  color: var(--text-dim); background: var(--realm-wash); border: 1px dashed var(--realm-hairline-strong);
+/* An image that would not load becomes a link-styled chip: the alt text, then
+   where it points. A wrongly marked link thus degrades to a link. */
+.cm-image-chip {
+  display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%;
+  padding: 2px 8px; border-radius: 999px; font-size: 13px; cursor: pointer;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
 }
+.cm-image-chip-label { text-decoration: underline; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-image-chip-host { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.cm-image-chip-inert { cursor: default; color: var(--text-dim); border-style: dashed; background: var(--realm-wash); }
+.cm-image-chip-inert .cm-image-chip-label { text-decoration: none; }
+
+/* A Markdown link drawn off the cursor: its text, then a small arrow. Ctrl/Cmd+click
+   or the arrow asks to open it; a plain click edits the source. */
+.cm-mdlink {
+  color: var(--accent); cursor: text; text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-underline-offset: 3px;
+}
+.cm-mdlink-inert { color: var(--text-dim); text-decoration-style: dotted; }
+.cm-link-arrow {
+  display: inline-block; margin-left: 2px; padding: 0 3px; border-radius: 4px;
+  font-size: .8em; line-height: 1.2; cursor: pointer; color: var(--accent);
+  vertical-align: baseline;
+}
+.cm-link-arrow:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+/* The "Open example.com in your browser?" question; shaped like the Card popover. */
+.cm-tooltip.cm-link-popover {
+  display: flex; flex-direction: column; gap: 6px; width: 300px; padding: 10px;
+  border-radius: 10px; font-size: 12px; color: var(--ink);
+  background: var(--realm-bg-elevated); border: 1px solid var(--realm-hairline-strong);
+  box-shadow: 0 8px 24px rgb(0 0 0 / .32);
+}
+.cm-link-question { margin: 0; font-weight: 600; }
+.cm-link-address {
+  display: block; padding: 5px 7px; border-radius: 6px; font-family: var(--mono); font-size: 11px;
+  background: var(--realm-wash); border: 1px solid var(--realm-hairline);
+  overflow-wrap: anywhere; user-select: all;
+}
+.cm-link-hint { margin: 0; color: var(--ink-dim); }
+.cm-link-actions { display: flex; justify-content: flex-end; gap: 4px; }
+.cm-link-actions button {
+  border: none; background: none; cursor: pointer; color: var(--ink);
+  font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 6px;
+}
+.cm-link-actions button:hover { background: var(--realm-wash-hover); }
+.cm-link-actions .cm-link-open-button { background: var(--realm-accent); color: var(--on-accent); }
+.cm-link-actions .cm-link-open-button:hover { background: var(--accent); }
 
 /* Tables: edited in place. A "+" strip on the right adds a column, one
    underneath adds a row; the small tools above appear while you are in it. */

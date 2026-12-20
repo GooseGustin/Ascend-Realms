@@ -1,5 +1,6 @@
 import { Facet } from "@codemirror/state";
 import { EditorView, WidgetType } from "@codemirror/view";
+import { displayTarget, openableHref } from "./linkOpen";
 
 /**
  * Images in a note, in the two spellings a vault uses: Markdown's
@@ -73,7 +74,51 @@ export function resolverFor(notePath: string): (target: string) => string {
       : `/api/file?ref=${encodeURIComponent(target)}&from=${encodeURIComponent(notePath)}`;
 }
 
-/** Builds the `<img>` for a target, with a readable stand-in when it cannot load. */
+/**
+ * What stands in for an image that would not load: a link-styled chip with the
+ * alt text and, for a web address, its host. A link a paste wrongly marked as
+ * an image (`![page](https://example.com/article)`) thus degrades to something
+ * that reads and works as a link, not to a broken-image box. A web address can
+ * be opened with Ctrl/Cmd+click on the chip or a click on its arrow, through
+ * the same question as any link (`linkOpen.ts`); a vault path, which has no
+ * host and nowhere to go, is shown as plain text and says so.
+ */
+export function imageFallback(target: string, alt: string): HTMLElement {
+  const href = openableHref(target);
+  const chip = document.createElement("span");
+  chip.className = href ? "cm-image-chip" : "cm-image-chip cm-image-chip-inert";
+  chip.setAttribute("role", "link");
+
+  const label = document.createElement("span");
+  label.className = "cm-image-chip-label";
+  const name = alt.trim() || target.split(/[\\/]/).pop() || target;
+  label.textContent = name;
+  chip.append(label);
+
+  if (href) {
+    chip.dataset.linkUrl = href;
+    chip.title = `${href}\nThe image did not load. Ctrl+click to open the link.`;
+    const host = document.createElement("span");
+    host.className = "cm-image-chip-host";
+    host.textContent = displayTarget(href);
+    const arrow = document.createElement("span");
+    arrow.className = "cm-link-arrow";
+    arrow.textContent = "↗";
+    arrow.dataset.linkOpen = href;
+    arrow.setAttribute("role", "button");
+    arrow.setAttribute("aria-label", "Open link");
+    chip.append(host, arrow);
+  } else {
+    chip.title = isExternal(target) ? `Image could not load: ${target}` : `Image not found: ${target}`;
+    const where = document.createElement("span");
+    where.className = "cm-image-chip-host";
+    where.textContent = isExternal(target) ? "could not load" : "not found";
+    chip.append(where);
+  }
+  return chip;
+}
+
+/** Builds the `<img>` for a target, which turns into a link chip if it cannot load. */
 export function imageElement(src: string, target: string, alt: string, width: number | undefined): HTMLElement {
   const image = document.createElement("img");
   image.className = "cm-image";
@@ -82,15 +127,7 @@ export function imageElement(src: string, target: string, alt: string, width: nu
   image.loading = "lazy";
   image.draggable = false;
   if (width) image.style.width = `${width}px`;
-  image.addEventListener("error", () => {
-    const missing = document.createElement("span");
-    missing.className = "cm-image-missing";
-    // An online image fails when the machine is offline; say which it was.
-    missing.textContent = isExternal(target)
-      ? `Image could not load (offline?): ${target}`
-      : `Image not found: ${target}`;
-    image.replaceWith(missing);
-  });
+  image.addEventListener("error", () => image.replaceWith(imageFallback(target, alt)));
   return image;
 }
 

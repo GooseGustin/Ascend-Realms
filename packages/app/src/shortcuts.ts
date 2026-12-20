@@ -48,6 +48,8 @@ export const SHORTCUTS: readonly ShortcutRow[] = [
   { keys: "Mod+Alt+F", description: "Add a footnote at the cursor and type its note at the end" },
   { keys: "Mod+Alt+C", description: "Make a Card from the selection: a cloze, or a question and answer" },
   { keys: "Mod+Alt+T", description: "Insert a table" },
+  { keys: "Mod+Alt+I", description: "Mark links to images as images (the selection, or the whole note)" },
+  { keys: "Mod+Alt+Shift+I", description: "Add or remove the image mark on the link under the cursor" },
 ];
 
 /**
