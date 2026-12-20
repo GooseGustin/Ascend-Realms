@@ -14,6 +14,8 @@ import { resolveVaultNote } from "./vault-path.js";
 import { readPins, readViewState, writePins, writeViewState } from "./view-state.js";
 import { deleteRealm, renameRealm } from "./realms.js";
 import { readVaultImage, saveAttachment } from "./attachments.js";
+import { importAnki } from "./anki-import.js";
+import { MAX_ARCHIVE_BYTES } from "./anki-source.js";
 import { withFileLock } from "./write-lock.js";
 import { carryTask, deferTask } from "./tasks.js";
 import { copyEntry, moveEntry } from "./relocate.js";
@@ -492,6 +494,31 @@ export async function handleRequest(request: Request, context: RequestContext): 
       const bytes = new Uint8Array(await request.arrayBuffer());
       return sendJson(
         await saveAttachment(context, url.searchParams.get("realm"), bytes),
+        {},
+        request,
+        port,
+      );
+    }
+    // An Anki export (.apkg or CSV) as multipart: `file`, `realm`, and for a
+    // CSV an optional `deck`. The size is checked before the body is read.
+    if (url.pathname === "/api/import/anki" && request.method === "POST") {
+      const declared = Number(request.headers.get("content-length") ?? 0);
+      if (declared > MAX_ARCHIVE_BYTES + 1024 * 1024) {
+        throw new OperationError("invalid_import", "That file is larger than 128 MB.", 413);
+      }
+      const form = await request.formData().catch(() => undefined);
+      const file = form?.get("file");
+      if (!form || !(file instanceof File)) {
+        throw new OperationError("invalid_import", "Send the export as a multipart upload in a `file` field.");
+      }
+      const deck = form.get("deck");
+      return sendJson(
+        await importAnki(context, {
+          realm: form.get("realm"),
+          filename: file.name,
+          bytes: new Uint8Array(await file.arrayBuffer()),
+          ...(typeof deck === "string" && deck.trim() ? { deck } : {}),
+        }),
         {},
         request,
         port,

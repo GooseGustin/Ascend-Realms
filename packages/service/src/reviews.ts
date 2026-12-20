@@ -417,7 +417,7 @@ function locateCard(content: string, request: ReviewRequest): { index: number; b
 }
 
 /** Appends one line to a log note's text, keeping the line ending the note already uses. */
-function appendLine(existing: string | undefined, heading: string, line: string): string {
+export function appendLine(existing: string | undefined, heading: string, line: string): string {
   const ending = existing?.includes("\r\n") ? "\r\n" : "\n";
   const base = existing ?? `${heading}${ending}${ending}`;
   const separator = base === "" || base.endsWith("\n") ? "" : ending;
