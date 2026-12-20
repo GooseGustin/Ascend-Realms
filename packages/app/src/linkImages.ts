@@ -238,17 +238,26 @@ export function markLinksAsImages(view: EditorView): boolean {
 }
 
 /**
+ * The Markdown link the cursor is on, or null: what the toolbar's toggle
+ * button needs to know to enable itself, and what the command acts on. Links
+ * in code and `[[attachment]]` links never count.
+ */
+export function linkUnderCursor(state: EditorState): LinkSpan | null {
+  const head = state.selection.main.head;
+  return (
+    findLinks(state.doc.toString(), codeRanges(state)).find(
+      (candidate) => !candidate.attachment && head >= candidate.from && head <= candidate.to,
+    ) ?? null
+  );
+}
+
+/**
  * Adds or removes the `!` on the Markdown link under the cursor, whatever its
  * destination looks like: the way to force a link the spelling check would not
  * call an image, and to undo one it did. False when the cursor is not in one.
  */
 export function toggleLinkImage(view: EditorView): boolean {
-  const { state } = view;
-  const head = state.selection.main.head;
-  const excluded = codeRanges(state);
-  const link = findLinks(state.doc.toString(), excluded).find(
-    (candidate) => !candidate.attachment && head >= candidate.from && head <= candidate.to,
-  );
+  const link = linkUnderCursor(view.state);
   if (!link) return false;
   view.dispatch({
     changes: link.image ? { from: link.from, to: link.from + 1 } : { from: link.from, insert: "!" },

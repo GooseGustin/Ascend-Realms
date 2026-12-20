@@ -3,7 +3,6 @@ import type { EditorView } from "@codemirror/view";
 import {
   Columns3,
   Image as ImageIcon,
-  ImagePlus,
   Link2,
   Minus,
   Plus,
@@ -12,7 +11,7 @@ import {
   Table as TableIcon,
   Upload,
 } from "lucide-react";
-import { markLinksAsImages, toggleLinkImage } from "./linkImages";
+import { toggleLinkImage } from "./linkImages";
 import { insertImages } from "./media";
 import { addColumn, addRow, deleteColumn, deleteRow, insertTable } from "./tables";
 
@@ -30,10 +29,13 @@ export function InsertBar({
   viewRef,
   inTable,
   canUpload,
+  onLink,
 }: {
   viewRef: RefObject<EditorView | null>;
   inTable: boolean;
   canUpload: boolean;
+  /** Whether the cursor is on a Markdown link, which the toggle button needs. */
+  onLink: boolean;
 }) {
   const [menu, setMenu] = useState<"table" | "image" | null>(null);
   const root = useRef<HTMLDivElement | null>(null);
@@ -99,26 +101,6 @@ export function InsertBar({
           />
         )}
       </div>
-      <div className="insert-group" role="group" aria-label="Links as images">
-        <button
-          type="button"
-          className="insert-button"
-          title="Mark links as images: the selection, or the whole note (Ctrl+Alt+I)"
-          aria-label="Mark links as images"
-          onClick={() => run(markLinksAsImages)}
-        >
-          <ImagePlus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          className="insert-button"
-          title="Toggle image on the link under the cursor (Ctrl+Alt+Shift+I)"
-          aria-label="Toggle image on the link under the cursor"
-          onClick={() => run(toggleLinkImage)}
-        >
-          <Replace className="w-3.5 h-3.5" />
-        </button>
-      </div>
       <div className="insert-anchor">
         <button
           type="button"
@@ -151,6 +133,17 @@ export function InsertBar({
           />
         )}
       </div>
+      <button
+        type="button"
+        className="insert-button"
+        title={onLink ? "Toggle image on link under cursor (Ctrl+Alt+Shift+I)" : "Put the cursor on a link"}
+        aria-label="Toggle image on link under cursor"
+        aria-disabled={!onLink}
+        disabled={!onLink}
+        onClick={() => run(toggleLinkImage)}
+      >
+        <Replace className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 }
