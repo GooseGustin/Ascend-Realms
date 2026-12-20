@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
 import type { Note, Realm } from "@ascend/shared";
 import { App } from "../src/App";
 import type { ViewState } from "../src/api";
@@ -95,6 +96,60 @@ afterEach(() => {
 });
 
 const folder = (name: string) => screen.getByRole("treeitem", { name });
+
+function editorView(): EditorView {
+  const dom = document.querySelector<HTMLElement>(".cm-editor");
+  const view = dom ? EditorView.findFromDOM(dom) : null;
+  if (!view) throw new Error("no editor");
+  return view;
+}
+
+describe("the reading position", () => {
+  test("comes back from the view state when the note opens", async () => {
+    disk.set("Coding/Notes/a.md", "alpha beta gamma\n");
+    stored.positions = { "Coding/Notes/a.md": { scrollTop: 0, anchor: 6, head: 10 } };
+    render(<App />);
+    await waitFor(() => expect(editorView().state.selection.main.anchor).toBe(6), SLOW);
+    expect(editorView().state.selection.main.head).toBe(10);
+  }, 30_000);
+
+  test("is saved when the reader switches note, and restored when they come back", async () => {
+    disk.set("Coding/Notes/a.md", "alpha beta gamma\n");
+    stored.tabs = { Coding: ["Coding/Notes/a.md", "Coding/top.md"] };
+    render(<App />);
+    await waitFor(() => expect(document.querySelector(".note-path")?.textContent).toBe("Coding/Notes/a.md"), SLOW);
+    editorView().dispatch({ selection: { anchor: 11, head: 16 } });
+
+    fireEvent.click(screen.getByRole("tab", { name: /top/ }));
+    await waitFor(() => expect(document.querySelector(".note-path")?.textContent).toBe("Coding/top.md"), SLOW);
+    await waitFor(() => expect(puts.at(-1)?.positions["Coding/Notes/a.md"]).toMatchObject({ anchor: 11, head: 16 }), SLOW);
+
+    fireEvent.click(screen.getByRole("tab", { name: /^a/ }));
+    await waitFor(() => expect(document.querySelector(".note-path")?.textContent).toBe("Coding/Notes/a.md"), SLOW);
+    await waitFor(() => expect(editorView().state.selection.main.anchor).toBe(11), SLOW);
+  }, 30_000);
+
+  test("is sent at once when the page is hidden", async () => {
+    disk.set("Coding/Notes/a.md", "alpha beta gamma\n");
+    render(<App />);
+    await waitFor(() => expect(document.querySelector(".note-path")?.textContent).toBe("Coding/Notes/a.md"), SLOW);
+    editorView().dispatch({ selection: { anchor: 3 } });
+    window.dispatchEvent(new Event("pagehide"));
+    await waitFor(() => expect(puts.at(-1)?.positions["Coding/Notes/a.md"]?.anchor).toBe(3), SLOW);
+  }, 30_000);
+
+  test("is dropped for a note that is no longer in the vault", async () => {
+    stored.positions = {
+      "Coding/Notes/a.md": { scrollTop: 0, anchor: 1, head: 1 },
+      "Coding/deleted.md": { scrollTop: 5, anchor: 1, head: 1 },
+    };
+    render(<App />);
+    await waitFor(() => expect(document.querySelector(".note-path")?.textContent).toBe("Coding/Notes/a.md"), SLOW);
+    fireEvent.click(folder("Other"));
+    await waitFor(() => expect(puts.length).toBeGreaterThan(0), SLOW);
+    expect(Object.keys(puts.at(-1)?.positions ?? {})).not.toContain("Coding/deleted.md");
+  }, 30_000);
+});
 
 describe("the explorer's folders", () => {
   test("start collapsed, except the folders of the open tab", async () => {
