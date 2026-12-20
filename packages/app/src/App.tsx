@@ -13,7 +13,14 @@ import type {
   Task as SharedTask,
 } from "@ascend/shared";
 import { isLightColour, PRESETS_PATH } from "@ascend/shared";
-import { api, describeError, type Collapsed, type ErrorReport, type ViewState } from "./api";
+import {
+  api,
+  describeError,
+  type Collapsed,
+  type ErrorReport,
+  type ReadingPosition,
+  type ViewState,
+} from "./api";
 import { toWebp } from "./media";
 import { FocusSettings } from "./focus/FocusSettings";
 import { RealmSettings } from "./settings/RealmSettings";
@@ -47,7 +54,8 @@ import {
   withFolder,
   type FolderChoices,
 } from "./explorer/folderState";
-import { prunePositions } from "./notes/readingPosition";
+import { prunePositions, withPosition } from "./notes/readingPosition";
+import type { PositionReport } from "./NoteEditor";
 import {
   DestinationPicker,
   type RelocateMode,
@@ -121,6 +129,16 @@ export function App() {
   const viewState = useRef<ViewState>({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} });
   /** False until the stored view state is read, so the default Core is never saved over it. */
   const viewStateReady = useRef(false);
+  /** The pending debounced view-state save, so a later change reschedules it. */
+  const viewSaveTimer = useRef<number | undefined>(undefined);
+  /** Saves the view state shortly after the last change; every call restarts the wait. */
+  const scheduleViewSave = useCallback(() => {
+    window.clearTimeout(viewSaveTimer.current);
+    viewSaveTimer.current = window.setTimeout(
+      () => void api.setViewState(viewState.current).catch(() => undefined),
+      300,
+    );
+  }, []);
   /**
    * False until the first load lands. Before then the shell would draw Core,
    * empty, which then jumped to where the user really was; a bare canvas
@@ -608,6 +626,10 @@ export function App() {
   /** Opens a note from a list or a link; a failure is reported, never dropped. */
   const show = (path: string) =>
     void guard(async () => {
+      // A tab click or a list pick is not an open-at-line: a mark left over
+      // from an earlier link must not pull the editor away from where the
+      // reader was in this note.
+      setHighlightLine(undefined);
       await openNote(path);
     }, `Unable to open ${path}`);
 
@@ -658,10 +680,33 @@ export function App() {
         ? { ...current.notes, [selectedRealm]: selectedPath }
         : current.notes;
     viewState.current = { ...current, realm: selectedRealm, notes, tabs: openTabs, collapsed, folders };
-    // Debounced: every run reschedules, so the last position is the one saved.
-    const timer = window.setTimeout(() => void api.setViewState(viewState.current).catch(() => undefined), 300);
-    return () => window.clearTimeout(timer);
-  }, [selectedRealm, selectedPath, openTabs, collapsed, folders]);
+    scheduleViewSave();
+  }, [selectedRealm, selectedPath, openTabs, collapsed, folders, scheduleViewSave]);
+
+  // A save still waiting when the app unmounts is dropped, as it always was.
+  useEffect(() => () => window.clearTimeout(viewSaveTimer.current), []);
+
+  /**
+   * The editor reports where the reader is. The position joins the view state
+   * and is saved with it; a `hide` report (the tab is hidden or closing) is
+   * sent at once and with keepalive, because the debounce would never fire.
+   */
+  const recordPosition = useCallback(
+    (path: string, position: ReadingPosition, why: PositionReport) => {
+      if (!viewStateReady.current) return;
+      viewState.current = {
+        ...viewState.current,
+        positions: withPosition(viewState.current.positions, path, position),
+      };
+      if (why === "hide") {
+        window.clearTimeout(viewSaveTimer.current);
+        void api.setViewState(viewState.current, { keepalive: true }).catch(() => undefined);
+      } else {
+        scheduleViewSave();
+      }
+    },
+    [scheduleViewSave],
+  );
 
   /**
    * The open note is saved before the switch, and a save that fails or is in
@@ -1081,6 +1126,8 @@ export function App() {
               onAction={(change) => selectedPath && persistToggle(selectedPath, change)}
               onFollow={followLink}
               highlightLine={highlightLine}
+              readingPosition={selectedPath ? viewState.current.positions[selectedPath] : undefined}
+              onReadingPosition={recordPosition}
               editorExtensions={[outline.extension]}
               onStoreImage={async (notePath, image) => {
                 try {

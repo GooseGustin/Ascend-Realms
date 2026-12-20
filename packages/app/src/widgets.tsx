@@ -6,7 +6,8 @@ import type {
 } from "@ascend/shared";
 import { dailyNotePath, localDateString } from "@ascend/shared";
 import { Check, Clock, CornerDownRight, Link as LinkIcon, Trash2 } from "lucide-react";
-import { NoteEditor } from "./NoteEditor";
+import { NoteEditor, type PositionReport } from "./NoteEditor";
+import type { ReadingPosition } from "./api";
 import { relativeLink } from "./media";
 import { TagsField, formatProperty, splitNote } from "./notes/Properties";
 import { NoteStatus } from "./notes/NoteTabs";
@@ -101,7 +102,13 @@ export function NotesWidget({
   onStoreImage,
   onPin,
   emptyAction,
+  readingPosition,
+  onReadingPosition,
 }: {
+  /** Where the reader left the open note, restored when its editor is built. */
+  readingPosition?: ReadingPosition | undefined;
+  /** Reports the reader's place in a note, with why (see `NoteEditor`). */
+  onReadingPosition?: ((path: string, position: ReadingPosition, why: PositionReport) => void) | undefined;
   selectedPath: string | null;
   note: SharedNote;
   draft: string;
@@ -228,6 +235,10 @@ export function NotesWidget({
           containerRef={editorRef}
           reminders={reminders}
           notePath={selectedPath}
+          restore={readingPosition}
+          onPosition={
+            onReadingPosition ? (position, why) => onReadingPosition(selectedPath, position, why) : undefined
+          }
           onUploadImage={
             onStoreImage
               ? async (file) => {

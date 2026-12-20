@@ -30,6 +30,8 @@ import { insertFootnote, selectionToolbar, toggleHighlight } from "./annotations
 import { cardKey } from "./cardButton";
 import { inTable, insertTable, nextCell, previousCell, tableEnter } from "./tables";
 import { InsertBar } from "./InsertBar";
+import type { ReadingPosition } from "./api";
+import { capturePosition, clampPosition, startRestore, type Restore } from "./notes/readingPosition";
 
 /**
  * The note editor.
@@ -252,7 +254,25 @@ interface Props {
   notePath?: string | undefined;
   /** Stores a pasted, dropped or picked image and returns the Markdown that embeds it. */
   onUploadImage?: ((file: Blob) => Promise<string>) | undefined;
+  /**
+   * Where the reader left this note last time. It is read once, when the editor
+   * is built, and applied after the first layout; an explicit open-at-line
+   * (`highlightLine`, `scrollTarget`) wins over it.
+   */
+  restore?: ReadingPosition | undefined;
+  /**
+   * Reports where the reader is: shortly after they scroll or move the cursor
+   * (`track`), when the tab is hidden or closed (`hide`) and when the editor
+   * is torn down because they switched note or Realm (`leave`).
+   */
+  onPosition?: ((position: ReadingPosition, why: PositionReport) => void) | undefined;
 }
+
+/** Why the editor is reporting a reading position. */
+export type PositionReport = "track" | "hide" | "leave";
+
+/** How long after the last scroll or cursor move a `track` report waits. */
+const TRACK_DELAY_MS = 400;
 
 export function NoteEditor({
   content,
@@ -268,8 +288,22 @@ export function NoteEditor({
   reminders,
   notePath,
   onUploadImage,
+  restore,
+  onPosition,
 }: Props) {
   const [cursorInTable, setCursorInTable] = useState(false);
+  // Read once, when the editor is built; kept in refs so the build effect,
+  // which must not rerun as they change, sees this render's values.
+  const restoreRef = useRef(restore);
+  restoreRef.current = restore;
+  const onPositionRef = useRef(onPosition);
+  onPositionRef.current = onPosition;
+  const openAtRef = useRef({ highlightLine, scrollTarget });
+  openAtRef.current = { highlightLine, scrollTarget };
+  /** The restore in flight, so an explicit open-at-line can stop it. */
+  const restoring = useRef<Restore | null>(null);
+  /** Set by the build effect: records the reader's position after a cursor move. */
+  const trackSelection = useRef<(() => void) | null>(null);
   const uploadRef = useRef(onUploadImage);
   uploadRef.current = onUploadImage;
   // One compartment per editor, so switching the Reminder highlight is a
@@ -317,13 +351,73 @@ export function NoteEditor({
           ),
           EditorView.updateListener.of((update) => {
             if (update.selectionSet || update.docChanged) setCursorInTable(inTable(update.state));
+            if (update.selectionSet) trackSelection.current?.();
           }),
         ]),
       }),
       parent: containerRef.current,
     });
     viewRef.current = view;
+
+    // Reading position: put the reader back, then keep track of where they go.
+    const scroller = view.scrollDOM;
+    let moved = false;
+    const markMoved = () => {
+      moved = true;
+    };
+    const userInput = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    for (const name of userInput) scroller.addEventListener(name, markMoved, { passive: true });
+
+    let latest: ReadingPosition | null = null;
+    const saved = restoreRef.current;
+    const { highlightLine: openAtLine, scrollTarget: openAtOffset } = openAtRef.current;
+    // An explicit open-at-line (a Card, a block link) wins over the memory.
+    if (saved && openAtLine === undefined && openAtOffset === undefined) {
+      latest = clampPosition(saved, view.state.doc.length);
+      restoring.current = startRestore(
+        view,
+        saved,
+        {
+          request: (callback) => window.requestAnimationFrame(callback),
+          cancel: (id) => window.cancelAnimationFrame(id),
+        },
+        () => moved,
+      );
+    }
+    // Our own scrolling and selecting while the restore runs is not the
+    // reader's, so it is not recorded over what is being restored.
+    const settled = () => moved || restoring.current === null || restoring.current.done;
+    let reportTimer: number | undefined;
+    const report = (why: PositionReport) => {
+      if (latest) onPositionRef.current?.(latest, why);
+    };
+    const track = () => {
+      if (!settled()) return;
+      latest = capturePosition(view);
+      window.clearTimeout(reportTimer);
+      reportTimer = window.setTimeout(() => report("track"), TRACK_DELAY_MS);
+    };
+    scroller.addEventListener("scroll", track, { passive: true });
+    trackSelection.current = track;
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") report("hide");
+    };
+    const onPageHide = () => report("hide");
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", onPageHide);
+
     return () => {
+      window.clearTimeout(reportTimer);
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", onPageHide);
+      scroller.removeEventListener("scroll", track);
+      trackSelection.current = null;
+      for (const name of userInput) scroller.removeEventListener(name, markMoved);
+      restoring.current?.cancel();
+      restoring.current = null;
+      // `latest` was kept as the reader moved: the scroller of a view being
+      // torn down may already read 0, so it is not asked now.
+      report("leave");
       view.destroy();
       viewRef.current = null;
     };
@@ -362,6 +456,7 @@ export function NoteEditor({
     if (scrollTarget === undefined) return;
     const view = viewRef.current;
     if (!view) return;
+    restoring.current?.cancel();
     const position = Math.min(scrollTarget, view.state.doc.length);
     view.dispatch({
       selection: { anchor: position },
@@ -372,6 +467,8 @@ export function NoteEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view || highlightLine === undefined) return;
+    // An explicit open-at-line wins over the remembered position.
+    restoring.current?.cancel();
     const line = view.state.doc.line(Math.max(1, Math.min(highlightLine, view.state.doc.lines)));
     view.dispatch({
       effects: [EditorView.scrollIntoView(line.from, { y: "center" }), flashLine.of(highlightLine)],
