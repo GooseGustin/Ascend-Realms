@@ -30,7 +30,7 @@ import { insertFootnote, selectionToolbar, toggleHighlight } from "./annotations
 import { cardKey } from "./cardButton";
 import { inTable, insertTable, nextCell, previousCell, tableEnter } from "./tables";
 import { InsertBar } from "./InsertBar";
-import { linkImageKeys, markPastedImageLinks } from "./linkImages";
+import { linkImageKeys, linkUnderCursor, markPastedImageLinks } from "./linkImages";
 import { linkOpening } from "./linkOpen";
 import type { ReadingPosition } from "./api";
 import { capturePosition, clampPosition, startRestore, type Restore } from "./notes/readingPosition";
@@ -297,6 +297,7 @@ export function NoteEditor({
   onPosition,
 }: Props) {
   const [cursorInTable, setCursorInTable] = useState(false);
+  const [cursorOnLink, setCursorOnLink] = useState(false);
   // Read once, when the editor is built; kept in refs so the build effect,
   // which must not rerun as they change, sees this render's values.
   const restoreRef = useRef(restore);
@@ -355,7 +356,10 @@ export function NoteEditor({
               : null,
           ),
           EditorView.updateListener.of((update) => {
-            if (update.selectionSet || update.docChanged) setCursorInTable(inTable(update.state));
+            if (update.selectionSet || update.docChanged) {
+              setCursorInTable(inTable(update.state));
+              setCursorOnLink(linkUnderCursor(update.state) !== null);
+            }
             if (update.selectionSet) trackSelection.current?.();
           }),
         ]),
@@ -502,7 +506,7 @@ export function NoteEditor({
   return (
     <>
       {!readOnly && (
-        <InsertBar viewRef={viewRef} inTable={cursorInTable} canUpload={Boolean(onUploadImage)} />
+        <InsertBar viewRef={viewRef} inTable={cursorInTable} canUpload={Boolean(onUploadImage)} onLink={cursorOnLink} />
       )}
       <div
         className="note-editor"
