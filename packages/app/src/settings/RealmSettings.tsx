@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 import type { Realm } from "@ascend/shared";
 import { api, ApiError } from "../api";
 import { LayoutEditor } from "./LayoutEditor";
+import { AnkiExport, type AnkiExportClient } from "./AnkiExport";
 import { AnkiImport, type AnkiImportClient } from "./AnkiImport";
 import { type TrashClient, TrashSettings } from "./TrashSettings";
 import type { LayoutEntry } from "../layout";
@@ -14,7 +15,7 @@ function layoutId(realm: string): string {
 }
 
 /** The pages of Settings, as tabs across its header. */
-export type SettingsPage = "realms" | "trash" | "import" | "focus";
+export type SettingsPage = "realms" | "trash" | "import" | "export" | "focus";
 
 /**
  * Settings → Realms: each Realm as a collapsible row. The collapsed row
@@ -43,6 +44,7 @@ export function RealmSettings({
   onRestored,
   initialPage = "realms",
   anki,
+  ankiExport,
   onImported,
   selectedRealm,
   onSaveLayout,
@@ -70,13 +72,15 @@ export function RealmSettings({
   trash: TrashClient;
   /** Reloads the workspace after a restore. */
   onRestored: () => Promise<void>;
-  initialPage?: "realms" | "trash" | "import" | undefined;
+  initialPage?: "realms" | "trash" | "import" | "export" | undefined;
   /** The Service's Anki import, for Settings → Import; the app's own client unless a test supplies one. */
   anki?: AnkiImportClient | undefined;
+  /** The Service's Anki export, for Settings → Export; the app's own client unless a test supplies one. */
+  ankiExport?: AnkiExportClient | undefined;
   /** Reloads the workspace after an import wrote notes. */
   onImported?: (() => void) | undefined;
 }) {
-  const [page, setPage] = useState<"realms" | "trash" | "import">(initialPage);
+  const [page, setPage] = useState<"realms" | "trash" | "import" | "export">(initialPage);
   /** The one Realm whose Layout is showing; Settings opens on the Realm in front. */
   const [expanded, setExpanded] = useState<string | null>(selectedRealm ?? null);
   /** The Realm whose row is open for renaming or confirming a delete. */
@@ -158,6 +162,8 @@ export function RealmSettings({
           <TrashSettings client={trash} onRestored={onRestored} />
         ) : page === "import" ? (
           <AnkiImport realms={realms} selectedRealm={selectedRealm} client={anki ?? api} onImported={onImported} />
+        ) : page === "export" ? (
+          <AnkiExport realms={realms} files={files} selectedRealm={selectedRealm} client={ankiExport ?? api} />
         ) : (
           <div className="realm-settings">
             <p className="text-[11px] text-[var(--ink-dim)] mb-3">
@@ -314,6 +320,7 @@ export function SettingsTabs({
     ["realms", "Realms"],
     ["trash", "Trash"],
     ["import", "Import"],
+    ["export", "Export"],
     ["focus", "Focus"],
   ];
   return (

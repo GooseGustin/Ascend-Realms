@@ -205,6 +205,29 @@ export const api = {
     form.set("file", file);
     return request<AnkiImportReport>("/api/import/anki", { method: "POST", body: form });
   },
+  /**
+   * Exports Cards as an Anki `.apkg` or CSV (#81). `scope` says what `path`
+   * names: a Realm, a folder or a note. Resolves with the file and the name
+   * the Service gave it; rejects with the Service's reason, such as
+   * "No Cards in that scope."
+   */
+  exportAnki: async (scope: "realm" | "folder" | "note", path: string, format: "apkg" | "csv") => {
+    const query = new URLSearchParams({ scope, path, format });
+    const response = await fetch(`/api/export/anki?${query.toString()}`, {
+      headers: getAuthHeaders(),
+      credentials: "same-origin",
+    });
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+      throw new ApiError(response.status, payload?.message ?? `Request failed with status ${response.status}`);
+    }
+    const disposition = response.headers.get("content-disposition") ?? "";
+    return {
+      blob: await response.blob(),
+      filename: /filename="([^"]+)"/.exec(disposition)?.[1] ?? `ascend-cards.${format}`,
+      cards: Number(response.headers.get("x-ascend-cards") ?? 0),
+    };
+  },
   /** Renames a Realm's folder; links, pins and view state follow it. Core is refused. */
   renameRealm: (realm: string, name: string) =>
     request<{ from: string; to: string }>("/api/realm/rename", {
