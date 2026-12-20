@@ -1,15 +1,62 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { FileExplorer, SidebarEdge } from "../src/explorer/FileExplorer";
+import { withFolder, type FolderChoices } from "../src/explorer/folderState";
 import { NewItemDialog, newItemPath } from "../src/explorer/NewItemDialog";
 
 afterEach(cleanup);
 
 const FILES = ["Coding/Notes/alpha.md", "Coding/Notes/beta.md", "Coding/readme.md"];
 
+/**
+ * The explorer as App.tsx holds it: the folder choices live in state above it,
+ * so a toggle repaints. `onToggle` lets a test see each choice made.
+ */
+function Harness({
+  selected,
+  openNotes,
+  initial,
+  onToggle,
+  ...handlers
+}: {
+  selected: string | null;
+  openNotes: readonly (string | null)[];
+  initial: FolderChoices;
+  onToggle: (folder: string, open: boolean) => void;
+  onSelect: (path: string) => void;
+  onNewNote: (folder: string) => void;
+  onNewFolder: (folder: string) => void;
+  onRelocate: () => void;
+  onDelete: (source: string) => void;
+  onCollapse: () => void;
+  onRename: (source: string) => void;
+}) {
+  const [folders, setFolders] = useState(initial);
+  return (
+    <FileExplorer
+      realm="Coding"
+      files={FILES}
+      selected={selected}
+      loading={false}
+      folders={folders}
+      openNotes={openNotes}
+      onToggleFolder={(folder, open) => {
+        onToggle(folder, open);
+        setFolders((current) => withFolder(current, folder, open));
+      }}
+      {...handlers}
+    />
+  );
+}
+
 /** The explorer with every callback a mock, so a test can see what it asked for. */
-function renderExplorer(selected: string | null = null) {
+function renderExplorer(
+  selected: string | null = null,
+  options: { openNotes?: readonly (string | null)[]; folders?: FolderChoices } = {},
+) {
   const handlers = {
+    onToggle: mock((_folder: string, _open: boolean) => undefined),
     onSelect: mock((_path: string) => undefined),
     onNewNote: mock((_folder: string) => undefined),
     onNewFolder: mock((_folder: string) => undefined),
@@ -19,7 +66,12 @@ function renderExplorer(selected: string | null = null) {
     onRename: mock((_source: string) => undefined),
   };
   render(
-    <FileExplorer realm="Coding" files={FILES} selected={selected} loading={false} {...handlers} />,
+    <Harness
+      selected={selected}
+      openNotes={options.openNotes ?? [selected]}
+      initial={options.folders ?? {}}
+      {...handlers}
+    />,
   );
   return handlers;
 }
@@ -75,7 +127,7 @@ describe("FileExplorer", () => {
   });
 
   test("is a tree of treeitems, folders carrying aria-expanded", () => {
-    renderExplorer();
+    renderExplorer("Coding/Notes/alpha.md");
     expect(screen.getByRole("tree", { name: "Coding notes" })).toBeDefined();
     const folder = screen.getByRole("treeitem", { name: "Notes" });
     expect(folder.getAttribute("aria-expanded")).toBe("true");
@@ -109,8 +161,37 @@ describe("FileExplorer", () => {
     expect(tabbable.map((item) => item.textContent)).toEqual(["beta"]);
   });
 
+  test("every folder starts collapsed when no note is open inside it and nothing was toggled", () => {
+    renderExplorer(null, { openNotes: [] });
+    expect(screen.getByRole("treeitem", { name: "Notes" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("treeitem", { name: "alpha" })).toBeNull();
+  });
+
+  test("the folders of an open tab start open, so its file is visible", () => {
+    renderExplorer(null, { openNotes: ["Coding/Notes/beta.md"] });
+    expect(screen.getByRole("treeitem", { name: "Notes" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("treeitem", { name: "beta" })).toBeDefined();
+  });
+
+  test("a folder the user collapsed stays collapsed although a tab is inside it", () => {
+    renderExplorer("Coding/Notes/beta.md", { folders: { "Coding/Notes": false } });
+    expect(screen.getByRole("treeitem", { name: "Notes" }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("a folder the user expanded stays open with no tab inside it", () => {
+    renderExplorer(null, { openNotes: [], folders: { "Coding/Notes": true } });
+    expect(screen.getByRole("treeitem", { name: "Notes" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  test("clicking a folder reports the user's choice", () => {
+    const handlers = renderExplorer(null, { openNotes: [] });
+    fireEvent.click(screen.getByRole("treeitem", { name: "Notes" }));
+    expect(handlers.onToggle).toHaveBeenCalledWith("Coding/Notes", true);
+    expect(screen.getByRole("treeitem", { name: "Notes" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
   test("ArrowDown moves focus to the next row, ArrowLeft folds the folder", () => {
-    renderExplorer();
+    renderExplorer("Coding/Notes/alpha.md");
     const folder = screen.getByRole("treeitem", { name: "Notes" });
     folder.focus();
     fireEvent.keyDown(folder, { key: "ArrowDown" });

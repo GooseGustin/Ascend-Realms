@@ -41,6 +41,14 @@ import { PoolHead, TaskPoolWidget } from "./tasks/TaskPool";
 import { CaptureOverlay } from "./tasks/CaptureOverlay";
 import { FileExplorer, SidebarEdge } from "./explorer/FileExplorer";
 import {
+  pruneFolders,
+  remapPathKeys,
+  revealNote,
+  withFolder,
+  type FolderChoices,
+} from "./explorer/folderState";
+import { prunePositions } from "./notes/readingPosition";
+import {
   DestinationPicker,
   type RelocateMode,
   type RelocateRequest,
@@ -110,7 +118,7 @@ export function App() {
   const [files, setFiles] = useState<string[]>([]);
   const [selectedRealm, setSelectedRealm] = useState("Core");
   /** Where the user was, mirrored from the Service; see the mount effect. */
-  const viewState = useRef<ViewState>({ realm: null, notes: {}, tabs: {}, collapsed: {} });
+  const viewState = useRef<ViewState>({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} });
   /** False until the stored view state is read, so the default Core is never saved over it. */
   const viewStateReady = useRef(false);
   /**
@@ -185,6 +193,12 @@ export function App() {
    * `.realm.md`, where every click would become a git commit (ADR-0035).
    */
   const [collapsed, setCollapsed] = useState<Collapsed>({});
+  /**
+   * The explorer folders the user opened or closed by hand, by folder path.
+   * A folder with no entry is collapsed unless an open tab is inside it. Saved
+   * with the view state, so the choice survives a reload.
+   */
+  const [folders, setFolders] = useState<FolderChoices>({});
   /** Carries the note editor's headings and cursor to the Outline panel, and jumps back. */
   const outline = useMemo(() => createOutlineLink(), []);
 
@@ -199,6 +213,11 @@ export function App() {
    */
   const { session, current: openNoteState } = useNoteSession({ onError: setErrorReport });
   const { path: selectedPath, note, draft, saveState, conflict } = openNoteState;
+  /** The notes the explorer must keep visible: this Realm's open tabs and the selected note. */
+  const explorerOpenNotes = useMemo(
+    () => [...(openTabs[selectedRealm] ?? []), selectedPath],
+    [openTabs, selectedRealm, selectedPath],
+  );
 
   // Notices (a Reminder ringing, a Dungeon ending on its own) are raised on
   // the Service's clock and arrive over the socket; the tab only shows them.
@@ -331,10 +350,15 @@ export function App() {
    * superseded this one. Only an open that landed adds the tab.
    */
   const openNote = useCallback(
-    async (path: string): Promise<boolean> => {
+    async (path: string, options: { reveal?: boolean } = {}): Promise<boolean> => {
       if (!(await session.open(path))) return false;
       const owner = path.split("/")[0] ?? "Core";
       openTab(path, owner);
+      // Opening a note shows it in the explorer by opening the folders above
+      // it, and leaves every other folder as the user had it. Restoring the
+      // note on a reload passes `reveal: false`: the user's own collapse of
+      // its folder must survive, and the default already shows open tabs.
+      if (options.reveal !== false) setFolders((current) => revealNote(current, path));
       setRecent((current) =>
         [path, ...current.filter((item) => item !== path)].slice(0, RECENT_LIMIT),
       );
@@ -425,8 +449,18 @@ export function App() {
         const target = keep ?? daily ?? fallback;
         // Opening the note already open re-reads it rather than saving over
         // it, so a reload after a write or a rescan shows what is on disk.
-        if (target) await openNote(target);
+        // A rescan or reload keeps the folders as the user left them. Only a
+        // load that brings a different note forward (a new note, a rename)
+        // reveals it.
+        if (target) await openNote(target, { reveal: keepPath !== null && keepPath !== session.snapshot().path });
         else await session.close();
+        // Choices for folders that no longer hold a file are dropped.
+        setFolders((current) => pruneFolders(current, bootstrap.files));
+        // A note deleted or moved outside Ascend leaves its position behind.
+        viewState.current = {
+          ...viewState.current,
+          positions: prunePositions(viewState.current.positions, bootstrap.files),
+        };
       } catch (caught) {
         if (!superseded()) reportError(caught, "Unable to load the workspace");
       } finally {
@@ -451,7 +485,7 @@ export function App() {
           viewStateReady.current = true;
           return state;
         },
-        (): ViewState => ({ realm: null, notes: {}, tabs: {}, collapsed: {} }),
+        (): ViewState => ({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} }),
       )
       .then((state) => {
         viewState.current = state;
@@ -459,6 +493,7 @@ export function App() {
         // drops any whose file is gone.
         setOpenTabs(state.tabs);
         setCollapsed(state.collapsed);
+        setFolders(state.folders);
         return load(state.realm ?? "Core", null);
       });
     // Once, on mount; `load` is stable and re-running it here would loop.
@@ -555,6 +590,21 @@ export function App() {
       await refreshAfterWrite(selectedRealm);
     }, message);
 
+  /**
+   * Carries what the app remembers by path (the explorer's folder choices and
+   * each note's reading position) along with a rename or move of `source`, or
+   * drops it when `to` is null because the file was deleted. Without this a
+   * moved note would reopen at the top, and a deleted one would leave its
+   * entry in the view state for ever.
+   */
+  const moveRememberedPaths = (source: string, to: string | null) => {
+    setFolders((current) => remapPathKeys(current, source, to));
+    viewState.current = {
+      ...viewState.current,
+      positions: remapPathKeys(viewState.current.positions, source, to),
+    };
+  };
+
   /** Opens a note from a list or a link; a failure is reported, never dropped. */
   const show = (path: string) =>
     void guard(async () => {
@@ -607,11 +657,11 @@ export function App() {
       selectedPath && selectedPath.startsWith(`${selectedRealm}/`)
         ? { ...current.notes, [selectedRealm]: selectedPath }
         : current.notes;
-    viewState.current = { realm: selectedRealm, notes, tabs: openTabs, collapsed };
+    viewState.current = { ...current, realm: selectedRealm, notes, tabs: openTabs, collapsed, folders };
     // Debounced: every run reschedules, so the last position is the one saved.
     const timer = window.setTimeout(() => void api.setViewState(viewState.current).catch(() => undefined), 300);
     return () => window.clearTimeout(timer);
-  }, [selectedRealm, selectedPath, openTabs, collapsed]);
+  }, [selectedRealm, selectedPath, openTabs, collapsed, folders]);
 
   /**
    * The open note is saved before the switch, and a save that fails or is in
@@ -755,6 +805,7 @@ export function App() {
             ? await api.move(source, destination)
             : await api.copy(source, destination);
         setRelocating(null);
+        if (mode === "move") moveRememberedPaths(source, result.to);
         const following = mode === "move" && selectedPath === source ? result.to : selectedPath;
         await load(selectedRealm, following);
       },
@@ -781,6 +832,7 @@ export function App() {
         Object.fromEntries(Object.entries(current).map(([key, list]) => [key, list.map(remap)])),
       );
       setRecent((current) => current.map(remap));
+      moveRememberedPaths(source, result.to);
       if (pins.some((pin) => remap(pin) !== pin)) {
         const next = pins.map(remap);
         setPins(next);
@@ -871,8 +923,12 @@ export function App() {
     setRecent((current) => current.filter(keep).map(move));
     // Widget keys are not paths, so only the Realm key moves.
     setCollapsed((current) => rekey(current, (widgets) => widgets));
+    setFolders((current) => rekey(current, (open) => open));
     const view = viewState.current;
     viewState.current = {
+      ...view,
+      folders: rekey(view.folders, (open) => open),
+      positions: rekey(view.positions, (position) => position),
       realm: view.realm === null || !keep(view.realm) ? null : move(view.realm),
       notes: rekey(view.notes, move),
       tabs: rekey(view.tabs, (list) => list.filter(keep).map(move)),
@@ -1277,6 +1333,9 @@ export function App() {
             realm={selectedRealm}
             purpose={typeof realm?.config.purpose === "string" ? realm.config.purpose : undefined}
             files={files}
+            folders={folders}
+            openNotes={explorerOpenNotes}
+            onToggleFolder={(folder, open) => setFolders((current) => withFolder(current, folder, open))}
             selected={selectedPath}
             inboxCount={inboxCount}
             loading={loading}
@@ -1292,6 +1351,7 @@ export function App() {
                 // draft would only bring the file back.
                 const gone = selectedPath !== null && (selectedPath === source || selectedPath.startsWith(`${source}/`));
                 if (gone) session.discard();
+                moveRememberedPaths(source, null);
                 await Promise.all([load(selectedRealm, gone ? null : selectedPath), refreshFiles()]);
               }, "Unable to delete note")
             }
