@@ -157,3 +157,18 @@ Accepted, 2026-12-20 (#80). Import adds no state outside the vault and the cache
 - **Costs.** Only the legacy collection (`collection.anki21`/`anki2`) is read; the zstd `anki21b` is refused.
   A line deleted from the Realm comes back on the next import of the same file; edits made in Anki after the
   first import are not merged into lines that already exist.
+
+## Amendment: Anki export identity
+
+Accepted, 2026-12-20 (#81). Export is read-only: it writes nothing into the vault and keeps no state.
+
+- **An exported note's `guid` is `asc-<blockid>`**, the Card line's own block id. The importer reads a guid of
+  that form back as the block id (it cannot invert the hash it uses for Anki's own guids), so an export imported
+  into a fresh vault gives the same lines with the same `^blockid`, and into its own Realm finds those lines
+  already there. A line with no block id gets a stand-in derived from its path and text; importing it back
+  writes it as a new line, since it had no identity to find.
+- **One deck per note, `Realm::Folder::Note`**; Basic, `Basic (and reversed card)` and Cloze note types with
+  fixed ids; media named by content hash. A CSV carries `#notetype:` (or a `#notetype column`) so Anki, and the
+  importer, pick the type. Review history is not exported.
+- **Costs.** Inline code comes back from Anki as plain text (the importer drops `<code>`), and a CSV holds no
+  images, only their hash names.
