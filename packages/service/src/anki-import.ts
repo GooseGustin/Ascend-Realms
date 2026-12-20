@@ -96,9 +96,10 @@ export function sanitizeSegment(name: string): string {
   let segment = name
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/[\\/:*?"<>|#^[\]]/g, "-")
+    .replace(/\.{2,}/g, ".")
     .replace(/\s+/g, " ")
     .trim();
-  segment = Array.from(segment.replace(/^\.+/, "")).slice(0, 100).join("").replace(/[. ]+$/, "").trim();
+  segment =Array.from(segment.replace(/^\.+/, "")).slice(0, 100).join("").replace(/[. ]+$/, "").trim();
   if (segment === "") return "Untitled";
   return WINDOWS_RESERVED.test(segment) ? `_${segment}` : segment;
 }
@@ -178,7 +179,15 @@ interface Located {
   sides: Map<number, string>;
 }
 
-const GRADES = ["again", "hard", "good", "easy"] as const;
+/**
+ * What makes a review the same review: when, how it was graded, and which
+ * Card side. The note path is left out on purpose, so a deck note the user
+ * has since moved (whose log links were rewritten, or not) is not imported
+ * again as a second history.
+ */
+const identity = (entry: ReviewEntry): string => `${entry.at}|${entry.grade}|${entry.side}|${entry.blockId}`;
+
+const GRADES =["again", "hard", "good", "easy"] as const;
 
 interface FileWrite {
   relative: string;
@@ -447,21 +456,21 @@ export async function importAnki(context: AnkiImportContext, input: AnkiImportIn
       const previous = await readTextIfExists(file.absolute);
       const have = new Map<string, number>();
       for (const entry of parseReviewLog(day, previous ?? "")) {
-        const line = formatReviewEntry(entry);
-        have.set(line, (have.get(line) ?? 0) + 1);
+        const key = identity(entry);
+        have.set(key, (have.get(key) ?? 0) + 1);
       }
       let content = previous;
       const heading = `# ${path.posix.basename(day, ".md")}`;
       let wrote = false;
       for (const entry of entries) {
-        const line = formatReviewEntry(entry);
-        const present = have.get(line) ?? 0;
+        const key = identity(entry);
+        const present = have.get(key) ?? 0;
         if (present > 0) {
-          have.set(line, present - 1);
+          have.set(key, present - 1);
           reviewsExisting += 1;
           continue;
         }
-        content = appendLine(content, heading, line);
+        content = appendLine(content, heading, formatReviewEntry(entry));
         reviewsAdded += 1;
         wrote = true;
       }
