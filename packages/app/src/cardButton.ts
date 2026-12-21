@@ -432,7 +432,8 @@ export const cardDraft = StateField.define<CardDraft | null>({
 export function openCardPopover(view: EditorView): boolean {
   const { state } = view;
   const range = state.selection.main;
-  if (range.empty || state.selection.ranges.length > 1) return false;
+  // A Card is stamped into the note, so a locked note opens no popover for one.
+  if (state.readOnly || range.empty || state.selection.ranges.length > 1) return false;
   view.dispatch({
     effects: openDraft.of({ from: range.from, to: range.to, modes: cardModes(state, range) }),
   });
@@ -559,6 +560,11 @@ function popoverTooltip(draft: CardDraft): Tooltip {
       }
 
       function submit(): void {
+        // The note may have been locked while the popover was open.
+        if (view.state.readOnly) {
+          error.textContent = "This note is locked.";
+          return;
+        }
         const range = { from: draft.from, to: draft.to };
         const edit =
           mode === "cloze"

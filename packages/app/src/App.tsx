@@ -55,6 +55,7 @@ import {
   type FolderChoices,
 } from "./explorer/folderState";
 import { prunePositions, withPosition } from "./notes/readingPosition";
+import { pruneLocked, withLock } from "./notes/noteLock";
 import type { PositionReport } from "./NoteEditor";
 import {
   DestinationPicker,
@@ -126,7 +127,7 @@ export function App() {
   const [files, setFiles] = useState<string[]>([]);
   const [selectedRealm, setSelectedRealm] = useState("Core");
   /** Where the user was, mirrored from the Service; see the mount effect. */
-  const viewState = useRef<ViewState>({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} });
+  const viewState = useRef<ViewState>({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {}, locked: {} });
   /** False until the stored view state is read, so the default Core is never saved over it. */
   const viewStateReady = useRef(false);
   /** The pending debounced view-state save, so a later change reschedules it. */
@@ -217,6 +218,12 @@ export function App() {
    * with the view state, so the choice survives a reload.
    */
   const [folders, setFolders] = useState<FolderChoices>({});
+  /**
+   * The notes locked read-only in the editor, by path. Saved with the view
+   * state, never in a note's frontmatter, so the vault stays free of app state.
+   * The lock guards the editor only; the Service and the other widgets still write.
+   */
+  const [locked, setLocked] = useState<Record<string, true>>({});
   /** Carries the note editor's headings and cursor to the Outline panel, and jumps back. */
   const outline = useMemo(() => createOutlineLink(), []);
 
@@ -474,6 +481,7 @@ export function App() {
         else await session.close();
         // Choices for folders that no longer hold a file are dropped.
         setFolders((current) => pruneFolders(current, bootstrap.files));
+        setLocked((current) => pruneLocked(current, bootstrap.files));
         // A note deleted or moved outside Ascend leaves its position behind.
         viewState.current = {
           ...viewState.current,
@@ -503,7 +511,7 @@ export function App() {
           viewStateReady.current = true;
           return state;
         },
-        (): ViewState => ({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} }),
+        (): ViewState => ({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {}, locked: {} }),
       )
       .then((state) => {
         viewState.current = state;
@@ -512,6 +520,7 @@ export function App() {
         setOpenTabs(state.tabs);
         setCollapsed(state.collapsed);
         setFolders(state.folders);
+        setLocked(state.locked);
         return load(state.realm ?? "Core", null);
       });
     // Once, on mount; `load` is stable and re-running it here would loop.
@@ -595,6 +604,22 @@ export function App() {
   };
 
   /**
+   * Locks or unlocks the open note (the lock button and Ctrl+Alt+L). Locking
+   * saves the draft first, through the note session, so typed text is never
+   * stranded in an editor that can no longer take a save from it; a draft that
+   * cannot be saved leaves the note unlocked, the reason already reported.
+   */
+  const toggleLock = () => {
+    const path = selectedPath;
+    if (!path) return;
+    const on = locked[path] !== true;
+    void guard(async () => {
+      if (on && !(await session.flush())) return;
+      setLocked((current) => withLock(current, path, on));
+    }, "Unable to change the note's lock");
+  };
+
+  /**
    * A task write from a widget. The draft is saved first, so the Service's
    * rewrite of the note starts from what the user typed and the re-read after
    * it has nothing to merge. A draft that cannot be saved does not stop the
@@ -617,6 +642,7 @@ export function App() {
    */
   const moveRememberedPaths = (source: string, to: string | null) => {
     setFolders((current) => remapPathKeys(current, source, to));
+    setLocked((current) => remapPathKeys(current, source, to));
     viewState.current = {
       ...viewState.current,
       positions: remapPathKeys(viewState.current.positions, source, to),
@@ -679,9 +705,9 @@ export function App() {
       selectedPath && selectedPath.startsWith(`${selectedRealm}/`)
         ? { ...current.notes, [selectedRealm]: selectedPath }
         : current.notes;
-    viewState.current = { ...current, realm: selectedRealm, notes, tabs: openTabs, collapsed, folders };
+    viewState.current = { ...current, realm: selectedRealm, notes, tabs: openTabs, collapsed, folders, locked };
     scheduleViewSave();
-  }, [selectedRealm, selectedPath, openTabs, collapsed, folders, scheduleViewSave]);
+  }, [selectedRealm, selectedPath, openTabs, collapsed, folders, locked, scheduleViewSave]);
 
   // A save still waiting when the app unmounts is dropped, as it always was.
   useEffect(() => () => window.clearTimeout(viewSaveTimer.current), []);
@@ -969,10 +995,12 @@ export function App() {
     // Widget keys are not paths, so only the Realm key moves.
     setCollapsed((current) => rekey(current, (widgets) => widgets));
     setFolders((current) => rekey(current, (open) => open));
+    setLocked((current) => rekey(current, (on) => on));
     const view = viewState.current;
     viewState.current = {
       ...view,
       folders: rekey(view.folders, (open) => open),
+      locked: rekey(view.locked, (on) => on),
       positions: rekey(view.positions, (position) => position),
       realm: view.realm === null || !keep(view.realm) ? null : move(view.realm),
       notes: rekey(view.notes, move),
@@ -1100,6 +1128,7 @@ export function App() {
               <NoteTabs
                 tabs={openTabs[selectedRealm] ?? []}
                 pins={pins}
+                locked={locked}
                 selectedPath={selectedPath}
                 open={isOpen}
                 onSelect={show}
@@ -1121,6 +1150,8 @@ export function App() {
                 }, "Unable to settle the conflict")
               }
               pinned={selectedPath ? pins.includes(selectedPath) : false}
+              locked={selectedPath ? locked[selectedPath] === true : false}
+              onToggleLock={toggleLock}
               onChange={session.edit}
               onTags={(tags) => selectedPath && saveTags(selectedPath, tags)}
               onAction={(change) => selectedPath && persistToggle(selectedPath, change)}

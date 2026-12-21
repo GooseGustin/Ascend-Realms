@@ -703,6 +703,9 @@ export function toggleTaskLine(
   lineNumber: number,
   onAction?: (change: TaskToggle) => void,
 ): void {
+  // A locked note's boxes are inert: nothing is written here, and `onAction`
+  // would otherwise save and cascade a tick the editor refused to make.
+  if (view.state.readOnly) return;
   const line = view.state.doc.line(lineNumber);
   const task = line.text.match(TASK_LINE);
   if (!task) return;

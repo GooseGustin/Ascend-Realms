@@ -103,8 +103,14 @@ export function NotesWidget({
   onPin,
   emptyAction,
   readingPosition,
+  locked = false,
+  onToggleLock,
   onReadingPosition,
 }: {
+  /** Whether the open note is locked read-only; the lock is the editor's guard only. */
+  locked?: boolean;
+  /** Locks or unlocks the open note (the button and Ctrl+Alt+L). */
+  onToggleLock?: (() => void) | undefined;
   /** Where the reader left the open note, restored when its editor is built. */
   readingPosition?: ReadingPosition | undefined;
   /** Reports the reader's place in a note, with why (see `NoteEditor`). */
@@ -181,6 +187,8 @@ export function NotesWidget({
         saveState={saveState}
         onPin={onPin}
         pinned={pinned}
+        locked={locked}
+        onToggleLock={onToggleLock}
       />
       {conflict && onResolve && (
         <div className="note-conflict" role="alert">
@@ -230,7 +238,8 @@ export function NotesWidget({
           onFollow={onFollow}
           highlightLine={editorLine}
           {...(editorExtensions ? { decorations: editorExtensions } : {})}
-          readOnly={false}
+          locked={locked}
+          onToggleLock={onToggleLock}
           maxHeight={maxHeight}
           containerRef={editorRef}
           reminders={reminders}

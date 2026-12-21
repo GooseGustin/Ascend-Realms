@@ -199,7 +199,7 @@ function insideCode(state: EditorState, pos: number): boolean {
 export const markPastedImageLinks = EditorView.domEventHandlers({
   paste(event, view) {
     const data = event.clipboardData;
-    if (!data || data.files.length > 0) return false;
+    if (view.state.readOnly || !data || data.files.length > 0) return false;
     const pasted = data.getData("text/plain");
     if (!pasted.includes("](") && !pasted.includes("[[")) return false;
     if (view.state.selection.ranges.some((range) => insideCode(view.state, range.from) || insideCode(view.state, range.to))) {

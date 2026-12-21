@@ -82,6 +82,7 @@ beforeEach(() => {
     collapsed: {},
     folders: {},
     positions: {},
+    locked: {},
   };
   puts = [];
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>

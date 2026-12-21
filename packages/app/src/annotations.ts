@@ -1,4 +1,4 @@
-import { EditorSelection, type EditorState, type Extension } from "@codemirror/state";
+import { EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, showTooltip, WidgetType, type Tooltip } from "@codemirror/view";
 import { parseCardLine } from "@ascend/shared";
 import { cardDraft, openCardPopover } from "./cardButton";
@@ -271,7 +271,8 @@ export function insertFootnote(view: EditorView): boolean {
 function selectionTools(state: EditorState): readonly Tooltip[] {
   const range = state.selection.main;
   // While the Card popover is open, the bar would float over the same text.
-  if (range.empty || state.selection.ranges.length > 1 || state.field(cardDraft)) return [];
+  // Highlight, footnote and Card all write the note, so a locked one shows no bar.
+  if (range.empty || state.selection.ranges.length > 1 || state.field(cardDraft) || state.readOnly) return [];
   return [
     {
       pos: range.from,
@@ -307,5 +308,5 @@ function selectionTools(state: EditorState): readonly Tooltip[] {
  */
 export const selectionToolbar: Extension = [
   cardDraft,
-  showTooltip.computeN(["selection", cardDraft], selectionTools),
+  showTooltip.computeN(["selection", cardDraft, EditorState.readOnly], selectionTools),
 ];

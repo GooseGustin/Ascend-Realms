@@ -894,7 +894,11 @@ button, input, textarea { font: inherit; color: inherit; }
 .note-save.saving { color: var(--text-dim); }
 .note-save.unsaved { color: var(--warn); }
 .note-save.conflict { color: var(--danger); }
-
+/* A locked note says so quietly: dim text, no alarm colour. */
+.note-save.locked { color: var(--text-dim); }
+.note-lock-mark { flex: none; color: var(--text-dim); opacity: 0.8; }
+/* A locked note's tables lose their editing tools; the cells stay readable. */
+.cm-locked .cm-table-tools, .cm-locked .cm-table-add { display: none; }
 /* The open note changed on disk under typing that could not be merged. */
 .note-conflict {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;

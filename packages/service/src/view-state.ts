@@ -41,6 +41,13 @@ export interface ViewState {
    * or rekeyed with the note.
    */
   positions: Record<string, ReadingPosition>;
+  /**
+   * Note path to `true` for each note the user locked read-only in the editor.
+   * It is the editor's guard only: the Service and the other widgets still
+   * write to a locked note. It lives here, not in the note's frontmatter, so
+   * the vault stays free of app state. Dropped or rekeyed with the note.
+   */
+  locked: Record<string, true>;
 }
 
 /** Where a note was left: scroll offset in pixels, and the selection as document offsets. */
@@ -53,9 +60,12 @@ export interface ReadingPosition {
 /** The most notes whose position is kept; the oldest entries go first. */
 export const MAX_POSITIONS = 200;
 
+/** The most locked notes kept; the oldest entries go first. */
+export const MAX_LOCKED = 500;
+
 /** The view state of a machine that has saved nothing. */
 export function emptyViewState(): ViewState {
-  return { realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} };
+  return { realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {}, locked: {} };
 }
 
 const KEY = "view_state";
@@ -109,6 +119,14 @@ export function normaliseViewState(input: unknown): ViewState {
       })
       .slice(-MAX_POSITIONS),
   );
+  // A lock is present or absent: only `true` counts, so an old or hand-edited
+  // value of any other kind reads as unlocked, the safe direction to fail.
+  const locked: Record<string, true> = Object.fromEntries(
+    (isRecord(source.locked) ? Object.entries(source.locked) : [])
+      .filter(([path, value]) => path !== "" && value === true)
+      .map(([path]) => [path, true as const])
+      .slice(-MAX_LOCKED),
+  );
   return {
     realm: typeof source.realm === "string" && source.realm !== "" ? source.realm : null,
     notes,
@@ -116,6 +134,7 @@ export function normaliseViewState(input: unknown): ViewState {
     collapsed,
     folders,
     positions,
+    locked,
   };
 }
 

@@ -72,6 +72,10 @@ _Avoid_: Schema, format, API, spec
 A Note kept open across every Realm switch. Global, never per-Realm; at most three.
 _Avoid_: Favourite, bookmark, starred
 
+**Note Lock**:
+A per-Note switch that makes the editor read-only, so a finished Note is not changed by a stray keystroke. It is the editor's guard only: the Service and other Widgets (Task Pool, Capture, Yesterday's Review, Card Review) still write to a locked Note, and the editor reloads what they write. It is kept in the view state, never in the Note's frontmatter, so the vault carries no app state. Not the Lock Passphrase.
+_Avoid_: Freeze, protect, read-only mode
+
 One Realm's entry in the tab bar that switches between them. Selecting it shows that Realm's Notes.
 _Avoid_: Board, workspace switcher, section
 

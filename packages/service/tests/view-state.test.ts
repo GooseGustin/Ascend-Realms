@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { migrateDatabase } from "../src/migrate.js";
-import { MAX_POSITIONS, normaliseViewState, readViewState, writeViewState } from "../src/view-state.js";
+import { MAX_LOCKED, MAX_POSITIONS, normaliseViewState, readViewState, writeViewState } from "../src/view-state.js";
 
 const SCHEMA_DIR = path.join(import.meta.dirname, "..", "src", "db", "schema");
 
@@ -17,7 +17,7 @@ afterEach(() => database.close());
 
 describe("view state", () => {
   test("is empty before anything is stored", () => {
-    expect(readViewState(database)).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} });
+    expect(readViewState(database)).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {}, locked: {} });
   });
 
   test("stores the Realm, the last note and the open tabs per Realm, and reads them back", () => {
@@ -33,6 +33,7 @@ describe("view state", () => {
       collapsed: {},
       folders: {},
       positions: {},
+      locked: {},
     });
   });
 
@@ -51,8 +52,9 @@ describe("view state", () => {
       collapsed: {},
       folders: {},
       positions: {},
+      locked: {},
     });
-    expect(normaliseViewState("nonsense")).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} });
+    expect(normaliseViewState("nonsense")).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {}, locked: {} });
   });
 
   test("keeps a well-formed collapsed map and reads it back", () => {
@@ -87,7 +89,7 @@ describe("view state", () => {
 
   test("a stored value that does not parse reads as empty", () => {
     database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('view_state', '{not json')");
-    expect(readViewState(database)).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} });
+    expect(readViewState(database)).toEqual({ realm: null, notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {}, locked: {} });
   });
 });
 
@@ -135,5 +137,36 @@ describe("collapsed keys that name Object.prototype members", () => {
     expect(Object.keys(kept)).toHaveLength(MAX_POSITIONS);
     expect(kept["R/n0.md"]).toBeUndefined();
     expect(kept[`R/n${MAX_POSITIONS + 4}.md`]).toBeDefined();
+  });
+
+  test("keeps locked notes, drops anything that is not exactly true, and round-trips", () => {
+    const stored = writeViewState(database, {
+      locked: { "Coding/a.md": true, "Coding/b.md": false, "Coding/c.md": "yes", "Coding/d.md": 1, "": true },
+    });
+    expect(stored.locked).toEqual({ "Coding/a.md": true });
+    expect(readViewState(database).locked).toEqual({ "Coding/a.md": true });
+  });
+
+  test("an older stored state without locked reads back unlocked", () => {
+    database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('view_state', ?)", [
+      JSON.stringify({ realm: "Core", notes: {}, tabs: {}, collapsed: {}, folders: {}, positions: {} }),
+    ]);
+    expect(readViewState(database).locked).toEqual({});
+  });
+
+  test("a malformed locked field reads as empty, and a hostile key is only a key", () => {
+    expect(normaliseViewState({ locked: ["a.md"] }).locked).toEqual({});
+    expect(normaliseViewState({ locked: "a.md" }).locked).toEqual({});
+    const state = normaliseViewState(JSON.parse('{"locked":{"__proto__":true}}'));
+    expect(Object.getPrototypeOf(state.locked)).toBe(Object.prototype);
+    expect(Object.hasOwn(state.locked, "__proto__")).toBe(true);
+  });
+
+  test("keeps only the newest locked notes beyond the cap", () => {
+    const locked = Object.fromEntries(Array.from({ length: MAX_LOCKED + 3 }, (_, i) => [`R/n${i}.md`, true]));
+    const kept = normaliseViewState({ locked }).locked;
+    expect(Object.keys(kept)).toHaveLength(MAX_LOCKED);
+    expect(kept["R/n0.md"]).toBeUndefined();
+    expect(kept[`R/n${MAX_LOCKED + 2}.md`]).toBe(true);
   });
 });

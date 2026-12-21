@@ -50,6 +50,7 @@ export const SHORTCUTS: readonly ShortcutRow[] = [
   { keys: "Mod+Alt+T", description: "Insert a table" },
   { keys: "Mod+Alt+I", description: "Mark links to images as images (the selection, or the whole note)" },
   { keys: "Mod+Alt+Shift+I", description: "Add or remove the image mark on the link under the cursor" },
+  { keys: "Mod+Alt+L", description: "Lock or unlock the open note (read-only in the editor)" },
 ];
 
 /**
