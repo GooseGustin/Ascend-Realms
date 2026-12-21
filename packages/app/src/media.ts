@@ -138,17 +138,31 @@ export class ImageWidget extends WidgetType {
     readonly target: string,
     readonly alt: string,
     readonly width: number | undefined,
+    /**
+     * Set when the picture stands in for a Markdown link whose `!` is missing:
+     * the address Ctrl/Cmd+click may ask to open, as it would on the link.
+     */
+    readonly linkUrl?: string | undefined,
   ) {
     super();
   }
 
   override eq(other: ImageWidget): boolean {
-    return other.src === this.src && other.width === this.width && other.alt === this.alt;
+    return (
+      other.src === this.src &&
+      other.width === this.width &&
+      other.alt === this.alt &&
+      other.linkUrl === this.linkUrl
+    );
   }
 
   toDOM(): HTMLElement {
     const wrap = document.createElement("span");
     wrap.className = "cm-image-wrap";
+    if (this.linkUrl) {
+      wrap.dataset.linkUrl = this.linkUrl;
+      wrap.title = `${this.linkUrl}\nCtrl+click to open`;
+    }
     wrap.append(imageElement(this.src, this.target, this.alt, this.width));
     return wrap;
   }

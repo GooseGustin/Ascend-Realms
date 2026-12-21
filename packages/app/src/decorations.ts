@@ -19,7 +19,7 @@ import {
   listFootnotes,
 } from "./annotations";
 import { findImages, ImageWidget, imageResolver } from "./media";
-import { findLinks } from "./linkImages";
+import { findLinks, isImageDestination } from "./linkImages";
 import { openableHref } from "./linkOpen";
 import { TableWidget } from "./tables";
 import type { SyntaxNode } from "@lezer/common";
@@ -574,9 +574,27 @@ export function buildPreview(
   // moves the cursor in, which turns the line back into source. A destination
   // that may not open is drawn inert, with no arrow.
   for (const link of findLinks(text, covered())) {
-    if (link.image || link.attachment || link.labelTo <= link.labelFrom) continue;
+    if (link.image || link.attachment) continue;
+    const looksLikeImage = isImageDestination(link.destination);
+    if (link.labelTo <= link.labelFrom && !looksLikeImage) continue;
     if (nearCursor(state, link.from, link.to, focused)) continue;
     const href = openableHref(link.destination);
+    // A link whose address is plainly an image is drawn as the picture, by the
+    // same rule that decides a paste (`isImageDestination`), though its `!` is
+    // missing. The file is not touched; the line shows its source when the
+    // cursor comes to it. Ctrl/Cmd+click asks to open the address, as on any
+    // link, and a picture that fails to load degrades to the link chip.
+    if (looksLikeImage) {
+      const alt = text.slice(link.labelFrom, link.labelTo);
+      replaced.push({
+        from: link.from,
+        to: link.to,
+        decoration: Decoration.replace({
+          widget: new ImageWidget(resolve(link.destination), link.destination, alt, undefined, href ?? undefined),
+        }).range(link.from, link.to),
+      });
+      continue;
+    }
     decorations.push(Decoration.replace({}).range(link.from, link.labelFrom));
     decorations.push(
       Decoration.mark({
