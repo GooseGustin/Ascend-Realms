@@ -453,6 +453,10 @@ export function buildPreview(
   focused: boolean,
   handlers: PreviewHandlers,
 ): DecorationSet {
+  // A locked note is a rendered document even under the cursor: the line never
+  // drops back to Markdown source, because nothing there can be edited anyway.
+  // Every cursor-reveal test below reads `focused`, so one line covers them all.
+  focused = focused && !state.readOnly;
   const decorations: Range<Decoration>[] = [];
   // Code, where nothing is math and the text is shown as written.
   const code: { from: number; to: number }[] = [];
