@@ -39,6 +39,8 @@ export interface ViewState {
   folders: Record<string, boolean>;
   /** Note path to where the reader left it, restored when the note comes back. */
   positions: Record<string, ReadingPosition>;
+  /** Note path to `true` for each note locked read-only in the editor. */
+  locked: Record<string, true>;
 }
 
 /** The editor's scroll offset in pixels, and its selection as document offsets. */

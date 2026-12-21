@@ -110,6 +110,7 @@ export async function renameRealm(
     collapsed: move(view.collapsed, (widgets) => widgets),
     folders: move(view.folders, (open) => open),
     positions: move(view.positions, (position) => position),
+    locked: move(view.locked, (on) => on),
   });
 
   await rebuildIndex(context.database, context.vault);
@@ -144,6 +145,7 @@ export async function deleteRealm(
     collapsed: keep(view.collapsed),
     folders: keep(view.folders),
     positions: keep(view.positions),
+    locked: keep(view.locked),
   });
 
   await rebuildIndex(context.database, context.vault);

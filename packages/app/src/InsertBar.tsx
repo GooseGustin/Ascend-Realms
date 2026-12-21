@@ -30,12 +30,15 @@ export function InsertBar({
   inTable,
   canUpload,
   onLink,
+  locked,
 }: {
   viewRef: RefObject<EditorView | null>;
   inTable: boolean;
   canUpload: boolean;
   /** Whether the cursor is on a Markdown link, which the toggle button needs. */
   onLink: boolean;
+  /** Whether the note is locked read-only, which disables every control here. */
+  locked: boolean;
 }) {
   const [menu, setMenu] = useState<"table" | "image" | null>(null);
   const root = useRef<HTMLDivElement | null>(null);
@@ -63,20 +66,23 @@ export function InsertBar({
     view.focus();
   };
 
+  // A locked note refuses every write, so each control says why it is off.
+  const tip = (text: string) => (locked ? "This note is locked" : text);
+
   return (
     <div className="insert-bar" ref={root}>
       {inTable && (
         <div className="insert-group" role="group" aria-label="Table">
-          <button type="button" className="insert-button" title="Add row below" aria-label="Add row below" onClick={() => run(addRow)}>
+          <button type="button" className="insert-button" disabled={locked} title={tip("Add row below")} aria-label="Add row below" onClick={() => run(addRow)}>
             <Rows3 className="w-3.5 h-3.5" /><Plus className="w-3 h-3" />
           </button>
-          <button type="button" className="insert-button" title="Delete row" aria-label="Delete row" onClick={() => run(deleteRow)}>
+          <button type="button" className="insert-button" disabled={locked} title={tip("Delete row")} aria-label="Delete row" onClick={() => run(deleteRow)}>
             <Rows3 className="w-3.5 h-3.5" /><Minus className="w-3 h-3" />
           </button>
-          <button type="button" className="insert-button" title="Add column to the right" aria-label="Add column to the right" onClick={() => run(addColumn)}>
+          <button type="button" className="insert-button" disabled={locked} title={tip("Add column to the right")} aria-label="Add column to the right" onClick={() => run(addColumn)}>
             <Columns3 className="w-3.5 h-3.5" /><Plus className="w-3 h-3" />
           </button>
-          <button type="button" className="insert-button" title="Delete column" aria-label="Delete column" onClick={() => run(deleteColumn)}>
+          <button type="button" className="insert-button" disabled={locked} title={tip("Delete column")} aria-label="Delete column" onClick={() => run(deleteColumn)}>
             <Columns3 className="w-3.5 h-3.5" /><Minus className="w-3 h-3" />
           </button>
         </div>
@@ -85,14 +91,15 @@ export function InsertBar({
         <button
           type="button"
           className="insert-button"
-          title="Insert table (Ctrl+Alt+T)"
+          title={tip("Insert table (Ctrl+Alt+T)")}
+          disabled={locked}
           aria-label="Insert table"
           aria-expanded={menu === "table"}
           onClick={() => setMenu(menu === "table" ? null : "table")}
         >
           <TableIcon className="w-3.5 h-3.5" />
         </button>
-        {menu === "table" && (
+        {menu === "table" && !locked && (
           <TableGrid
             onPick={(rows, columns) => {
               setMenu(null);
@@ -105,14 +112,15 @@ export function InsertBar({
         <button
           type="button"
           className="insert-button"
-          title="Insert image"
+          title={tip("Insert image")}
+          disabled={locked}
           aria-label="Insert image"
           aria-expanded={menu === "image"}
           onClick={() => setMenu(menu === "image" ? null : "image")}
         >
           <ImageIcon className="w-3.5 h-3.5" />
         </button>
-        {menu === "image" && (
+        {menu === "image" && !locked && (
           <ImageMenu
             canUpload={canUpload}
             onFiles={(files) => {
@@ -136,10 +144,16 @@ export function InsertBar({
       <button
         type="button"
         className="insert-button"
-        title={onLink ? "Toggle image on link under cursor (Ctrl+Alt+Shift+I)" : "Put the cursor on a link"}
+        title={
+          locked
+            ? "This note is locked"
+            : onLink
+              ? "Toggle image on link under cursor (Ctrl+Alt+Shift+I)"
+              : "Put the cursor on a link"
+        }
         aria-label="Toggle image on link under cursor"
-        aria-disabled={!onLink}
-        disabled={!onLink}
+        aria-disabled={locked || !onLink}
+        disabled={locked || !onLink}
         onClick={() => run(toggleLinkImage)}
       >
         <Replace className="w-3.5 h-3.5" />

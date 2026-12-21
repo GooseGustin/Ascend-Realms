@@ -163,13 +163,40 @@ const editorTheme = EditorView.theme({
   // `dark` makes CodeMirror pick its dark defaults for anything not set here.
 }, { dark: true });
 
+/**
+ * What a locked note adds to the editor. `readOnly` alone makes the default
+ * commands, typing, paste, cut, drop and undo refuse, while selection, copy,
+ * search, scrolling and the link popover all keep working (`editable: false`
+ * would have taken the caret and the search panel with it). `readOnly` is only
+ * advisory to code that dispatches directly, as our widgets and commands do,
+ * so the filter is the guarantee: a transaction that changes the document is
+ * cancelled unless it is a reload the app made itself, which is how a Flashcards
+ * review or a rescan still reaches a locked note.
+ */
+const lockGuard = EditorState.transactionFilter.of((transaction) =>
+  transaction.docChanged && !transaction.effects.some((effect) => effect.is(programmaticEdit)) ? [] : transaction,
+);
+
+/** The extension for a note that is locked, or none for one that is not. */
+function lockExtensions(locked: boolean): Extension {
+  return locked
+    ? [EditorState.readOnly.of(true), lockGuard, EditorView.editorAttributes.of({ class: "cm-locked" })]
+    : [];
+}
+
+/** A command that does nothing, and lets the key through, in a locked note. */
+function unlessLocked(run: (view: EditorView) => boolean): (view: EditorView) => boolean {
+  return (view) => !view.state.readOnly && run(view);
+}
+
 function baseExtensions(
   onChange: (value: string) => void,
-  readOnly: boolean,
+  lock: Extension,
   decorations: Extension[],
   onAction?: (change: TaskToggle) => void,
   onFollow?: (link: LinkTarget) => void,
   reminders: Extension = [],
+  onToggleLock?: () => void,
 ): Extension[] {
   return [
     reminders,
@@ -187,13 +214,17 @@ function baseExtensions(
     // everywhere else they fall through to the usual indent and newline.
     Prec.high(
       keymap.of([
-        { key: "Tab", run: nextCell, shift: previousCell },
-        { key: "Enter", run: tableEnter },
-        { key: "Mod-Alt-t", run: (view) => (insertTable(view, 2, 3), true) },
-        { key: "Mod-Shift-h", run: toggleHighlight },
-        { key: "Mod-Alt-f", run: insertFootnote },
+        // Every command here writes the note, so in a locked one each steps
+        // aside (false) and the key falls through to the default keymap, whose
+        // commands already refuse a read-only state.
+        { key: "Tab", run: unlessLocked(nextCell), shift: unlessLocked(previousCell) },
+        { key: "Enter", run: unlessLocked(tableEnter) },
+        { key: "Mod-Alt-t", run: unlessLocked((view) => (insertTable(view, 2, 3), true)) },
+        { key: "Mod-Shift-h", run: unlessLocked(toggleHighlight) },
+        { key: "Mod-Alt-f", run: unlessLocked(insertFootnote) },
         cardKey,
-        ...linkImageKeys,
+        ...linkImageKeys.map((binding) => ({ ...binding, run: unlessLocked(binding.run as (view: EditorView) => boolean) })),
+        { key: "Mod-Alt-l", run: () => (onToggleLock?.(), true) },
       ]),
     ),
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
@@ -202,8 +233,7 @@ function baseExtensions(
     linkOpening,
     selectionToolbar,
     search({ top: true }),
-    EditorState.readOnly.of(readOnly),
-    EditorView.editable.of(!readOnly),
+    lock,
     flashedLine,
     livePreview(onAction, onFollow),
     EditorView.updateListener.of((update) => {
@@ -239,7 +269,13 @@ function minimalChange(from: string, to: string): ChangeSpec {
 interface Props {
   content: string;
   onChange: (value: string) => void;
-  readOnly?: boolean;
+  /**
+   * Whether the note is locked read-only (see `lockExtensions`). It can change
+   * while the editor is open, by reconfiguring, so history and scroll stay.
+   */
+  locked?: boolean;
+  /** Mod-Alt-l: the note was asked to lock or unlock. */
+  onToggleLock?: (() => void) | undefined;
   scrollTarget?: number;
   /** Further extensions a caller wants alongside the built-in live preview. */
   decorations?: Extension[];
@@ -282,7 +318,8 @@ const TRACK_DELAY_MS = 400;
 export function NoteEditor({
   content,
   onChange,
-  readOnly,
+  locked,
+  onToggleLock,
   scrollTarget,
   decorations,
   onAction,
@@ -317,6 +354,13 @@ export function NoteEditor({
   const remindersCompartment = useRef(new Compartment()).current;
   const remindersRef = useRef(reminders ?? false);
   remindersRef.current = reminders ?? false;
+  // Likewise for the lock: a compartment, so locking reconfigures the open
+  // editor instead of rebuilding it and losing history, scroll and selection.
+  const lockCompartment = useRef(new Compartment()).current;
+  const lockedRef = useRef(locked ?? false);
+  lockedRef.current = locked ?? false;
+  const onToggleLockRef = useRef(onToggleLock);
+  onToggleLockRef.current = onToggleLock;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   
@@ -341,11 +385,12 @@ export function NoteEditor({
         doc: content,
         extensions: baseExtensions(
           (value) => onChangeRef.current(value),
-          readOnly ?? false,
+          lockCompartment.of(lockExtensions(lockedRef.current)),
           decorations ?? [],
           (change) => onActionRef.current?.(change),
           (link) => onFollowRef.current?.(link),
           remindersCompartment.of(reminderHighlights.of(remindersRef.current)),
+          () => onToggleLockRef.current?.(),
         ).concat([
           // The editor is keyed by note, so the note's path is fixed for
           // its lifetime and can be read once here.
@@ -433,7 +478,7 @@ export function NoteEditor({
     // The document is seeded once; later changes arrive through the effect below,
     // so that typing does not tear the editor down and rebuild it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readOnly]);
+  }, []);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -460,6 +505,12 @@ export function NoteEditor({
       effects: remindersCompartment.reconfigure(reminderHighlights.of(reminders ?? false)),
     });
   }, [reminders, remindersCompartment]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: lockCompartment.reconfigure(lockExtensions(locked ?? false)),
+    });
+  }, [locked, lockCompartment]);
 
   useEffect(() => {
     if (scrollTarget === undefined) return;
@@ -505,9 +556,13 @@ export function NoteEditor({
 
   return (
     <>
-      {!readOnly && (
-        <InsertBar viewRef={viewRef} inTable={cursorInTable} canUpload={Boolean(onUploadImage)} onLink={cursorOnLink} />
-      )}
+      <InsertBar
+        viewRef={viewRef}
+        inTable={cursorInTable}
+        canUpload={Boolean(onUploadImage)}
+        onLink={cursorOnLink}
+        locked={locked ?? false}
+      />
       <div
         className="note-editor"
         ref={combinedRef}

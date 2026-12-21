@@ -4,6 +4,8 @@ import {
   ChevronRight,
   FileText,
   Inbox,
+  Lock,
+  LockOpen,
   Pin,
   Plus,
   Sparkles,
@@ -50,12 +52,14 @@ function Tab({
   path,
   active,
   pinned,
+  locked,
   onSelect,
   onClose,
 }: {
   path: string;
   active: boolean;
   pinned: boolean;
+  locked: boolean;
   onSelect: () => void;
   onClose: (() => void) | undefined;
 }) {
@@ -71,6 +75,7 @@ function Tab({
       >
         {iconFor(path)}
         <span className="note-tab-label">{tabLabel(path)}</span>
+        {locked && <Lock className="w-3 h-3 shrink-0 note-lock-mark" aria-label="Locked" role="img" />}
       </button>
       {pinned ? (
         <Pin className="w-3 h-3 shrink-0 text-[var(--accent)]" aria-label="Pinned" />
@@ -93,6 +98,7 @@ function Tab({
 export function NoteTabs({
   tabs,
   pins,
+  locked = {},
   selectedPath,
   open,
   onSelect,
@@ -102,6 +108,8 @@ export function NoteTabs({
 }: {
   tabs: string[];
   pins: string[];
+  /** The notes locked read-only, which a tab marks with a small lock. */
+  locked?: Record<string, true>;
   selectedPath: string | null;
   open: boolean;
   onSelect: (path: string) => void;
@@ -120,6 +128,7 @@ export function NoteTabs({
             path={pin}
             active={selectedPath === pin}
             pinned
+            locked={locked[pin] === true}
             onSelect={() => onSelect(pin)}
             onClose={undefined}
           />
@@ -130,6 +139,7 @@ export function NoteTabs({
             path={path}
             active={selectedPath === path}
             pinned={false}
+            locked={locked[path] === true}
             onSelect={() => onSelect(path)}
             onClose={() => onClose(path)}
           />
@@ -180,14 +190,24 @@ export function NoteStatus({
   saveState,
   onPin,
   pinned,
+  locked = false,
+  onToggleLock,
 }: {
   path: string;
   content: string;
   saveState: SaveState;
   onPin: () => void;
   pinned: boolean;
+  /** Whether this note is locked read-only in the editor. */
+  locked?: boolean;
+  /** Locks or unlocks this note; the button is left out without it. */
+  onToggleLock?: (() => void) | undefined;
 }) {
   const { lines, words } = measure(content);
+  // A locked note that is settled says "Locked". One with something to say
+  // (unsaved, saving, changed on disk) still says that: a lock must never
+  // hide a save problem.
+  const status = locked && saveState === "saved" ? "Locked" : SAVE_LABEL[saveState];
   return (
     <div className="note-status">
       {/* The full vault path, not the filename: it is what makes a note called
@@ -198,7 +218,23 @@ export function NoteStatus({
       <div className="note-status-right">
         <span className="note-count">{lines} lines</span>
         <span className="note-count">{words} words</span>
-        <span className={`note-save ${saveState}`}>{SAVE_LABEL[saveState]}</span>
+        <span className={`note-save ${locked && saveState === "saved" ? "locked" : saveState}`}>{status}</span>
+        {onToggleLock && (
+          <button
+            className={`text-button ${locked ? "on" : ""}`}
+            onClick={onToggleLock}
+            type="button"
+            title={
+              locked
+                ? "Unlock this note"
+                : "Lock this note (read-only). Only the editor is guarded: tasks, capture and Flashcards can still write to it."
+            }
+            aria-label={locked ? "Unlock this note" : "Lock this note (read-only)"}
+            aria-pressed={locked}
+          >
+            {locked ? <Lock className="w-3 h-3" /> : <LockOpen className="w-3 h-3" />}
+          </button>
+        )}
         <button
           className={`text-button ${pinned ? "on" : ""}`}
           onClick={onPin}

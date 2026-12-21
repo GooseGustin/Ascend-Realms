@@ -18,14 +18,14 @@ function makeView(doc: string, at: number): { current: EditorView } {
 
 describe("InsertBar", () => {
   test("has no mark-images button, and the toggle comes after the table and image buttons", () => {
-    render(<InsertBar viewRef={{ current: null }} inTable={false} canUpload={false} onLink={false} />);
+    render(<InsertBar viewRef={{ current: null }} inTable={false} canUpload={false} onLink={false} locked={false} />);
     expect(screen.queryByLabelText("Mark links as images")).toBeNull();
     const labels = screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
     expect(labels).toEqual(["Insert table", "Insert image", "Toggle image on link under cursor"]);
   });
 
   test("the toggle is disabled off a link, with its tooltip saying why", () => {
-    render(<InsertBar viewRef={{ current: null }} inTable={false} canUpload={false} onLink={false} />);
+    render(<InsertBar viewRef={{ current: null }} inTable={false} canUpload={false} onLink={false} locked={false} />);
     const button = screen.getByLabelText("Toggle image on link under cursor") as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(button.getAttribute("aria-disabled")).toBe("true");
@@ -34,7 +34,7 @@ describe("InsertBar", () => {
 
   test("on a link the toggle is enabled and flips the ! in the document", () => {
     const ref = makeView("see [a](https://x.test/a) now", 7);
-    render(<InsertBar viewRef={ref} inTable={false} canUpload={false} onLink />);
+    render(<InsertBar viewRef={ref} inTable={false} canUpload={false} onLink locked={false} />);
     const button = screen.getByLabelText("Toggle image on link under cursor") as HTMLButtonElement;
     expect(button.disabled).toBe(false);
     expect(button.title).toBe("Toggle image on link under cursor (Ctrl+Alt+Shift+I)");

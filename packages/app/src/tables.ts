@@ -277,7 +277,7 @@ function renderInto(wrap: HTMLElement, state: LiveTable, focus?: { row: number; 
 /** Writes the table's model back to the document, in place of what it held. */
 function commit(wrap: HTMLElement, state: LiveTable): void {
   const view = state.view;
-  if (!view) return;
+  if (!view || view.state.readOnly) return;
   const next = formatTable(state.model).lines.join("\n");
   if (next === state.source) return;
   const from = view.posAtDOM(wrap);
@@ -295,6 +295,7 @@ function reshape(
   change: (model: TableModel) => void,
   focus: { row: number; column: number },
 ): void {
+  if (state.view?.state.readOnly) return;
   change(state.model);
   state.active = focus;
   renderInto(wrap, state, focus);
@@ -334,6 +335,12 @@ function attach(wrap: HTMLElement, state: LiveTable): void {
     if (!at) return;
     at.cell.replaceChildren();
     renderCell(at.cell, state.model.rows[at.row]?.[at.column] ?? "", state.resolve);
+  });
+  // A locked note's cells still take focus and selection, so they can be read
+  // and copied, but every edit is refused before it reaches the cell: typing,
+  // paste, cut, drop, IME and undo all arrive as a `beforeinput`.
+  wrap.addEventListener("beforeinput", (event) => {
+    if (state.view?.state.readOnly) event.preventDefault();
   });
   wrap.addEventListener("input", (event) => {
     const at = coords(event.target);
@@ -375,7 +382,7 @@ function attach(wrap: HTMLElement, state: LiveTable): void {
   wrap.addEventListener("mousedown", (event) => {
     const button =
       event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-action]") : null;
-    if (!button) return;
+    if (!button || state.view?.state.readOnly) return;
     event.preventDefault();
     const { row, column } = state.active;
     const model = state.model;

@@ -213,7 +213,7 @@ export const imageUploader = Facet.define<
 /** Uploads `files` and inserts their embeds at `position`, one per line. */
 export async function insertImages(view: EditorView, files: readonly Blob[], position: number): Promise<void> {
   const upload = view.state.facet(imageUploader);
-  if (!upload) return;
+  if (!upload || view.state.readOnly) return;
   const embeds: string[] = [];
   try {
     for (const file of files) embeds.push(await upload(file));
@@ -238,14 +238,16 @@ function imageFiles(list: DataTransfer | null): File[] {
 export const imageDropAndPaste = EditorView.domEventHandlers({
   paste(event, view) {
     const files = imageFiles(event.clipboardData);
-    if (files.length === 0 || !view.state.facet(imageUploader)) return false;
+    // A locked note stores no image: the upload would reach the Service and the embed could not be written.
+    if (view.state.readOnly || files.length === 0 || !view.state.facet(imageUploader)) return false;
     event.preventDefault();
     void insertImages(view, files, view.state.selection.main.head);
     return true;
   },
   drop(event, view) {
     const files = imageFiles(event.dataTransfer);
-    if (files.length === 0 || !view.state.facet(imageUploader)) return false;
+    // A locked note stores no image: the upload would reach the Service and the embed could not be written.
+    if (view.state.readOnly || files.length === 0 || !view.state.facet(imageUploader)) return false;
     event.preventDefault();
     const position = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
     void insertImages(view, files, position);
