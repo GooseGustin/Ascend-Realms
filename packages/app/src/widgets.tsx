@@ -11,6 +11,7 @@ import type { ReadingPosition } from "./api";
 import { relativeLink } from "./media";
 import { TagsField, formatProperty, splitNote } from "./notes/Properties";
 import { NoteStatus } from "./notes/NoteTabs";
+import { NoteProgress } from "./notes/taskProgress";
 import type { LinkTarget, TaskToggle } from "./decorations";
 import type { Extension } from "@codemirror/state";
 import type { SaveState } from "./notes/noteSession";
@@ -190,6 +191,7 @@ export function NotesWidget({
         locked={locked}
         onToggleLock={onToggleLock}
       />
+      <NoteProgress body={body} head={head} />
       {conflict && onResolve && (
         <div className="note-conflict" role="alert">
           <span>

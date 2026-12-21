@@ -888,6 +888,16 @@ button, input, textarea { font: inherit; color: inherit; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .note-status-right { display: flex; align-items: center; gap: 12px; flex: none; }
+/* The completion bar hangs from the status row's rule: two pixels, no text. */
+.note-progress {
+  height: 2px; margin: -1px -12px 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.note-progress-fill {
+  height: 100%; background: var(--accent);
+  transition: width .35s ease;
+}
+@media (prefers-reduced-motion: reduce) { .note-progress-fill { transition: none; } }
 .note-count { font-family: var(--mono); }
 .note-save { font-weight: 600; }
 .note-save.saved { color: var(--ok); }
