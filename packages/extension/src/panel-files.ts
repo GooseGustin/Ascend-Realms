@@ -265,6 +265,12 @@ export interface Autosave {
   /** Stops tracking, as when the Realm changes under the editor. */
   close(): void;
   /**
+   * The typed text that has not reached the file, with its note's path, or
+   * `undefined` when there is none (or it equals what the file already holds).
+   * Used to rescue the text when the Realm changes (issue #141).
+   */
+  unsavedText(): { path: string; text: string } | undefined;
+  /**
    * True while typed text has not reached the file (pending, refused, held
    * offline or failed). The panel must not replace the editor then.
    */
@@ -411,6 +417,8 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
       conflict = false;
       failed = false;
     },
+    unsavedText: () =>
+      current && latest !== saved && (dirty() || conflict || failed) ? { path: current.path, text: latest } : undefined,
     hasUnsaved: () => dirty() || conflict || failed,
     inConflict: () => conflict,
     async setOnline(next) {
@@ -472,6 +480,105 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
       return fresh;
     },
   };
+}
+
+// ----------------------------------------------- a Realm change with unsaved text (#141)
+
+/** Panel to worker: a rescue copy of unsaved text, sent as a Quick-capture so the outbox holds it while Ascend is away. */
+export interface RescueRequest {
+  type: "capture";
+  id: string;
+  text: string;
+}
+
+/**
+ * Starts the id of a rescue capture. The panel routes the answer to the files
+ * feature instead of the Quick-capture field, which must not be cleared or
+ * reworded by a rescue.
+ */
+export const RESCUE_ID_PREFIX = "rescue-";
+
+/**
+ * Longest note text in one rescue capture. The panel's Quick-capture limit is
+ * 2,000 characters in all; this leaves room for the header line.
+ */
+const RESCUE_BODY_MAX = 1_700;
+
+/** A note's name as the panel shows it: the last path part without `.md`. */
+export function noteTitle(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.md$/, "");
+}
+
+/**
+ * The Quick-capture texts that carry `text` to the Inbox, each starting with a
+ * line naming the note. Text over the capture limit is cut at line ends into
+ * numbered parts, so a long note is not refused and nothing is dropped. Blank
+ * text has nothing to rescue.
+ */
+export function rescueChunks(path: string, text: string): string[] {
+  if (text.trim() === "") return [];
+  const bodies: string[] = [];
+  let part = "";
+  const push = (): void => {
+    // Trimmed because the capture path trims too; the Service drops blank lines and indentation anyway.
+    if (part.trim() !== "") bodies.push(part.trim());
+    part = "";
+  };
+  for (const line of text.split("\n")) {
+    // A line longer than a whole part is cut where it stands.
+    for (let from = 0; from === 0 || from < line.length; from += RESCUE_BODY_MAX) {
+      const piece = line.slice(from, from + RESCUE_BODY_MAX);
+      if (part.length + piece.length + 1 > RESCUE_BODY_MAX) push();
+      part = part === "" ? piece : `${part}\n${piece}`;
+    }
+  }
+  push();
+  const header = `Unsaved text from ${path}`;
+  return bodies.length === 1
+    ? [`${header}\n${bodies[0]}`]
+    : bodies.map((body, index) => `${header} (part ${index + 1} of ${bodies.length})\n${body}`);
+}
+
+/** How a Realm change left the open note's text. */
+export type RealmLeave =
+  | { kind: "clean" }
+  | { kind: "flushed"; path: string }
+  | { kind: "rescued"; path: string }
+  | { kind: "kept"; path: string };
+
+/**
+ * Runs before the editor resets for a new Realm. It saves a pending edit
+ * first, against the note's own base version like any save. The Service has
+ * usually moved to the new Realm by now and refuses a write outside the active
+ * one, so on any failure (refused, conflict, offline) the text goes to the
+ * Inbox as a text capture naming the note, and the outbox holds it if Ascend is
+ * away. `kept` means even that failed; the caller must then leave the editor
+ * alone so the text is still on screen.
+ */
+export async function settleBeforeRealmChange(
+  autosave: Pick<Autosave, "flush" | "unsavedText">,
+  capture: (text: string) => Promise<string>,
+): Promise<RealmLeave> {
+  const before = autosave.unsavedText();
+  if (!before) return { kind: "clean" };
+  await autosave.flush().catch(() => undefined);
+  const left = autosave.unsavedText();
+  if (!left) return { kind: "flushed", path: before.path };
+  const chunks = rescueChunks(left.path, left.text);
+  for (const chunk of chunks) {
+    const outcome = await capture(chunk).catch(() => "refused");
+    if (outcome !== "saved" && outcome !== "queued") return { kind: "kept", path: left.path };
+  }
+  return { kind: "rescued", path: left.path };
+}
+
+/** The in-panel strip for a Realm change; empty when there is nothing to tell. */
+export function realmLeaveNotice(leave: RealmLeave): string {
+  if (leave.kind === "rescued") return `Saved your unsaved text from ${noteTitle(leave.path)} to the Inbox.`;
+  if (leave.kind === "kept") {
+    return `Could not save your unsaved text from ${noteTitle(leave.path)} to the Inbox. It stays in the editor, so copy it before leaving.`;
+  }
+  return "";
 }
 
 /** The two spaces a Tab inserts: Markdown source has no tab stops to honour. */

@@ -37,6 +37,11 @@ app.
   mine", and Keep mine saves through the same version check. An untouched panel refreshes on
   `index.changed` and never overwrites unsaved text. Offline, the text is held in memory and flushed on
   reconnect, with a "Not saved yet" strip while it waits.
+- **A Realm change never drops unsaved text.** The panel first flushes a pending save, still through
+  `baseVersion`. The Service already limits writes to the new Realm, so a refused, conflicting or
+  offline save is rescued instead: the text goes to the Inbox as a text capture that names the note
+  (through the outbox, so it survives the Service being away), and a strip says so. If even that fails,
+  the editor keeps the text and the strip says to copy it.
 
 ## Why
 

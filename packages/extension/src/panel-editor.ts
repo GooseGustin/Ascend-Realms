@@ -4,10 +4,15 @@ import {
   folderChoices,
   INDENT,
   newNotePath,
+  noteTitle,
+  realmLeaveNotice,
+  RESCUE_ID_PREFIX,
+  settleBeforeRealmChange,
   type FileEntry,
   type FilesMessage,
   type FilesRequest,
   type OpenNote,
+  type RescueRequest,
   type SaveStatus,
 } from "./panel-files.js";
 
@@ -40,12 +45,11 @@ function statusText(status: SaveStatus): string {
   return status.error;
 }
 
-function baseName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.md$/, "");
-}
+/** How long a rescue capture may go unanswered before the text counts as not rescued, in milliseconds. */
+const RESCUE_TIMEOUT_MS = 10_000;
 
 /** Wires the picker row and the editor already in `panel.html`. Missing elements make it do nothing. */
-export function initFilesUi(post: (request: FilesRequest) => void): FilesUi {
+export function initFilesUi(post: (request: FilesRequest | RescueRequest) => void): FilesUi {
   const noteName = document.getElementById("note-name");
   const status = document.getElementById("save-status");
   const searchButton = document.getElementById("picker-search");
@@ -59,13 +63,14 @@ export function initFilesUi(post: (request: FilesRequest) => void): FilesUi {
   const reload = document.getElementById("conflict-reload");
   const keep = document.getElementById("conflict-keep");
   const strip = document.getElementById("offline-strip");
+  const rescue = document.getElementById("rescue-strip");
   if (
     !noteName || !status || !searchButton || !list || !query || !items || !listNote || !text || !message ||
-    !banner || !reload || !keep || !strip
+    !banner || !reload || !keep || !strip || !rescue
   ) {
     return { handle: () => undefined, setOnline: () => undefined, realmChanged: () => undefined };
   }
-  return wire(post, { noteName, status, searchButton, list, query, items, listNote, text, message, banner, reload, keep, strip });
+  return wire(post, { noteName, status, searchButton, list, query, items, listNote, text, message, banner, reload, keep, strip, rescue });
 }
 
 /** The elements the files feature draws into, all present. */
@@ -83,12 +88,17 @@ interface Dom {
   reload: HTMLElement;
   keep: HTMLElement;
   strip: HTMLElement;
+  rescue: HTMLElement;
 }
 
-function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
-  const { noteName, status, searchButton, list, query, items, listNote, text, message, banner, reload, keep, strip } = dom;
+function wire(post: (request: FilesRequest | RescueRequest) => void, dom: Dom): FilesUi {
+  const { noteName, status, searchButton, list, query, items, listNote, text, message, banner, reload, keep, strip, rescue } = dom;
 
   const waiting = new Map<string, Waiter>();
+  // Rescue captures wait for the worker's `result`, which is not a files answer.
+  const rescuing = new Map<string, (outcome: string) => void>();
+  // Realm changes run one after another, so a second cannot start while the first is still rescuing text.
+  let transition: Promise<void> = Promise.resolve();
   let online = false;
   let openPath: string | undefined;
   // Today's note, or the newest, opens once per Realm; after that the user chooses.
@@ -136,6 +146,27 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
     message.textContent = value;
     message.hidden = value === "";
   }
+
+  /** The strip that tells where unsaved text went when the Realm changed (#141). */
+  function showRescue(value: string): void {
+    rescue.textContent = value;
+    rescue.hidden = value === "";
+  }
+
+  /** Sends one rescue capture through the worker's outbox and resolves with its outcome. */
+  const sendRescue = (capture: string): Promise<string> =>
+    new Promise<string>((resolve) => {
+      const rescueId = `${RESCUE_ID_PREFIX}${id()}`;
+      const timer = setTimeout(() => {
+        rescuing.delete(rescueId);
+        resolve("refused");
+      }, RESCUE_TIMEOUT_MS);
+      rescuing.set(rescueId, (outcome) => {
+        clearTimeout(timer);
+        resolve(outcome);
+      });
+      post({ type: "capture", id: rescueId, text: capture });
+    });
 
   function drawList(notes: FileEntry[], empty: string): void {
     items.replaceChildren();
@@ -213,10 +244,11 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
   /** Puts a note the Service just returned into the editor and starts autosave on its version. */
   function showNote(note: OpenNote): void {
     showMessage("");
+    showRescue("");
     openPath = note.path;
     text.value = note.content;
     text.hidden = false;
-    noteName.textContent = baseName(note.path);
+    noteName.textContent = noteTitle(note.path);
     autosave.open(note);
   }
 
@@ -383,6 +415,13 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
         );
         return;
       }
+      if (incoming.type === "result") {
+        const answer = incoming as { id?: unknown; ok?: unknown; outcome?: unknown };
+        const done = typeof answer.id === "string" ? rescuing.get(answer.id) : undefined;
+        if (typeof answer.id === "string") rescuing.delete(answer.id);
+        done?.(answer.ok === true && typeof answer.outcome === "string" ? answer.outcome : "refused");
+        return;
+      }
       if (incoming.type !== "files-result") return;
       const answer = incoming as Extract<FilesMessage, { type: "files-result" }>;
       const then = waiting.get(answer.id);
@@ -402,8 +441,21 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
     },
     realmChanged(realm) {
       realmPath = realm;
-      reset();
-      if (online) loadList();
+      // The editor is read-only while the text is settled, so nothing typed
+      // now can slip in after the rescue copy was taken.
+      text.readOnly = true;
+      transition = transition.then(async () => {
+        const leave = await settleBeforeRealmChange(autosave, sendRescue);
+        text.readOnly = false;
+        // `kept`: even the Inbox refused, so the editor is left holding the text.
+        if (leave.kind === "kept") {
+          showRescue(realmLeaveNotice(leave));
+          return;
+        }
+        reset();
+        showRescue(realmLeaveNotice(leave));
+        if (online) loadList();
+      });
     },
   };
 }
