@@ -52,6 +52,7 @@ import {
 import * as trash from "./trash.js";
 import * as git from "./git.js";
 import type { GitContext } from "./git.js";
+import { type CommitSchedule, runGitSettings } from "./commit-schedule.js";
 import { renameSchema, moveSchema, copySchema, trashRestoreSchema } from "./validation.js";
 import { type AuthState, consumeHandshakeToken, issueHandshakeToken, secretMatches } from "./auth.js";
 import {
@@ -104,6 +105,8 @@ export interface RequestContext {
    * builds a context without it gets 503 from the git routes.
    */
   git?: GitContext | undefined;
+  /** The auto-commit schedule behind `/api/git/settings`. */
+  commitSchedule?: CommitSchedule | undefined;
 }
 
 function corsHeaders(request: Request, port: number): Record<string, string> {
@@ -968,6 +971,14 @@ export async function handleRequest(request: Request, context: RequestContext): 
         port,
       );
     // Git routes
+    if (url.pathname === "/api/git/settings" && (request.method === "GET" || request.method === "PUT")) {
+      const schedule = context.commitSchedule;
+      if (!schedule) {
+        return sendJson({ ok: false, message: "Git is not available" }, { status: 503 }, request, port);
+      }
+      const change = request.method === "PUT" ? await readBody<Record<string, unknown>>(request) : undefined;
+      return sendJson(runGitSettings(schedule, change), {}, request, port);
+    }
     if (url.pathname === "/api/git" || url.pathname.startsWith("/api/git/")) {
       const gitContext = context.git;
       if (!gitContext) {

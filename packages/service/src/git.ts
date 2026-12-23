@@ -26,8 +26,8 @@ import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Database } from "bun:sqlite";
-import type { GitOperation, GitPhase, GitStatus } from "@ascend/shared";
-import { localDateString } from "@ascend/shared";
+import type { CommitFrequency, GitOperation, GitPhase, GitStatus } from "@ascend/shared";
+import { DEFAULT_COMMIT_FREQUENCY, isCommitFrequency, localDateString } from "@ascend/shared";
 
 /** How long a local git command may run before it is killed. */
 const LOCAL_TIMEOUT_MS = 30_000;
@@ -255,6 +255,22 @@ function readMeta(db: Database, key: string): string | undefined {
 
 function writeMeta(db: Database, key: string, value: string): void {
   db.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", [key, value]);
+}
+
+/**
+ * The auto-commit cadence this machine uses. It lives in the SQLite meta table,
+ * not the vault: the right cadence is a property of the machine, and a vault
+ * synced to another machine must not carry this one's choice with it.
+ */
+export function getCommitFrequency(db: Database): CommitFrequency {
+  const value = readMeta(db, "git_commit_frequency");
+  return isCommitFrequency(value) ? value : DEFAULT_COMMIT_FREQUENCY;
+}
+
+/** Stores the cadence. Refuses anything unknown so a bad value cannot be persisted. */
+export function setCommitFrequency(db: Database, frequency: CommitFrequency): void {
+  if (!isCommitFrequency(frequency)) throw new Error(`Unknown commit frequency: ${String(frequency)}`);
+  writeMeta(db, "git_commit_frequency", frequency);
 }
 
 function getConsent(db: Database): "unasked" | "granted" | "declined" {
