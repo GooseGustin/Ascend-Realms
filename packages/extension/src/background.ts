@@ -11,6 +11,8 @@ import { createConnection } from "./connection.js";
 import { createEnforcer, emptyStore, type EnforcerStore } from "./enforcer.js";
 import { showNotice } from "./notices.js";
 import { challengeFor, onHosts, requestPass } from "./passes.js";
+import { CAPTURE_MENU, captureFromClick } from "./capture.js";
+import { createOutbox, parseQueue } from "./outbox.js";
 import { BLOCKED_MESSAGE, BLOCKED_PAGE, CHALLENGE_MESSAGE, CHALLENGE_PAGE, PASS_MESSAGE } from "./rules.js";
 
 /**
@@ -40,6 +42,9 @@ const SHOWN_KEY = "shownNotices";
 
 /** Where the blocking rules and unsent blocked attempts live in `chrome.storage.local`. */
 const BLOCKING_KEY = "blocking";
+
+/** Where captures waiting for the Service live in `chrome.storage.local`: at most 50, emptied on send. */
+const OUTBOX_KEY = "outbox";
 
 /**
  * Whether a window of this browser has the OS focus. It starts false and is
@@ -136,6 +141,31 @@ const enforcer = createEnforcer({
   clearFault: () => connection.clearFault(DYNAMIC_RULES_FAULT),
 });
 
+const outbox = createOutbox({
+  load: async () => {
+    try {
+      return parseQueue((await chrome.storage.local.get(OUTBOX_KEY))[OUTBOX_KEY]);
+    } catch {
+      return [];
+    }
+  },
+  save: (queue) => chrome.storage.local.set({ [OUTBOX_KEY]: queue }),
+  request: (type, payload, id) => connection.request(type, payload, id),
+  notify: (message) => {
+    // A fresh id each time, so a second capture is not folded into the first's notification.
+    void chrome.notifications
+      .create(`capture-${crypto.randomUUID()}`, {
+        type: "basic",
+        iconUrl: chrome.runtime.getURL("icon-128.png"),
+        title: "Ascend Realms",
+        message,
+      })
+      .catch(() => undefined);
+  },
+  newId: () => crypto.randomUUID(),
+  now: () => Date.now(),
+});
+
 const connection = createConnection({
   discover: () => chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { type: NATIVE_DISCOVER }),
   openSocket: (url, handlers) => {
@@ -155,7 +185,11 @@ const connection = createConnection({
   },
   focused: () => focused,
   onNotice: show,
-  onOpen: () => void enforcer.connected(),
+  onOpen: () => {
+    void enforcer.connected();
+    // Whatever was captured while the Service was away goes now.
+    void outbox.flush().catch(() => undefined);
+  },
   onEvent: (type, payload) => {
     if (type === BLOCKING_MESSAGES.rules) void enforcer.receive(payload);
   },
@@ -236,7 +270,21 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === EXPIRY_ALARM) void enforcer.reconcile();
 });
 chrome.runtime.onStartup.addListener(() => connection.ensureConnected());
-chrome.runtime.onInstalled.addListener(() => connection.ensureConnected());
+chrome.runtime.onInstalled.addListener(() => {
+  connection.ensureConnected();
+  // Menu items persist across worker restarts, so they are made once, here.
+  // removeAll first, so an update that renames an item leaves no stale one.
+  void chrome.contextMenus.removeAll().then(() => {
+    for (const item of CAPTURE_MENU) {
+      chrome.contextMenus.create({ id: item.id, title: item.title, contexts: [...item.contexts] });
+    }
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const capture = captureFromClick(info, tab);
+  if (capture) void outbox.capture(capture).catch((caught: unknown) => console.warn("Ascend: capture failed", caught));
+});
 
 // Creating an alarm that exists replaces it, so this is safe on every wake.
 void chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });

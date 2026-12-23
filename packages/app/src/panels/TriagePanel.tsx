@@ -75,6 +75,74 @@ export function destinationsFor(realms: string[], files: string[]): DestinationO
   return [...taskLists, ...projects, ...notes];
 }
 
+const IMAGE_LINE = /^!\[((?:\\.|[^\]\\])*)\]\((https?:\/\/[^)\s]+)\)$/;
+
+/**
+ * The lines of an item with each captured image line (`![alt](https://...)`,
+ * which the browser extension writes) split out. Only an http(s) address is
+ * ever treated as an image, so a `javascript:` or `data:` destination stays
+ * plain text. Other lines are kept as they are.
+ */
+export function splitImageLines(
+  text: string,
+): Array<{ kind: "text"; text: string } | { kind: "image"; alt: string; src: string }> {
+  const parts: Array<{ kind: "text"; text: string } | { kind: "image"; alt: string; src: string }> = [];
+  for (const line of text.split("\n")) {
+    const match = IMAGE_LINE.exec(line.trim());
+    if (match) {
+      parts.push({ kind: "image", alt: (match[1] ?? "").replace(/\\(.)/g, "$1"), src: match[2] ?? "" });
+      continue;
+    }
+    const last = parts.at(-1);
+    if (last?.kind === "text") last.text += `\n${line}`;
+    else parts.push({ kind: "text", text: line });
+  }
+  return parts;
+}
+
+/**
+ * A captured image shown as a picture, or as its text when it does not load.
+ * The image is the remote site's, never a copy (issue #112), so it can be gone.
+ * `no-referrer` keeps the app's address from reaching that site.
+ */
+function CapturedImage({ alt, src }: { alt: string; src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <span className="text-xs text-[var(--ink-dim)] break-all">
+        {alt || src} (image not available)
+      </span>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={alt || src}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="block max-h-40 max-w-full rounded border border-[var(--ink-line)]"
+    />
+  );
+}
+
+function ItemText({ text }: { text: string }) {
+  return (
+    <div
+      {...{ [READABLE_ATTRIBUTE]: "" }}
+      className="text-xs text-[var(--ink)] whitespace-pre-wrap break-words leading-relaxed flex flex-col gap-1.5"
+    >
+      {splitImageLines(text).map((part, index) =>
+        part.kind === "image" ? (
+          <CapturedImage key={index} alt={part.alt} src={part.src} />
+        ) : (
+          <p key={index}>{part.text}</p>
+        ),
+      )}
+    </div>
+  );
+}
+
 function TriageItem({
   item,
   options,
@@ -112,12 +180,7 @@ function TriageItem({
       }`}
       aria-busy={busy}
     >
-      <p
-        {...{ [READABLE_ATTRIBUTE]: "" }}
-        className="text-xs text-[var(--ink)] whitespace-pre-wrap break-words leading-relaxed"
-      >
-        {item.text}
-      </p>
+      <ItemText text={item.text} />
       {item.reviewedAt && (
         <span className="text-[10px] font-mono text-[var(--ink-dim)]">
           kept {item.reviewedAt.replace("T", " ")} · leaves the inbox after 24 hours

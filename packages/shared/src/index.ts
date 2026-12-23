@@ -355,6 +355,7 @@ export * from "./reminders.js";
 export * from "./dungeon.js";
 export * from "./notices.js";
 export * from "./blocking.js";
+export * from "./capture.js";
 export * from "./protection.js";
 export * from "./block-id.js";
 export * from "./cards.js";

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import type { Database } from "bun:sqlite";
-import type { InboxDestination, InboxItem } from "@ascend/shared";
+import type { Capture, InboxDestination, InboxItem } from "@ascend/shared";
 import { queryTasksByBlockId } from "./indexer.js";
 import { trashText } from "./trash.js";
 import { createTask, readTextIfExists, writeFileAtomic } from "./vault.js";
@@ -384,6 +384,105 @@ export async function dropInboxItem(
     await saveInbox(ctx.vault, file);
     return { ok: true, written: [INBOX_PATH] };
   });
+}
+
+const MAX_CAPTURE_TEXT = 20_000;
+const MAX_CAPTURE_LABEL = 500;
+
+/** A web address worth saving: http or https only, so a `javascript:` link never lands in a note. */
+function webUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 4_000) return undefined;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function boundedString(value: unknown, limit: number): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, limit) : undefined;
+}
+
+/**
+ * Narrows an untrusted `capture.add` payload to a `Capture`, or throws an
+ * Error naming what is wrong. A page can influence every field (its title,
+ * its link text), so each is bounded and each address must be http(s).
+ */
+export function parseCapture(value: unknown): Capture {
+  if (typeof value !== "object" || value === null) throw new Error("A capture must be an object");
+  const record = value as Record<string, unknown>;
+  const kind = record.kind;
+  const pageTitle = boundedString(record.pageTitle, MAX_CAPTURE_LABEL);
+  const pageUrl = webUrl(record.pageUrl);
+  const base = { ...(pageTitle ? { pageTitle } : {}), ...(pageUrl ? { pageUrl } : {}) };
+  if (kind === "text") {
+    const text = boundedString(record.text, MAX_CAPTURE_TEXT);
+    if (!text) throw new Error('A text capture needs "text"');
+    return { kind, text, ...base };
+  }
+  if (kind === "link" || kind === "image") {
+    const url = webUrl(record.url);
+    if (!url) throw new Error(`A ${kind} capture needs an http(s) "url"`);
+    const label = boundedString(record.label, MAX_CAPTURE_LABEL);
+    return { kind, url, ...(label ? { label } : {}), ...base };
+  }
+  throw new Error('A capture "kind" must be text, link or image');
+}
+
+/** Keeps a title or link text on one line and from closing its own brackets. */
+function inlineText(value: string): string {
+  return value.replace(/\s+/g, " ").replace(/([[\]\\])/g, "\\$1").trim();
+}
+
+/** A destination that survives being written inside `(...)`. */
+function linkTarget(url: string): string {
+  return url.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
+/**
+ * The Markdown a capture becomes: one block with no blank line inside it, so
+ * the inbox reads it as exactly one item (see `parseBlocks`). It starts with
+ * prose, a quote or a link and never a bullet, which would split it, and its
+ * last line says where it came from.
+ */
+export function formatCapture(capture: Capture): string {
+  const source = capture.pageUrl
+    ? `From [${inlineText(capture.pageTitle || capture.pageUrl)}](${linkTarget(capture.pageUrl)})`
+    : capture.pageTitle
+      ? `From ${inlineText(capture.pageTitle)}`
+      : undefined;
+  let body: string;
+  if (capture.kind === "text") {
+    // A blank line inside a selection would split it into several items.
+    const lines = (capture.text ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    body = lines.map((line) => `> ${line}`).join("\n");
+  } else {
+    const url = linkTarget(capture.url ?? "");
+    const label = capture.label ? inlineText(capture.label) : "";
+    body = capture.kind === "image" ? `![${label}](${url})` : `[${label || url}](${url})`;
+  }
+  // Inside a quote the source line is quoted too; otherwise Markdown would
+  // read it as a lazy continuation of the quote anyway.
+  const sourceLine = source === undefined ? "" : `\n${capture.kind === "text" ? "> " : ""}${source}`;
+  return `${body}${sourceLine}`;
+}
+
+/**
+ * Appends one capture to `Core/Inbox.md`, as a new block after a blank line.
+ * It is the one write path for new inbox entries and takes the same lock as
+ * every rewrite of the file. The seeded inbox or a missing one is handled, and
+ * the file's line endings are kept.
+ */
+export async function appendCapture(vault: string, capture: Capture): Promise<{ written: string[] }> {
+  const entry = formatCapture(capture);
+  await withInboxLock(vault, async () => {
+    const content = await readInbox(vault);
+    const eol = content.includes("\r\n") ? "\r\n" : "\n";
+    const separator = content.length === 0 ? "" : content.endsWith("\n") ? eol : `${eol}${eol}`;
+    await writeFileAtomic(await inboxFile(vault), `${content}${separator}${entry.replace(/\n/g, eol)}${eol}`);
+  });
+  return { written: [INBOX_PATH] };
 }
 
 /** Narrows an untrusted request body to a destination, or undefined. */

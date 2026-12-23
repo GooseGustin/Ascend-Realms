@@ -1,5 +1,6 @@
 import {
   APP_PRESENCE,
+  CAPTURE_COMMAND,
   dungeonEndedNotice,
   NOTICE_ACK,
   type Notice,
@@ -22,6 +23,7 @@ import {
 import { readNote } from "./vault.js";
 import { listReminders } from "./reminders.js";
 import {
+  captureToInbox,
   commitTaskToDaily,
   completeTaskAndIndex,
   createProjectAndIndex,
@@ -92,6 +94,7 @@ export const COMMANDS = [
   "project.create",
   "logs.tail",
   "extension.heartbeat",
+  CAPTURE_COMMAND,
   "reminder.list",
   NOTICE_ACK,
   APP_PRESENCE,
@@ -367,6 +370,14 @@ async function runCommand(
     // a client can show what will ring without re-parsing the Daily Note.
     case "reminder.list":
       return { reminders: listReminders(context.database, (context.now ?? Date.now)()) };
+    // Only the browser's extension captures (issue #112). It is identified by
+    // its Origin at the upgrade, so a page script cannot reach this and the
+    // app's own socket is refused: the app writes the inbox some other way.
+    case CAPTURE_COMMAND:
+      if (connection?.client !== "extension") {
+        throw new OperationError(ErrorCodes.forbidden, "Only the extension captures from the browser");
+      }
+      return captureToInbox(context, payload);
     case NOTICE_ACK:
       return noticeAck(context, payload, connection);
     case APP_PRESENCE:
