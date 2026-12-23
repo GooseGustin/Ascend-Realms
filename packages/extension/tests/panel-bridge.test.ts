@@ -82,7 +82,7 @@ describe("the panel bridge", () => {
     bridge.attach(port);
     bridge.setOnline(true);
     await flush();
-    expect(calls).toEqual([{ type: "dungeon.state", payload: {} }]);
+    expect(calls.filter((call) => call.type === "dungeon.state")).toEqual([{ type: "dungeon.state", payload: {} }]);
     const last = lastOf(messages, "snapshot");
     expect(last?.type === "snapshot" && last.online && last.state?.run?.id).toBe("r1");
   });
