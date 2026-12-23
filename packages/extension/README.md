@@ -40,10 +40,12 @@ Protection Gap (see "Protection Gaps" below).
 ### The extension pages and frames
 
 `blocked.html` and `challenge.html` are web-accessible so a redirect can reach them, which means
-any web page could also embed them. The manifest therefore sets `use_dynamic_url: true`, so the
-pages' address is per session and a site cannot guess it. The worker also counts a blocked
-attempt, and answers the challenge, only for a message from a tab's top-level document
-(`sender.tab` present and `frameId === 0`), and both pages do nothing when `top !== self`.
+any web page could also embed them. The worker therefore counts a blocked attempt, and answers the
+challenge, only for a message from a tab's top-level document (`sender.tab` present and
+`frameId === 0`), and both pages do nothing when `top !== self`. Making the pages' address
+per session with `use_dynamic_url: true` was left out on purpose: whether Chrome's rule redirect
+(`extensionPath`) still reaches a page served that way has not been tested in a browser, and a
+failed redirect would switch blocking off. Try it in Chrome and Edge before adding it.
 
 ## Soft Blocks
 
