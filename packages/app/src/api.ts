@@ -15,6 +15,8 @@ import type {
   Project,
   ProtectionGap,
   Realm,
+  RealmImportProgress,
+  RealmImportScan,
   Task,
   TrashEntry,
 } from "@ascend/shared";
@@ -208,6 +210,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, purpose }),
     }),
+  /** Previews copying a folder from this computer into a new Realm; nothing is copied. */
+  scanRealmImport: (folder: string, name?: string) =>
+    request<RealmImportScan>("/api/realm/import/scan", {
+      method: "POST",
+      body: JSON.stringify({ path: folder, ...(name === undefined ? {} : { name }) }),
+    }),
+  /** Starts the copy and returns at once; poll {@link realmImportProgress}. */
+  startRealmImport: (folder: string, name: string) =>
+    request<RealmImportProgress>("/api/realm/import", {
+      method: "POST",
+      body: JSON.stringify({ path: folder, name }),
+    }),
+  realmImportProgress: (id: string) =>
+    request<RealmImportProgress>(`/api/realm/import/${encodeURIComponent(id)}`),
+  /** Stops a running copy and removes what it had built. */
+  cancelRealmImport: (id: string) =>
+    request<RealmImportProgress>(`/api/realm/import/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /** Stores a WebP image in `<realm>/attachments/` and returns its vault-relative path. */
   uploadAttachment: (realm: string, image: Blob) =>
     request<{ path: string }>(`/api/attachments?realm=${encodeURIComponent(realm)}`, {

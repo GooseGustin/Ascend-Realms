@@ -72,6 +72,13 @@ import {
   serviceStatus,
   tailLogs,
 } from "./operations.js";
+import {
+  cancelImport,
+  importProgress,
+  scanImportSource,
+  startRealmImport,
+  type ImportRegistry,
+} from "./realm-import.js";
 import { isDungeonCommand, runDungeonCommand } from "./dungeon.js";
 import { isPresetCommand, runPresetCommand } from "./presets.js";
 import { listProtectionGaps } from "./protection-gaps.js";
@@ -109,6 +116,8 @@ export interface RequestContext {
   git?: GitContext | undefined;
   /** The auto-commit schedule behind `/api/git/settings`. */
   commitSchedule?: CommitSchedule | undefined;
+  /** The folder imports running or finished this session; a test context may leave it out (503). */
+  imports?: ImportRegistry | undefined;
 }
 
 function corsHeaders(request: Request, port: number): Record<string, string> {
@@ -734,6 +743,40 @@ export async function handleRequest(request: Request, context: RequestContext): 
         await context.logger.log?.("error", `Listing Realm folders failed: ${error instanceof Error ? error.message : String(error)}`).catch(() => undefined);
         return sendError("Could not list the Realm's folders", 500, undefined, request, port);
       }
+    }
+    // Copying a folder from elsewhere on the computer into a new Realm (#113).
+    // It reads outside the vault, so it is for the app tab and the CLI only:
+    // the extension's origin is refused even with a credential.
+    if (url.pathname === "/api/realm/import" || url.pathname.startsWith("/api/realm/import/")) {
+      if (request.headers.get("origin") === EXTENSION_ORIGIN) {
+        return sendError("Unauthorized", 401, undefined, request, port);
+      }
+      const registry = context.imports;
+      if (!registry) return sendError("Importing is not available", 503, undefined, request, port);
+      const importContext = {
+        vault: context.vault,
+        database: context.database,
+        onChange: context.onChange,
+        cacheDirectory: context.cacheDirectory,
+        git: context.git,
+      };
+      const rest = url.pathname.slice("/api/realm/import".length);
+      if (rest === "/scan" && request.method === "POST") {
+        const body = await readBody<{ path?: unknown; name?: unknown }>(request);
+        return sendJson(await scanImportSource(importContext, body.path, body.name), {}, request, port);
+      }
+      if (rest === "" && request.method === "POST") {
+        const body = await readBody<{ path?: unknown; name?: unknown; purpose?: unknown }>(request);
+        const started = await startRealmImport(importContext, registry, {
+          source: body.path,
+          name: body.name,
+          purpose: body.purpose,
+        });
+        return sendJson(started, { status: 202 }, request, port);
+      }
+      const id = rest.startsWith("/") ? decodePath(rest.slice(1)) : "";
+      if (id && request.method === "GET") return sendJson(importProgress(registry, id), {}, request, port);
+      if (id && request.method === "DELETE") return sendJson(await cancelImport(registry, id), {}, request, port);
     }
     if (url.pathname === "/api/realm" && request.method === "POST") {
       const body = await readBody<{ name: string; purpose?: string }>(request);

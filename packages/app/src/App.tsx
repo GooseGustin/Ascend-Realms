@@ -70,6 +70,7 @@ import { FlashcardsWidget } from "./flashcards/FlashcardsWidget";
 import { withEntrySource } from "./flashcards/model";
 
 import { GitConsentPanel } from "./GitConsent";
+import { ImportRealmDialog } from "./ImportRealmDialog";
 import { type GitStatus, isNotice } from "@ascend/shared";
 import { connectServiceEvents, documentPresence } from "./events";
 import { addToast, noticeToast, Toasts, type Toast } from "./Toasts";
@@ -188,6 +189,7 @@ export function App() {
   const [taskText, setTaskText] = useState("");
   const [realmDraft, setRealmDraft] = useState({ name: "", purpose: "" });
   const [creatingRealm, setCreatingRealm] = useState(false);
+  const [importingRealm, setImportingRealm] = useState(false);
   const [status, setStatus] = useState({ ok: false, port: 0, gitState: "unavailable" });
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [showGitConsent, setShowGitConsent] = useState(false);
@@ -1567,6 +1569,16 @@ export function App() {
             <div className="overlay-actions">
               <button
                 className="ghost-button"
+                onClick={() => {
+                  setCreatingRealm(false);
+                  setImportingRealm(true);
+                }}
+                type="button"
+              >
+                Copy a folder from this computer
+              </button>
+              <button
+                className="ghost-button"
                 onClick={() => setCreatingRealm(false)}
                 type="button"
               >
@@ -1578,6 +1590,16 @@ export function App() {
             </div>
           </form>
         </div>
+      )}
+
+      {importingRealm && (
+        <ImportRealmDialog
+          onCancel={() => setImportingRealm(false)}
+          onImported={(realmPath) => {
+            setImportingRealm(false);
+            void guard(() => load(realmPath, null), "Unable to open the new Realm");
+          }}
+        />
       )}
 
       {creating && (
