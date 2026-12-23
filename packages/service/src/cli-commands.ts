@@ -93,10 +93,16 @@ Options:
 `);
 }
 
-async function waitForLock(configDir: string, timeoutMs = 10_000): Promise<void> {
+/**
+ * Waits until the Service has bound its port. The lock is first written with
+ * port 0 when the lock is taken, and a stale lock from a dead Service may remain,
+ * so only the spawned child's own bound lock counts.
+ */
+async function waitForLock(configDir: string, pid: number, timeoutMs = 10_000): Promise<NonNullable<Awaited<ReturnType<typeof readLock>>>> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await readLock(configDir)) return;
+    const lock = await readLock(configDir);
+    if (lock && lock.pid === pid && lock.port > 0) return lock;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error("Service did not create its lock file in time");
@@ -371,15 +377,19 @@ async function backgroundStart(parsed: ParsedArgs): Promise<void> {
       `--environment=${environment}`,
       `--vault=${resolved}`,
     ],
-    { detached: true, stdout: "ignore", stderr: "ignore" },
+    // Every stdio stream is ignored explicitly so the child never inherits the
+    // parent's pipe: a piped `start` would otherwise wait for the child to close it.
+    { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true },
   );
   // Without unref the parent waits on the detached child and never returns the
   // shell, which is the opposite of what `start` is for.
   child.unref();
   console.log(`Ascend Service starting (pid ${child.pid})`);
-  await waitForLock(configDir);
-  const lock = await readLock(configDir);
-  console.log(JSON.stringify(lock ?? { pid: child.pid }, null, 2));
+  const lock = await waitForLock(configDir, child.pid);
+  // Print only non-secret fields; the token stays in `service.token`.
+  console.log(
+    JSON.stringify({ pid: lock.pid, port: lock.port, vault: lock.vault, environment: lock.environment }, null, 2),
+  );
 }
 
 async function configCommand(configDir: string, args: string[]): Promise<void> {
