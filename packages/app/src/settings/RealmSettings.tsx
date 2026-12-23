@@ -6,6 +6,7 @@ import { LayoutEditor } from "./LayoutEditor";
 import { AnkiExport, type AnkiExportClient } from "./AnkiExport";
 import { AnkiImport, type AnkiImportClient } from "./AnkiImport";
 import { type TrashClient, TrashSettings } from "./TrashSettings";
+import { defaultGitSettingsClient, GitSettings, type GitSettingsClient } from "./GitSettings";
 import type { LayoutEntry } from "../layout";
 import { WIDGET_CATALOGUE, type CatalogueWidget } from "./widgetCatalogue";
 
@@ -15,7 +16,7 @@ function layoutId(realm: string): string {
 }
 
 /** The pages of Settings, as tabs across its header. */
-export type SettingsPage = "realms" | "trash" | "import" | "export" | "focus";
+export type SettingsPage = "realms" | "trash" | "import" | "export" | "git" | "focus";
 
 /**
  * Settings → Realms: each Realm as a collapsible row. The collapsed row
@@ -46,6 +47,8 @@ export function RealmSettings({
   anki,
   ankiExport,
   onImported,
+  gitSettings,
+  onPrivateChanged,
   selectedRealm,
   onSaveLayout,
   catalogue = WIDGET_CATALOGUE,
@@ -72,15 +75,19 @@ export function RealmSettings({
   trash: TrashClient;
   /** Reloads the workspace after a restore. */
   onRestored: () => Promise<void>;
-  initialPage?: "realms" | "trash" | "import" | "export" | undefined;
+  initialPage?: "realms" | "trash" | "import" | "export" | "git" | undefined;
   /** The Service's Anki import, for Settings → Import; the app's own client unless a test supplies one. */
   anki?: AnkiImportClient | undefined;
   /** The Service's Anki export, for Settings → Export; the app's own client unless a test supplies one. */
   ankiExport?: AnkiExportClient | undefined;
   /** Reloads the workspace after an import wrote notes. */
   onImported?: (() => void) | undefined;
+  /** The Service's git settings and Private list, for Settings → Git; the app's own client unless a test supplies one. */
+  gitSettings?: GitSettingsClient | undefined;
+  /** Refreshes the explorer's lock icons after the Private list changed. */
+  onPrivateChanged?: (() => void) | undefined;
 }) {
-  const [page, setPage] = useState<"realms" | "trash" | "import" | "export">(initialPage);
+  const [page, setPage] = useState<"realms" | "trash" | "import" | "export" | "git">(initialPage);
   /** The one Realm whose Layout is showing; Settings opens on the Realm in front. */
   const [expanded, setExpanded] = useState<string | null>(selectedRealm ?? null);
   /** The Realm whose row is open for renaming or confirming a delete. */
@@ -160,6 +167,13 @@ export function RealmSettings({
 
         {page === "trash" ? (
           <TrashSettings client={trash} onRestored={onRestored} />
+        ) : page === "git" ? (
+          <GitSettings
+            client={gitSettings ?? defaultGitSettingsClient}
+            files={files}
+            realms={realms.map((realm) => realm.path)}
+            onChanged={onPrivateChanged}
+          />
         ) : page === "import" ? (
           <AnkiImport realms={realms} selectedRealm={selectedRealm} client={anki ?? api} onImported={onImported} />
         ) : page === "export" ? (
@@ -321,6 +335,7 @@ export function SettingsTabs({
     ["trash", "Trash"],
     ["import", "Import"],
     ["export", "Export"],
+    ["git", "Git"],
     ["focus", "Focus"],
   ];
   return (
