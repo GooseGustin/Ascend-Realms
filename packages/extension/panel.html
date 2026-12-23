@@ -260,6 +260,13 @@
         align-items: baseline;
         padding: 2px 0;
       }
+      #task-add {
+        margin-top: 6px;
+      }
+      #task-add input {
+        box-sizing: border-box;
+        width: 100%;
+      }
       #queue li {
         color: var(--ink-dim);
         font-size: var(--fs-chrome);
@@ -307,7 +314,11 @@
         <div id="tasks-section" hidden>
           <h2>Today</h2>
           <ul id="tasks"></ul>
-          <p id="tasks-empty" class="status" hidden>Nothing open in today's Daily Note.</p>
+          <p id="tasks-empty" class="status" hidden>Nothing open for this Realm today.</p>
+          <p id="tasks-others" class="status" hidden></p>
+          <form id="task-add">
+            <input id="task-add-text" type="text" autocomplete="off" aria-label="Add Task" placeholder="+ Add Task" maxlength="500" />
+          </form>
         </div>
         <p id="tasks-offline" class="status">Today's Tasks need Ascend running.</p>
       </section>

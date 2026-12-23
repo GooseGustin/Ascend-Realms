@@ -14,7 +14,7 @@ import {
   type ServiceState,
   type SessionRecord,
 } from "@ascend/shared";
-import { queryDailyTasks, queryRealms } from "./indexer.js";
+import { queryRealms } from "./indexer.js";
 import {
   connectedExtensions,
   type ExtensionRegistry,
@@ -45,6 +45,7 @@ import {
   runDungeonCommand,
 } from "./dungeon.js";
 import { panelContext } from "./panel-context.js";
+import { addPanelTask, panelToday } from "./panel-today.js";
 import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
 import { type CommitSchedule, runGitSettings } from "./commit-schedule.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
@@ -92,6 +93,7 @@ export const COMMANDS = [
   "task.remove",
   "task.subtask.toggle",
   "daily.tasks",
+  "daily.task.add",
   "panel.context",
   "realm.list",
   "realm.create",
@@ -352,12 +354,18 @@ async function runCommand(
     }
     case "task.remove":
       return removeTaskAndIndex(context, taskTarget(payload));
-    // Today's open Daily Note lines, for the side panel to tick (issue #19).
-    // Ticking goes through `task.complete`, so the cascade has one home.
-    case "daily.tasks": {
-      const date = localDateString(new Date((context.now ?? Date.now)()));
-      return { date, tasks: queryDailyTasks(context.database, date) };
-    }
+    // Today's open Daily Note lines for the Realm in front, for the side panel
+    // to tick (issues #19, #131). Ticking goes through `task.complete`, so the
+    // cascade has one home.
+    case "daily.tasks":
+      return panelToday(context.database, localDateString(new Date((context.now ?? Date.now)())));
+    // "+ Add Task" in the side panel: a Task for the Realm in front, planned for today.
+    case "daily.task.add":
+      return addPanelTask(
+        context,
+        requireString(payload, "text"),
+        localDateString(new Date((context.now ?? Date.now)())),
+      );
     // The Realm in front in the app and its tokens, for the side panel to wear.
     case "panel.context":
       return panelContext(context.database);

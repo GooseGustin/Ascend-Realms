@@ -12,6 +12,7 @@ import {
   queueLabel,
   type PanelMessage,
 } from "../src/panel-model";
+import { othersLine, parseOthers, todayButtonLabel } from "../src/panel-today";
 
 // Issue #19: the panel's quick-start, today's Tasks and Quick-capture, through
 // the bridge (what the worker will and will not do for a panel) and the pure
@@ -76,6 +77,7 @@ describe("the panel bridge: quick-start, Tasks and Quick-capture", () => {
       type: "extras",
       quick: undefined,
       today: undefined,
+      others: 0,
       queue: [{ id: "q1", label: "call the bank" }],
     });
     expect(allCalls).toEqual([]);
@@ -280,5 +282,59 @@ describe("the panel's helpers", () => {
     expect(parseExtraRequest({ type: "quick-start", id: "a" })).toEqual({ type: "quick-start", id: "a" });
     expect(parseExtraRequest({ type: "dungeon.dismiss", id: "a" })).toBeUndefined();
     expect(parseExtraRequest({ type: "quick-start", id: "" })).toBeUndefined();
+  });
+});
+
+// Issue #131: the Today sheet. The Service picks the Realm; the panel only adds text.
+describe("the Today sheet", () => {
+  test("extras carry the count of other Realms' Tasks", async () => {
+    const { bridge, port, flush, lastOf } = harness();
+    bridge.setOnline(true);
+    bridge.attach(port);
+    await flush();
+    expect(lastOf("extras")?.others).toBe(0);
+  });
+
+  test("+ Add Task sends daily.task.add with the trimmed text, no Realm, and reads the list again", async () => {
+    const { bridge, calls, allCalls, port, flush, lastOf } = harness();
+    bridge.setOnline(true);
+    bridge.attach(port);
+    await flush();
+    const before = allCalls.filter((call) => call.type === "daily.tasks").length;
+    bridge.receive(port, { type: "add-task", id: "a1", text: "  write\nthe   report ", realm: "Evil" });
+    await flush();
+    expect(calls.filter((call) => call.type === "daily.task.add")).toEqual([
+      { type: "daily.task.add", payload: { text: "write the report" } },
+    ]);
+    expect(lastOf("result")?.ok).toBe(true);
+    expect(allCalls.filter((call) => call.type === "daily.tasks").length).toBeGreaterThan(before);
+  });
+
+  test("an empty, oversized or non-text Task is dropped", async () => {
+    const { bridge, calls, port, flush } = harness();
+    bridge.setOnline(true);
+    bridge.attach(port);
+    bridge.receive(port, { type: "add-task", id: "a", text: "   " });
+    bridge.receive(port, { type: "add-task", id: "b", text: "x".repeat(501) });
+    bridge.receive(port, { type: "add-task", id: "c", text: 5 });
+    bridge.receive(port, { type: "add-task", text: "no id" });
+    await flush();
+    expect(calls.filter((call) => call.type === "daily.task.add")).toEqual([]);
+  });
+
+  test("parseOthers reads a count and defaults to 0", () => {
+    expect(parseOthers({ others: 3 })).toBe(3);
+    expect(parseOthers({ others: -1 })).toBe(0);
+    expect(parseOthers({ others: "3" })).toBe(0);
+    expect(parseOthers(undefined)).toBe(0);
+  });
+
+  test("labels: the dock count and the other-Realms line", () => {
+    expect(todayButtonLabel(undefined)).toBe("Today");
+    expect(todayButtonLabel(0)).toBe("Today (0)");
+    expect(todayButtonLabel(4)).toBe("Today (4)");
+    expect(othersLine(0)).toBeUndefined();
+    expect(othersLine(1)).toBe("+1 in another Realm");
+    expect(othersLine(5)).toBe("+5 in other Realms");
   });
 });
