@@ -254,3 +254,83 @@ describe("panel.note.save", () => {
     ).toBe("forbidden");
   });
 });
+
+describe("panel.note.create", () => {
+  test("creates a note in the Realm, adds .md, opens with a version that saves", async () => {
+    const note = await ok<Note>("panel.note.create", { path: "Coding/deep/Fresh" });
+    expect(note.path).toBe("Coding/deep/Fresh.md");
+    expect(await readFile(path.join(vault, "Coding", "deep", "Fresh.md"), "utf8")).toContain("Fresh");
+    const saved = await ok<Note>("panel.note.save", {
+      path: note.path,
+      content: "typed",
+      baseVersion: note.version,
+    });
+    expect(saved.content).toContain("typed");
+    const { notes } = await ok<{ notes: PanelNoteEntry[] }>("panel.note.list");
+    expect(paths(notes)).toContain("Coding/deep/Fresh.md");
+  });
+
+  test("creates new folders only inside the Realm", async () => {
+    expect((await ok<Note>("panel.note.create", { path: "Coding/new/place/Idea.md" })).path).toBe(
+      "Coding/new/place/Idea.md",
+    );
+  });
+
+  test("refuses a path outside the Realm, without writing", async () => {
+    for (const bad of ["Writing/Mine.md", "Core/Mine.md", "Mine.md", "Coding/../Writing/Mine.md", "CodingX/Mine.md", "Coding/a//b.md"]) {
+      expect(await code("panel.note.create", { path: bad })).toBe("forbidden");
+    }
+    expect(await Bun.file(path.join(vault, "Writing", "Mine.md")).exists()).toBe(false);
+  });
+
+  test("refuses an existing file and leaves it alone, with its own code", async () => {
+    const before = await readFile(path.join(vault, "Coding", "Alpha.md"), "utf8");
+    expect(await code("panel.note.create", { path: "Coding/Alpha.md" })).toBe("note_exists");
+    expect(await code("panel.note.create", { path: "Coding/Alpha" })).toBe("note_exists");
+    expect(await readFile(path.join(vault, "Coding", "Alpha.md"), "utf8")).toBe(before);
+  });
+
+  test("refuses a Private path, listed or steward: never", async () => {
+    expect(await code("panel.note.create", { path: "Coding/vault-private/New.md" })).toBe("forbidden");
+    expect(await code("panel.note.create", { path: "Coding/Secret.md" })).toBe("forbidden");
+  });
+
+  test("refuses a symlink that leaves the Realm", async () => {
+    await symlink(path.join(vault, "Writing"), path.join(vault, "Coding", "link"), "junction");
+    expect(await code("panel.note.create", { path: "Coding/link/Mine.md" })).toBe("forbidden");
+    expect(await Bun.file(path.join(vault, "Writing", "Mine.md")).exists()).toBe(false);
+  });
+
+  test("validates the name", async () => {
+    const long = `${"a".repeat(130)}.md`;
+    for (const bad of [
+      "Coding/.hidden.md",
+      "Coding/.realm.md",
+      "Coding/.git/x.md",
+      "Coding/a?b.md",
+      'Coding/a"b.md',
+      "Coding/a*b.md",
+      "Coding/a<b.md",
+      "Coding/a|b.md",
+      "Coding/.md",
+      "Coding/ .md",
+      `Coding/${long}`,
+      `Coding/${"d/".repeat(130)}x.md`,
+    ]) {
+      expect(await code("panel.note.create", { path: bad })).toBe("invalid_payload");
+    }
+    expect(await code("panel.note.create", { path: 5 })).toBe("invalid_payload");
+    expect(await code("panel.note.create", {})).toBe("invalid_payload");
+  });
+
+  test("answers no_realm with no Realm in front", async () => {
+    writeViewState(database, { realm: null });
+    expect(await code("panel.note.create", { path: "Coding/New.md" })).toBe("no_realm");
+  });
+
+  test("is for the extension only", async () => {
+    const reply = await send("panel.note.create", { path: "Coding/New.md" }, APP);
+    expect(reply.kind).toBe("error");
+    expect(await Bun.file(path.join(vault, "Coding", "New.md")).exists()).toBe(false);
+  });
+});

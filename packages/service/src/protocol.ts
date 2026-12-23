@@ -46,7 +46,7 @@ import {
 } from "./dungeon.js";
 import { panelContext } from "./panel-context.js";
 import { addPanelTask, panelToday } from "./panel-today.js";
-import { listPanelNotes, readPanelNote, savePanelNote, searchPanelNotes } from "./panel-notes.js";
+import { createPanelNote, listPanelNotes, readPanelNote, savePanelNote, searchPanelNotes } from "./panel-notes.js";
 import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
 import { type CommitSchedule, runGitSettings } from "./commit-schedule.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
@@ -100,6 +100,7 @@ export const COMMANDS = [
   "panel.note.search",
   "panel.note.read",
   "panel.note.save",
+  "panel.note.create",
   "realm.list",
   "realm.create",
   "project.create",
@@ -380,7 +381,8 @@ async function runCommand(
     case "panel.note.list":
     case "panel.note.search":
     case "panel.note.read":
-    case "panel.note.save": {
+    case "panel.note.save":
+    case "panel.note.create": {
       if (connection?.client !== "extension") {
         throw new OperationError(ErrorCodes.forbidden, "Only the side panel uses the panel note commands");
       }
@@ -388,6 +390,7 @@ async function runCommand(
       if (type === "panel.note.list") return listPanelNotes(context);
       if (type === "panel.note.search") return searchPanelNotes(context, requireString(payload, "query"));
       if (type === "panel.note.read") return readPanelNote(context, payload.path);
+      if (type === "panel.note.create") return createPanelNote(context, payload.path);
       const content = payload.content;
       if (typeof content !== "string") throw invalid('"content" must be a string');
       return savePanelNote(context, payload.path, content, optionalString(payload, "baseVersion"));

@@ -211,6 +211,27 @@ export async function saveNoteAndIndex(
 }
 
 /**
+ * Creates a note that does not exist yet, then indexes it. A taken path is
+ * refused as 409 `note_exists`; the check and the write share one lock, so two
+ * creates of one name cannot both pass the check and the second overwrite the
+ * first. Folders on the way are created as needed.
+ */
+export async function createNoteAndIndex(
+  context: OperationContext,
+  notePath: string,
+  content: string,
+): Promise<Note> {
+  const { absolute } = await resolveVaultNote(context.vault, notePath);
+  const created = await withFileLock(absolute, async () =>
+    (await Bun.file(absolute).exists()) ? undefined : saveNote(context.vault, notePath, content),
+  );
+  if (!created) throw new OperationError("note_exists", `A note already exists at ${notePath}`, 409);
+  await reindexNote(context.database, context.vault, created.path);
+  reportChange(context, [created.path]);
+  return created;
+}
+
+/**
  * Sets a note's tags, rewriting only its `tags:` key through
  * `replaceFrontmatterEntry` so every other line of the file stays as it was.
  * The tags are written as a block list, the form Obsidian writes; an empty

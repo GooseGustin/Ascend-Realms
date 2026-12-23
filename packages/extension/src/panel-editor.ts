@@ -1,7 +1,9 @@
 import {
   createAutosave,
   FilesError,
+  folderChoices,
   INDENT,
+  newNotePath,
   type FileEntry,
   type FilesMessage,
   type FilesRequest,
@@ -203,20 +205,26 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
           return;
         }
         if (answer.op !== "read") return;
-        showMessage("");
-        openPath = answer.note.path;
-        text.value = answer.note.content;
-        text.hidden = false;
-        noteName.textContent = baseName(answer.note.path);
-        autosave.open(answer.note);
+        showNote(answer.note);
       });
     });
+  }
+
+  /** Puts a note the Service just returned into the editor and starts autosave on its version. */
+  function showNote(note: OpenNote): void {
+    showMessage("");
+    openPath = note.path;
+    text.value = note.content;
+    text.hidden = false;
+    noteName.textContent = baseName(note.path);
+    autosave.open(note);
   }
 
   function setListOpen(next: boolean): void {
     list.hidden = !next;
     searchButton.setAttribute("aria-expanded", String(next));
     if (next) {
+      setFormOpen(false);
       loadList();
       query.focus();
     }
@@ -259,7 +267,97 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
   // Typed text is not lost to a closing panel or a tab switch while the timer waits.
   window.addEventListener("pagehide", () => void autosave.flush());
 
+  // "+ New note" (#132): a small inline form, never a browser dialog. Without
+  // its elements the feature is simply absent.
+  const newButton = document.getElementById("picker-new");
+  const form = document.getElementById("new-form") as HTMLFormElement | null;
+  const folderSelect = document.getElementById("new-folder") as HTMLSelectElement | null;
+  const nameInput = document.getElementById("new-name") as HTMLInputElement | null;
+  const cancelButton = document.getElementById("new-cancel");
+  const createButton = document.getElementById("new-create") as HTMLButtonElement | null;
+  const formMessage = document.getElementById("new-msg");
+  let realmPath: string | null = null;
+
+  function setFormOpen(next: boolean): void {
+    if (!form || !folderSelect || !nameInput || !newButton) return;
+    form.hidden = !next;
+    newButton.setAttribute("aria-expanded", String(next));
+    if (!next) return;
+    if (formMessage) formMessage.hidden = true;
+    nameInput.value = "";
+    // The folders come from the Realm's notes as they are now; the root is always offered.
+    const fill = (paths: string[]): void => {
+      const chosen = folderSelect.value;
+      folderSelect.replaceChildren();
+      for (const folder of folderChoices(realmPath, paths)) {
+        const option = document.createElement("option");
+        option.value = folder;
+        option.textContent = folder === "" ? "Realm root" : folder;
+        folderSelect.append(option);
+      }
+      folderSelect.value = chosen;
+    };
+    fill([]);
+    ask({ type: "files", id: id(), op: "list" }, (answer) => {
+      if (answer.ok && answer.op === "list") fill(answer.notes.map((note) => note.path));
+    });
+    nameInput.focus();
+  }
+
+  function createNote(): void {
+    if (!folderSelect || !nameInput || !formMessage || !createButton) return;
+    const path = newNotePath(realmPath, folderSelect.value, nameInput.value);
+    if (path === undefined) {
+      formMessage.textContent = "Type a name for the note. Choose the folder above, not in the name.";
+      formMessage.hidden = false;
+      return;
+    }
+    // Save what was typed first; a note that cannot be saved must not be replaced by the new one.
+    void autosave.flush().then(() => {
+      if (autosave.hasUnsaved()) {
+        formMessage.textContent = autosave.inConflict()
+          ? "Choose Reload or Keep mine before making a new note."
+          : "This note is not saved yet. Wait for it to save first.";
+        formMessage.hidden = false;
+        return;
+      }
+      createButton.disabled = true;
+      ask({ type: "files", id: id(), op: "create", path }, (answer) => {
+        createButton.disabled = false;
+        if (!answer.ok) {
+          formMessage.textContent = answer.error;
+          formMessage.hidden = false;
+          return;
+        }
+        if (answer.op !== "create") return;
+        // The reply carries the note and its version, so autosave starts from the right base.
+        setFormOpen(false);
+        setListOpen(false);
+        showNote(answer.note);
+        text.focus();
+      });
+    });
+  }
+
+  newButton?.addEventListener("click", () => {
+    if (!online) {
+      showMessage("Ascend is not reachable.");
+      return;
+    }
+    setListOpen(false);
+    setFormOpen(form?.hidden === true);
+  });
+  cancelButton?.addEventListener("click", () => setFormOpen(false));
+  form?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    createNote();
+  });
+  nameInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setFormOpen(false);
+  });
+
   function reset(): void {
+    setFormOpen(false);
     autosave.close();
     openPath = undefined;
     openedDefault = false;
@@ -302,7 +400,8 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
         showMessage("Ascend is not reachable.");
       }
     },
-    realmChanged() {
+    realmChanged(realm) {
+      realmPath = realm;
       reset();
       if (online) loadList();
     },

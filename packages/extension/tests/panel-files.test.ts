@@ -5,6 +5,8 @@ import {
   createAutosave,
   FILES_COMMANDS,
   filesPayload,
+  folderChoices,
+  newNotePath,
   parseFilesRequest,
   runFiles,
   type OpenNote,
@@ -50,8 +52,9 @@ describe("filesPayload", () => {
     expect(filesPayload(request!)).toEqual({ path: "Coding/a.md", content: "x", baseVersion: "v" });
   });
 
-  test("the worker may call only the four panel note commands", () => {
+  test("the worker may call only the five panel note commands", () => {
     expect(Object.values(FILES_COMMANDS).sort()).toEqual([
+      "panel.note.create",
       "panel.note.list",
       "panel.note.read",
       "panel.note.save",
@@ -245,5 +248,92 @@ describe("createAutosave", () => {
     autosave.edit("hello!");
     autosave.edit("hello");
     expect(timers.size).toBe(0);
+  });
+});
+
+// Issue #132: "+ New note". The panel sends only a path; the Service decides.
+describe("new note", () => {
+  test("parses a create request and carries only the path", () => {
+    const request = parseFilesRequest({ type: "files", id: "1", op: "create", path: "Coding/a", realm: "Writing", content: "x" });
+    expect(request).toEqual({ type: "files", id: "1", op: "create", path: "Coding/a" });
+    expect(filesPayload(request!)).toEqual({ path: "Coding/a" });
+    expect(parseFilesRequest({ type: "files", id: "1", op: "create" })).toBeUndefined();
+    expect(parseFilesRequest({ type: "files", id: "1", op: "create", path: "" })).toBeUndefined();
+  });
+
+  test("relays through panel.note.create and answers with the note and its version", async () => {
+    const calls: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const answer = await runFiles(
+      async (type, payload) => {
+        calls.push({ type, payload });
+        return { path: "Coding/a.md", content: "# a\n", version: "v1" };
+      },
+      { type: "files", id: "1", op: "create", path: "Coding/a" },
+    );
+    expect(calls).toEqual([{ type: "panel.note.create", payload: { path: "Coding/a" } }]);
+    expect(answer).toEqual({
+      type: "files-result",
+      id: "1",
+      ok: true,
+      op: "create",
+      note: { path: "Coding/a.md", content: "# a\n", version: "v1" },
+    });
+  });
+
+  test("says in words that a name is taken or unusable, and keeps the code", async () => {
+    const taken = await runFiles(
+      async () => {
+        throw new Error("note_exists");
+      },
+      { type: "files", id: "1", op: "create", path: "Coding/a" },
+    );
+    expect(taken).toMatchObject({ ok: false, code: "note_exists", error: "A note with that name already exists." });
+    const bad = await runFiles(
+      async () => {
+        throw new Error("invalid_payload");
+      },
+      { type: "files", id: "2", op: "create", path: "Coding/?" },
+    );
+    expect(bad).toMatchObject({ ok: false, error: "That name cannot be used. Avoid dots at the start and < > \" | ? *." });
+  });
+
+  test("the created note opens with its version, so autosave works on it", async () => {
+    const saves: Array<[string, string, string]> = [];
+    const timers = new Map<number, () => void>();
+    let next = 0;
+    const autosave = createAutosave({
+      save: async (path, content, baseVersion) => {
+        saves.push([path, content, baseVersion]);
+        return { path, content, version: "v2" };
+      },
+      read: async (path) => ({ path, content: "", version: "v2" }),
+      onStatus: () => undefined,
+      setTimer: (callback) => {
+        next += 1;
+        timers.set(next, callback);
+        return next;
+      },
+      clearTimer: (handle) => void timers.delete(handle as number),
+    });
+    autosave.open({ path: "Coding/a.md", content: "# a\n", version: "v1" });
+    autosave.edit("# a\n\nhello");
+    await autosave.flush();
+    expect(saves).toEqual([["Coding/a.md", "# a\n\nhello", "v1"]]);
+  });
+
+  test("builds the path from the Realm, a folder and a name", () => {
+    expect(newNotePath("Coding", "", "Idea")).toBe("Coding/Idea");
+    expect(newNotePath("Coding", "deep/er", " Idea.md ")).toBe("Coding/deep/er/Idea.md");
+    expect(newNotePath("Coding", "/deep/", "x")).toBe("Coding/deep/x");
+    expect(newNotePath("Coding", "", "   ")).toBeUndefined();
+    expect(newNotePath("Coding", "", "a/b")).toBeUndefined();
+    expect(newNotePath("Coding", "", "a\\b")).toBeUndefined();
+    expect(newNotePath(null, "", "x")).toBeUndefined();
+  });
+
+  test("lists the Realm's folders from its notes, root first", () => {
+    const notes = ["Coding/a.md", "Coding/deep/b.md", "Coding/deep/er/c.md", "Core/Daily/d.md", "Coding/z/e.md"];
+    expect(folderChoices("Coding", notes)).toEqual(["", "deep", "deep/er", "z"]);
+    expect(folderChoices("Coding", [])).toEqual([""]);
   });
 });
