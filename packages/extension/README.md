@@ -69,6 +69,27 @@ redirect does not keep the URL that was asked for.
 One dispatch in `src/connection.ts` serves both features: a reply settles the command it
 answers, `notice.show` goes to the notice handler, and every other event goes to `onEvent`.
 
+## Capture to the Inbox
+
+Issue #112. The right-click menu has three items: **Send selection**, **Send link** and **Send image
+to Ascend Inbox**, shown over a selection, a link and an image.
+
+1. `src/capture.ts` turns a click into a `Capture` (`@ascend/shared`). Chrome's click data has no
+   link text and no `alt`, so a link is labelled with the selection when its text is selected and
+   otherwise by its address, and an image has no alt. Reading them would need the `scripting`
+   permission. An image inside a link saves the link only.
+2. `src/outbox.ts` sends `capture.add` over the existing socket. The Service accepts it only from
+   the extension's socket, which the upgrade identified by `Origin`, and appends one block to
+   `Core/Inbox.md` with the page title and URL. An image is saved as `![alt](url)` and is not
+   downloaded.
+3. With the Service away, up to 50 captures wait in `chrome.storage.local` under `outbox`. They are
+   sent in order when the socket opens, and each is removed as it is saved. The 51st is refused with
+   a notification. The queued capture's id is the command id, so a resend after a lost reply is
+   answered by the Service from memory and saves once.
+4. Notifications say "Saved to Inbox" or "Ascend is not running, queued".
+
+The side panel does not exist yet. When it does, it lists the `outbox` key.
+
 ## Notices
 
 The Service sends each notice to **one** browser, never all of them, so Chrome and Edge both

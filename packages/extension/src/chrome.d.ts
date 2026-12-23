@@ -40,6 +40,7 @@ declare namespace chrome {
       id?: number;
       /** Present for every tab, since the extension holds `<all_urls>` host access. */
       url?: string;
+      title?: string;
     }
     function query(queryInfo: Record<string, never>): Promise<Tab[]>;
     function reload(tabId: number): Promise<void>;
@@ -70,13 +71,26 @@ declare namespace chrome {
   }
   namespace storage {
     interface StorageArea {
-      get(keys: string | string[]): Promise<Record<string, unknown>>;
-      set(items: Record<string, unknown>): Promise<void>;
+      get(keys: string | string[]): Promise<Record<string, unknown>>;      set(items: Record<string, unknown>): Promise<void>;
     }
     /** Cleared when the browser closes: the shown-notice record. */
     const session: StorageArea;
     /** Survives browser restarts: the blocking rules and unsent blocked attempts. */
     const local: StorageArea;
+  }
+  namespace contextMenus {
+    interface OnClickData {
+      menuItemId: string | number;
+      selectionText?: string;
+      linkUrl?: string;
+      srcUrl?: string;
+      pageUrl?: string;
+    }
+    function create(properties: { id: string; title: string; contexts: string[] }): void;
+    function removeAll(): Promise<void>;
+    const onClicked: {
+      addListener(callback: (info: OnClickData, tab?: tabs.Tab) => void): void;
+    };
   }
   namespace windows {
     const WINDOW_ID_NONE: number;

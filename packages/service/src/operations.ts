@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type {
+  Capture,
   Environment,
   GitStatus,
   Note,
@@ -40,6 +41,7 @@ import {
   scanVault,
 } from "./indexer.js";
 import { validateWidgets } from "./widgets.js";
+import { appendCapture, parseCapture } from "./inbox.js";
 
 /**
  * The operations both transports share. HTTP routes in `api.ts` and socket
@@ -148,6 +150,27 @@ export function serviceState(context: OperationContext, inputs: StatusInputs): S
     projects,
     status: serviceStatus(context, inputs),
   };
+}
+
+/**
+ * Appends one browser capture to `Core/Inbox.md` (issue #112), then indexes
+ * the inbox. The payload is untrusted: it is narrowed by `parseCapture`, and a
+ * bad one is refused as `invalid_payload`.
+ */
+export async function captureToInbox(
+  context: OperationContext,
+  payload: unknown,
+): Promise<{ ok: true; written: string[] }> {
+  let capture: Capture;
+  try {
+    capture = parseCapture(payload);
+  } catch (error) {
+    throw new OperationError("invalid_payload", error instanceof Error ? error.message : "Not a capture");
+  }
+  const { written } = await appendCapture(context.vault, capture);
+  for (const path of written) await reindexNote(context.database, context.vault, path);
+  reportChange(context, written);
+  return { ok: true, written };
 }
 
 /**

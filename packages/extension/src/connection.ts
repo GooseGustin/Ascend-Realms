@@ -95,9 +95,9 @@ export interface Connection {
    * Sends a command and resolves with its response payload. Rejects when no
    * socket is open, when the Service answers with an error, when the socket
    * closes first, or after `REQUEST_TIMEOUT_MS`, so a half-open socket cannot
-   * leave a caller waiting for ever.
+   * leave a caller waiting for ever. `id` overrides the random command id.
    */
-  request(type: string, payload: Record<string, unknown>): Promise<unknown>;
+  request(type: string, payload: Record<string, unknown>, id?: string): Promise<unknown>;
   /**
    * Whether the browser lets the extension run in Incognito windows. Every
    * heartbeat carries it, and the Service records "off" as a Protection Gap.
@@ -399,10 +399,13 @@ export function createConnection(deps: ConnectionDeps): Connection {
     clearFault(code) {
       if (faults.delete(code)) beatNow();
     },
-    request(type, payload) {
+    request(type, payload, commandId) {
       const socket = openSocket;
       if (state !== "open" || socket === undefined) return Promise.reject(new Error("not_connected"));
-      const id = newId();
+      // A caller that may resend, such as the outbox, names the id: the
+      // Service answers a repeat of a recent id from memory instead of acting
+      // twice, so a reply lost with the socket cannot save a capture twice.
+      const id = commandId ?? newId();
       return new Promise<unknown>((resolve, reject) => {
         const timer = deps.setTimer(() => {
           if (waiting.delete(id)) reject(new Error("timeout"));
