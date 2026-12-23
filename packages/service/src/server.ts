@@ -539,7 +539,16 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   }
 
   const runningInfo: ServiceInfo = { ...initialInfo, port: server?.port ?? 0 };
-  await writeLock(configDir, runningInfo);
+  // A failed final write must not take down a Service that is already serving.
+  // writeLock removes its own temporary files, so the failure is only logged.
+  try {
+    await writeLock(configDir, runningInfo);
+  } catch (error) {
+    await logger.log(
+      "error",
+      `Could not write the final lock file: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   await logger.log("info", `Ascend Service listening on http://127.0.0.1:${server.port}`);
   if (environment === "development") console.log(`ASCEND_DEV_PORT=${server.port}`);
 
