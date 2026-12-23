@@ -3,6 +3,10 @@ import { Check, FolderInput, Inbox, RefreshCw, Trash2 } from "lucide-react";
 import type { InboxDestination, InboxItem } from "@ascend/shared";
 import { api, ApiError } from "../api";
 import { PanelFrame } from "./PanelFrame";
+import { ReadAloudBar } from "../speech/ReadAloudBar";
+import { READABLE_ATTRIBUTE, ReadSelectionBar } from "../speech/ReadSelectionBar";
+import type { SpeechEngine } from "../speech/speechEngine";
+import { useReadAloud } from "../speech/useReadAloud";
 
 /**
  * Triage: draining `Core/Inbox.md` one item at a time (ADR-0025, ADR-0031).
@@ -108,7 +112,10 @@ function TriageItem({
       }`}
       aria-busy={busy}
     >
-      <p className="text-xs text-[var(--ink)] whitespace-pre-wrap break-words leading-relaxed">
+      <p
+        {...{ [READABLE_ATTRIBUTE]: "" }}
+        className="text-xs text-[var(--ink)] whitespace-pre-wrap break-words leading-relaxed"
+      >
         {item.text}
       </p>
       {item.reviewedAt && (
@@ -197,6 +204,7 @@ export function TriagePanel({
   onInboxChanged,
   onClose,
   client = api.inbox,
+  speech,
 }: {
   /** The Realm the user is standing in, which is the picker's default. */
   realm: string;
@@ -206,7 +214,10 @@ export function TriagePanel({
   onInboxChanged: (inboxCount: number) => void;
   onClose: () => void;
   client?: InboxClient;
+  /** The speech engine for Read aloud; the browser's by default, a fake in tests. */
+  speech?: SpeechEngine | null | undefined;
 }) {
+  const reader = useReadAloud(speech, () => undefined);
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -269,6 +280,8 @@ export function TriagePanel({
       onClose={onClose}
     >
       <div className="flex flex-col gap-2.5">
+        <ReadSelectionBar reader={reader} />
+        <ReadAloudBar reader={reader} />
         {message && (
           <p role="status" className="text-xs text-[var(--danger)] leading-relaxed">
             {message}

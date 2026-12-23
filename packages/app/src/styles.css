@@ -391,6 +391,34 @@ button, input, textarea { font: inherit; color: inherit; }
   font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 6px;
 }
 .cm-selection-tools button:hover { background: var(--realm-wash-hover); color: var(--realm-accent-text); }
+/* Read aloud: the sentence being spoken, in the editor. */
+.cm-reading {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+/* The bar under the editor while reading: pause, stop, speed and voice. The
+   panel's selection bar is the same pill as the editor's, floated by position. */
+.read-aloud-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 4px 22px; border-top: 1px solid var(--realm-hairline);
+  background: var(--realm-wash); font-size: 12px; color: var(--ink);
+}
+.read-aloud-field { display: inline-flex; align-items: center; gap: 4px; color: var(--text-dim); }
+.read-aloud-field select {
+  max-width: 180px; font-size: 12px; color: var(--ink); background: var(--realm-bg-elevated);
+  border: 1px solid var(--realm-hairline); border-radius: 6px; padding: 1px 4px;
+}
+.read-selection-bar {
+  position: fixed; z-index: 60; display: flex; gap: 2px; padding: 3px; border-radius: 8px;
+  background: var(--realm-bg-elevated); border: 1px solid var(--realm-hairline-strong);
+  box-shadow: 0 6px 18px rgb(0 0 0 / .3);
+}
+.read-selection-bar button {
+  border: none; background: none; cursor: pointer; color: var(--ink);
+  font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 6px;
+}
+.read-selection-bar button:hover { background: var(--realm-wash-hover); color: var(--realm-accent-text); }
 /* A cloze off the cursor: its answer in an accent pill. */
 .cm-cloze {
   background: color-mix(in srgb, var(--accent) 16%, transparent);

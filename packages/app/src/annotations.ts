@@ -2,6 +2,7 @@ import { EditorSelection, EditorState, type Extension } from "@codemirror/state"
 import { EditorView, showTooltip, WidgetType, type Tooltip } from "@codemirror/view";
 import { parseCardLine } from "@ascend/shared";
 import { cardDraft, openCardPopover } from "./cardButton";
+import { readAloudActions } from "./speech/editorReading";
 import { codeRanges, findHighlights, LINE_PREFIX, overlaps, type TextSpan } from "./markup";
 
 export { codeRanges, findHighlights, type Highlight } from "./markup";
@@ -267,12 +268,15 @@ export function insertFootnote(view: EditorView): boolean {
   return true;
 }
 
-/** The small bar above a selection: highlight it, footnote it, or make it a Card. */
+/** The small bar above a selection: highlight it, footnote it, make it a Card, or read it aloud. */
 function selectionTools(state: EditorState): readonly Tooltip[] {
   const range = state.selection.main;
   // While the Card popover is open, the bar would float over the same text.
-  // Highlight, footnote and Card all write the note, so a locked one shows no bar.
-  if (range.empty || state.selection.ranges.length > 1 || state.field(cardDraft) || state.readOnly) return [];
+  // Highlight, footnote and Card all write the note, so a locked one shows
+  // only the Read buttons, which do not, and no bar where there are none.
+  if (range.empty || state.selection.ranges.length > 1 || state.field(cardDraft)) return [];
+  const reading = state.facet(readAloudActions);
+  if (state.readOnly && !reading) return [];
   return [
     {
       pos: range.from,
@@ -293,9 +297,15 @@ function selectionTools(state: EditorState): readonly Tooltip[] {
           });
           dom.append(element);
         };
-        button("Highlight", "Highlight (Ctrl+Shift+H)", toggleHighlight);
-        button("Footnote", "Add a footnote (Ctrl+Alt+F)", insertFootnote);
-        button("Card", "Make a Card from the selection (Ctrl+Alt+C)", openCardPopover);
+        if (!state.readOnly) {
+          button("Highlight", "Highlight (Ctrl+Shift+H)", toggleHighlight);
+          button("Footnote", "Add a footnote (Ctrl+Alt+F)", insertFootnote);
+          button("Card", "Make a Card from the selection (Ctrl+Alt+C)", openCardPopover);
+        }
+        if (reading) {
+          button("Read highlighted", "Read the selection aloud", (target) => (reading.readHighlighted(target), true));
+          button("Read from here", "Read aloud from the start of the selection to the end of the note", (target) => (reading.readFromHere(target), true));
+        }
         return { dom };
       },
     },
@@ -308,5 +318,5 @@ function selectionTools(state: EditorState): readonly Tooltip[] {
  */
 export const selectionToolbar: Extension = [
   cardDraft,
-  showTooltip.computeN(["selection", cardDraft, EditorState.readOnly], selectionTools),
+  showTooltip.computeN(["selection", cardDraft, EditorState.readOnly, readAloudActions], selectionTools),
 ];

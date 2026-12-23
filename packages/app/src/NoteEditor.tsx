@@ -30,6 +30,16 @@ import { insertFootnote, selectionToolbar, toggleHighlight } from "./annotations
 import { cardKey } from "./cardButton";
 import { inTable, insertTable, nextCell, previousCell, tableEnter } from "./tables";
 import { InsertBar } from "./InsertBar";
+import {
+  highlightedSegments,
+  readAloudActions,
+  readingHighlight,
+  segmentsFromHere,
+  showReading,
+} from "./speech/editorReading";
+import { ReadAloudBar } from "./speech/ReadAloudBar";
+import type { SpeechEngine } from "./speech/speechEngine";
+import { useReadAloud } from "./speech/useReadAloud";
 import { linkImageKeys, linkUnderCursor, markPastedImageLinks } from "./linkImages";
 import { linkOpening } from "./linkOpen";
 import type { ReadingPosition } from "./api";
@@ -197,6 +207,7 @@ function baseExtensions(
   onFollow?: (link: LinkTarget) => void,
   reminders: Extension = [],
   onToggleLock?: () => void,
+  reading: Extension = [],
 ): Extension[] {
   return [
     reminders,
@@ -232,6 +243,8 @@ function baseExtensions(
     markPastedImageLinks,
     linkOpening,
     selectionToolbar,
+    readingHighlight,
+    reading,
     search({ top: true }),
     lock,
     flashedLine,
@@ -307,6 +320,8 @@ interface Props {
    * is torn down because they switched note or Realm (`leave`).
    */
   onPosition?: ((position: ReadingPosition, why: PositionReport) => void) | undefined;
+  /** The speech engine for Read aloud; the browser's by default, a fake in tests, null for none. */
+  speech?: SpeechEngine | null | undefined;
 }
 
 /** Why the editor is reporting a reading position. */
@@ -332,6 +347,7 @@ export function NoteEditor({
   onUploadImage,
   restore,
   onPosition,
+  speech,
 }: Props) {
   const [cursorInTable, setCursorInTable] = useState(false);
   const [cursorOnLink, setCursorOnLink] = useState(false);
@@ -371,6 +387,18 @@ export function NoteEditor({
       // For now, the parent will use its own ref via the forwarded ref
     }
   }, [forwardedRef]);
+  // Read aloud: the reader highlights each sentence as it starts, and stops
+  // when the note is edited, since its offsets would then point elsewhere.
+  const reader = useReadAloud(speech, (segment) => {
+    const view = viewRef.current;
+    if (view) showReading(view, segment);
+  });
+  const readerRef = useRef(reader);
+  readerRef.current = reader;
+  const readFromCursor = () => {
+    const view = viewRef.current;
+    if (view) readerRef.current.start(segmentsFromHere(view));
+  };
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onActionRef = useRef(onAction);
@@ -391,6 +419,10 @@ export function NoteEditor({
           (link) => onFollowRef.current?.(link),
           remindersCompartment.of(reminderHighlights.of(remindersRef.current)),
           () => onToggleLockRef.current?.(),
+          readAloudActions.of({
+            readHighlighted: (target) => readerRef.current.start(highlightedSegments(target)),
+            readFromHere: (target) => readerRef.current.start(segmentsFromHere(target)),
+          }),
         ).concat([
           // The editor is keyed by note, so the note's path is fixed for
           // its lifetime and can be read once here.
@@ -401,6 +433,9 @@ export function NoteEditor({
               : null,
           ),
           EditorView.updateListener.of((update) => {
+            if (update.docChanged && !update.transactions.some((tr) => tr.effects.some((e) => e.is(programmaticEdit)))) {
+              readerRef.current.stop();
+            }
             if (update.selectionSet || update.docChanged) {
               setCursorInTable(inTable(update.state));
               setCursorOnLink(linkUnderCursor(update.state) !== null);
@@ -562,12 +597,15 @@ export function NoteEditor({
         canUpload={Boolean(onUploadImage)}
         onLink={cursorOnLink}
         locked={locked ?? false}
+        canRead={reader.supported}
+        onRead={readFromCursor}
       />
       <div
         className="note-editor"
         ref={combinedRef}
         style={maxHeight ? { maxHeight: `${maxHeight}px` } : undefined}
       />
+      <ReadAloudBar reader={reader} />
     </>
   );
 }

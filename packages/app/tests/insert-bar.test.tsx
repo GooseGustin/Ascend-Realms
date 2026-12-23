@@ -24,6 +24,15 @@ describe("InsertBar", () => {
     expect(labels).toEqual(["Insert table", "Insert image", "Toggle image on link under cursor"]);
   });
 
+  test("Read from here is offered when a reader is wired, even on a locked note", () => {
+    let reads = 0;
+    render(<InsertBar viewRef={{ current: null }} inTable={false} canUpload={false} onLink={false} locked canRead onRead={() => void (reads += 1)} />);
+    const button = screen.getByLabelText("Read from here") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    expect(reads).toBe(1);
+  });
+
   test("the toggle is disabled off a link, with its tooltip saying why", () => {
     render(<InsertBar viewRef={{ current: null }} inTable={false} canUpload={false} onLink={false} locked={false} />);
     const button = screen.getByLabelText("Toggle image on link under cursor") as HTMLButtonElement;

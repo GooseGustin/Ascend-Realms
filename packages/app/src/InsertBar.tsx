@@ -10,6 +10,7 @@ import {
   Rows3,
   Table as TableIcon,
   Upload,
+  Volume2,
 } from "lucide-react";
 import { toggleLinkImage } from "./linkImages";
 import { insertImages } from "./media";
@@ -31,6 +32,8 @@ export function InsertBar({
   canUpload,
   onLink,
   locked,
+  canRead = false,
+  onRead,
 }: {
   viewRef: RefObject<EditorView | null>;
   inTable: boolean;
@@ -39,6 +42,10 @@ export function InsertBar({
   onLink: boolean;
   /** Whether the note is locked read-only, which disables every control here. */
   locked: boolean;
+  /** Whether the browser can speak, which Read from here needs. */
+  canRead?: boolean;
+  /** Read aloud from the selection's start, or the cursor, to the end of the note. */
+  onRead?: (() => void) | undefined;
 }) {
   const [menu, setMenu] = useState<"table" | "image" | null>(null);
   const root = useRef<HTMLDivElement | null>(null);
@@ -158,6 +165,21 @@ export function InsertBar({
       >
         <Replace className="w-3.5 h-3.5" />
       </button>
+      {onRead && (
+        // Reading does not write the note, so a locked note keeps this control.
+        <button
+          type="button"
+          className="insert-button"
+          title={canRead ? "Read from here: from the selection or cursor to the end of the note" : "This browser cannot read aloud"}
+          aria-label="Read from here"
+          disabled={!canRead}
+          // On mousedown, so the editor keeps its cursor and selection for the start point.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onRead}
+        >
+          <Volume2 className="w-3.5 h-3.5" />
+        </button>
+      )}
     </div>
   );
 }
