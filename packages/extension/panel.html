@@ -11,6 +11,10 @@
         --ink-dim: #5f5b54;
         --accent: #3b82f6;
         --danger: #c2410c;
+        --on-accent: #fff;
+        --font: system-ui, sans-serif;
+        --fs-body: 13px;
+        --fs-chrome: 12px;
         --line: color-mix(in srgb, var(--ink) 18%, transparent);
         --fill: color-mix(in srgb, var(--ink) 6%, var(--bg));
         color-scheme: light dark;
@@ -28,10 +32,10 @@
         padding: 16px;
         background: var(--bg);
         color: var(--ink);
-        font: 14px/1.5 system-ui, sans-serif;
+        font: var(--fs-body) / 1.5 var(--font);
       }
       h1 {
-        font-size: 1rem;
+        font-size: 14px;
         margin: 0 0 0.5rem;
       }
       p {
@@ -87,7 +91,7 @@
       button.primary {
         background: var(--accent);
         border-color: var(--accent);
-        color: #fff;
+        color: var(--on-accent);
       }
       .leave {
         display: flex;
@@ -98,7 +102,7 @@
       }
       .leave label {
         color: var(--ink-dim);
-        font-size: 12px;
+        font-size: var(--fs-chrome);
       }
       input {
         font: inherit;
@@ -110,7 +114,7 @@
       }
       .problem {
         color: var(--danger);
-        font-size: 12px;
+        font-size: var(--fs-chrome);
       }
       .quick {
         display: flex;
@@ -119,12 +123,12 @@
         margin-top: 12px;
       }
       .quick .allow {
-        font-size: 12px;
+        font-size: var(--fs-chrome);
       }
       .quick a,
       .link {
         color: var(--accent);
-        font-size: 12px;
+        font-size: var(--fs-chrome);
         cursor: pointer;
         background: none;
         border: 0;
@@ -141,7 +145,7 @@
         border-top: 1px solid var(--line);
       }
       #slots h2 {
-        font-size: 0.8rem;
+        font-size: var(--fs-chrome);
         margin: 0 0 6px;
         color: var(--ink-dim);
         text-transform: uppercase;
@@ -161,7 +165,7 @@
       }
       #queue li {
         color: var(--ink-dim);
-        font-size: 12px;
+        font-size: var(--fs-chrome);
         padding: 2px 0;
         overflow-wrap: anywhere;
       }
@@ -181,7 +185,7 @@
         border-radius: 6px;
       }
       .status {
-        font-size: 12px;
+        font-size: var(--fs-chrome);
         color: var(--ink-dim);
         min-height: 1.2em;
       }

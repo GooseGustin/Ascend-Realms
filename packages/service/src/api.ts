@@ -11,6 +11,7 @@ import {
   saveNote,
 } from "./vault.js";
 import { resolveVaultNote } from "./vault-path.js";
+import { PANEL_CONTEXT_EVENT, panelContext } from "./panel-context.js";
 import { readPins, readViewState, writePins, writeViewState } from "./view-state.js";
 import { deleteRealm, renameRealm } from "./realms.js";
 import { readVaultImage, saveAttachment } from "./attachments.js";
@@ -559,7 +560,12 @@ export async function handleRequest(request: Request, context: RequestContext): 
       return sendJson(readViewState(context.database), {}, request, port);
     }
     if (url.pathname === "/api/view-state" && request.method === "PUT") {
-      return sendJson(writeViewState(context.database, await readBody<unknown>(request)), {}, request, port);
+      const before = readViewState(context.database).realm;
+      const saved = writeViewState(context.database, await readBody<unknown>(request));
+      // An open side panel re-tints from this, so it is told only when the
+      // Realm in front changed, not on every note or tab the app saves.
+      if (saved.realm !== before) context.publish?.(PANEL_CONTEXT_EVENT, panelContext(context.database));
+      return sendJson(saved, {}, request, port);
     }
     if (url.pathname === "/api/logs.tail") {
       const lines = url.searchParams.get("lines");

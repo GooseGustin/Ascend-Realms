@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
-import { CAPTURE_COMMAND, type DungeonState, type ProtocolEnvelope, type QuickStartPlan, type Task } from "@ascend/shared";
+import { CAPTURE_COMMAND, type DungeonState, type PanelContext,type ProtocolEnvelope, type QuickStartPlan, type Task } from "@ascend/shared";
 import { createExtensionRegistry, type SocketConnection } from "../src/extensions.js";
 import { rebuildIndex } from "../src/indexer.js";
 import { listInbox } from "../src/inbox.js";
@@ -11,6 +11,7 @@ import { migrateDatabase } from "../src/migrate.js";
 import { serviceState } from "../src/operations.js";
 import { createDedupCache, createEventLog, handleMessage, type ProtocolContext } from "../src/protocol.js";
 import { bootstrapVault } from "../src/vault.js";
+import { writeViewState } from "../src/view-state.js";
 
 // Issue #19: what the browser's side panel asks of the Service, at the
 // protocol seam. The panel's worker relays these commands; the Service cannot
@@ -94,6 +95,35 @@ async function code(type: string, payload: Record<string, unknown> = {}): Promis
   expect(reply.kind).toBe("error");
   return (reply.payload as { code: string }).code;
 }
+
+describe("panel.context", () => {
+  test("is none while no Realm is in front", async () => {
+    expect((await ok<PanelContext>("panel.context")).realm).toBeNull();
+  });
+
+  test("is none for a Realm the vault no longer has", async () => {
+    writeViewState(database, { realm: "Gone" });
+    expect((await ok<PanelContext>("panel.context")).realm).toBeNull();
+  });
+
+  test("returns the app's Realm with its three tokens", async () => {
+    await writeFile(
+      path.join(vault, "Coding", ".realm.md"),
+      CODING_REALM.replace("---\n\n#", 'view:\n  background: "#1d4475"\n  accent: "#3b82f6"\n  typography: mono\n---\n\n#'),
+      "utf8",
+    );
+    await rebuildIndex(database, vault);
+    writeViewState(database, { realm: "Coding" });
+    const { realm } = await ok<PanelContext>("panel.context");
+    expect(realm).toEqual({ path: "Coding", name: "Coding", wash: "#1d4475", accent: "#3b82f6", font: "mono" });
+  });
+
+  test("a Realm with no view block has no tokens, so the panel keeps its own", async () => {
+    writeViewState(database, { realm: "Coding" });
+    const { realm } = await ok<PanelContext>("panel.context");
+    expect(realm).toEqual({ path: "Coding", name: "Coding", wash: null, accent: null, font: null });
+  });
+});
 
 describe("quick-start", () => {
   test("offers nothing before any Dungeon has run", async () => {

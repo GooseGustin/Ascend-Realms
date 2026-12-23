@@ -44,6 +44,7 @@ import {
   isDungeonCommand,
   runDungeonCommand,
 } from "./dungeon.js";
+import { panelContext } from "./panel-context.js";
 import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
 import { type CommitSchedule, runGitSettings } from "./commit-schedule.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
@@ -91,6 +92,7 @@ export const COMMANDS = [
   "task.remove",
   "task.subtask.toggle",
   "daily.tasks",
+  "panel.context",
   "realm.list",
   "realm.create",
   "project.create",
@@ -356,6 +358,9 @@ async function runCommand(
       const date = localDateString(new Date((context.now ?? Date.now)()));
       return { date, tasks: queryDailyTasks(context.database, date) };
     }
+    // The Realm in front in the app and its tokens, for the side panel to wear.
+    case "panel.context":
+      return panelContext(context.database);
     case "realm.list":
       return { realms: queryRealms(context.database) };
     case "realm.create":

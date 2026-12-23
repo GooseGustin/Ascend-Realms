@@ -108,8 +108,17 @@ describe("the app tab", () => {
     expect(isAppTab(undefined, 4821)).toBe(false);
   });
 
-  test("with the Service unknown no tab is the app", () => {
+  test("with the Service unknown only the dev server's tab is the app", () => {
     expect(isAppTab("http://127.0.0.1:4821/", undefined)).toBe(false);
+    expect(isAppTab("http://127.0.0.1:5173/", undefined)).toBe(true);
+  });
+
+  test("the dev server's tab is the app too, and the panel is off there", () => {
+    expect(isAppTab("http://localhost:5173/notes", 4821)).toBe(true);
+    expect(isAppTab("https://127.0.0.1:5173/", 4821)).toBe(false);
+    expect(isAppTab("http://example.com:5173/", 4821)).toBe(false);
+    expect(panelOptionsFor({ id: 5, url: "http://127.0.0.1:5173/" }, 4821)?.enabled).toBe(false);
+    expect(panelOptionsFor({ id: 6, url: "http://127.0.0.1:3000/" }, 4821)?.enabled).toBe(true);
   });
 
   test("the panel is off on the app and on everywhere else", () => {

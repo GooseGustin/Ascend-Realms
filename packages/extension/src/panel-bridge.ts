@@ -13,6 +13,7 @@ import {
   type PanelState,
   type QueuedItem,
 } from "./panel-model.js";
+import { parsePanelContext, type PanelRealm } from "./panel-theme.js";
 
 /**
  * The worker's end of the side panel (issues #18 and #19). The panel is a page
@@ -69,6 +70,9 @@ export interface PanelBridge {
 /** The event the Service pushes when notes changed on disk or through a command. */
 const INDEX_CHANGED_EVENT = "index.changed";
 
+/** The event the Service pushes when the app's Realm in front changes; the payload is a `PanelContext`. */
+const PANEL_CONTEXT_EVENT = "panel.context.changed";
+
 /** Creates the bridge. It starts offline, with no panel attached. */
 export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
   const ports = new Set<PanelPort>();
@@ -107,9 +111,34 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
     });
   };
 
+  // The Realm the Service says is in front. Kept apart from the Dungeon state
+  // so the theme never rides on the timer's messages; offline it is none.
+  let realm: PanelRealm | null = null;
+  const sendContext = (port?: PanelPort): void => {
+    // A panel starts neutral, so with no Realm there is nothing to say.
+    if (realm === null) return;
+    const message: PanelMessage = { type: "context", realm: online ? realm : null };
+    if (port) port.postMessage(message);
+    else for (const each of ports) each.postMessage(message);
+  };
+  const acceptContext = (payload: unknown): void => {
+    const next = parsePanelContext(payload);
+    if (next === undefined) return;
+    const was = realm;
+    realm = next;
+    // The one case "nothing to say" is wrong: the Realm just went away.
+    if (next === null && was !== null) for (const each of ports) each.postMessage({ type: "context", realm: null });
+    else sendContext();
+  };
+  const refreshContext = (): void => {
+    if (ports.size === 0 || !online) return;
+    deps.request(PANEL_QUERIES.context, {}).then(acceptContext, () => undefined);
+  };
+
   const refresh = (): void => {
     deps.request("dungeon.state", {}).then(accept, () => undefined);
     refreshExtras();
+    refreshContext();
   };
 
   const reply = (port: PanelPort, id: string, work: Promise<unknown>, after?: () => void): void => {
@@ -164,6 +193,7 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
     attach(port) {
       ports.add(port);
       port.postMessage(snapshot());
+      sendContext(port);
       // A worker that was suspended may be behind the Service, so a panel
       // that opens asks again rather than trusting what was kept.
       if (online) refresh();
@@ -185,6 +215,7 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
       if (online === next) return;
       online = next;
       broadcast();
+      sendContext();
       if (online) refresh();
       else refreshExtras();
     },
@@ -194,6 +225,10 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
         refreshExtras();
       } else if (type === INDEX_CHANGED_EVENT) {
         refreshExtras();
+        // A Realm's theme is edited in `.realm.md`, which arrives as an index change.
+        refreshContext();
+      } else if (type === PANEL_CONTEXT_EVENT) {
+        acceptContext(payload);
       }
     },
     queueChanged: refreshExtras,
