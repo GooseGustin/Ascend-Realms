@@ -1,15 +1,23 @@
 import { formatRemaining } from "@ascend/shared";
 import {
+  allowlistLine,
+  captureOutcomeText,
+  captureText,
   endedHeading,
   errorText,
   PANEL_PORT,
+  quickLabel,
   START_COMMAND,
   viewFor,
   type PanelAction,
+  type PanelExtraRequest,
   type PanelMessage,
   type PanelRequest,
   type PanelState,
+  type PanelTask,
   type PanelView,
+  type QueuedItem,
+  type QuickPlan,
 } from "./panel-model.js";
 
 /**
@@ -22,12 +30,29 @@ import {
  * between that report and the local clock. It never ends a run: at zero the
  * page shows 00:00 until the Service says the run is over.
  *
- * Reserved for issue #19, which adds the quick-start launcher, today's Tasks
- * and Quick-capture. They go in the `#slots` element in `panel.html`, below
- * the timer, and read the same snapshot. Nothing from the outbox is listed yet.
+ * Issue #19 adds, with no run going, a button to start the last Dungeon with
+ * its allowlist shown first; and, below the timer in `#slots`, today's Daily
+ * Note Tasks to tick and Quick-capture with the queued captures listed. The
+ * panel names no Service command: it sends a request kind and the worker maps
+ * it (see `panel-bridge.ts`).
  */
 
 const root = document.getElementById("view");
+const tasksSection = document.getElementById("tasks-section");
+const tasksList = document.getElementById("tasks");
+const tasksEmpty = document.getElementById("tasks-empty");
+const captureForm = document.getElementById("capture");
+const captureInput = document.getElementById("capture-text") as HTMLTextAreaElement | null;
+const captureStatus = document.getElementById("capture-status");
+const queueList = document.getElementById("queue");
+
+// What the worker last sent beside the timer. `undefined` means not known (offline).
+let quick: QuickPlan | undefined;
+let today: PanelTask[] | undefined;
+let queue: QueuedItem[] = [];
+// The kind of view drawn last, so the one-second tick redraws only on a change
+// and a button is never replaced between a press and its release.
+let drawn: PanelView["kind"] | undefined;
 let online = false;
 let state: PanelState | undefined;
 let receivedAt = Date.now();
@@ -63,6 +88,57 @@ function send(action: PanelAction, withPhrase?: string): void {
   pending.set(id, () => undefined);
   port.postMessage(request);
   render();
+}
+
+/** Sends one of the non-timer requests. Each waits for its result before the next. */
+function sendExtra(request: PanelExtraRequest): void {
+  if (!port) return;
+  busy = true;
+  problem = undefined;
+  pending.set(request.id, () => undefined);
+  port.postMessage(request);
+  render();
+  renderSlots();
+}
+
+function quickView(plan: QuickPlan | undefined): HTMLElement {
+  const wrap = el("div", { class: "quick" });
+  if (plan) {
+    const start = el("button", { class: "primary", text: `Start ${quickLabel(plan)}`, attrs: { type: "button" } });
+    start.disabled = busy;
+    start.addEventListener("click", () => sendExtra({ type: "quick-start", id: crypto.randomUUID() }));
+    wrap.append(start, el("p", { class: "allow", text: allowlistLine(plan) }));
+  } else {
+    wrap.append(el("p", { text: "Start a Dungeon in Ascend first. This button then repeats it." }));
+  }
+  const open = el("button", { class: "link", text: "Open Ascend to change", attrs: { type: "button" } });
+  open.addEventListener("click", () => sendExtra({ type: "open-app", id: crypto.randomUUID() }));
+  wrap.append(open);
+  if (problem) wrap.append(el("p", { class: "problem", text: problem, attrs: { role: "alert" } }));
+  return wrap;
+}
+
+/** Redraws today's Tasks and the queued captures. The capture field is never rebuilt, so typing survives. */
+function renderSlots(): void {
+  if (tasksSection && tasksList && tasksEmpty) {
+    tasksSection.hidden = !online || today === undefined;
+    tasksList.replaceChildren();
+    for (const task of today ?? []) {
+      const box = el("input", { attrs: { type: "checkbox", "aria-label": `Done: ${task.text}` } });
+      box.disabled = busy;
+      box.addEventListener("change", () =>
+        sendExtra({ type: "tick", id: crypto.randomUUID(), path: task.path, line: task.line, done: true }),
+      );
+      const item = el("li", {}, box, el("span", { text: task.text }));
+      item.style.paddingLeft = `${Math.min(task.indent, 4) * 12}px`;
+      tasksList.append(item);
+    }
+    tasksEmpty.hidden = (today ?? []).length > 0;
+  }
+  if (queueList) {
+    queueList.replaceChildren();
+    for (const item of queue) queueList.append(el("li", { text: item.label }));
+  }
 }
 
 function runView(view: Extract<PanelView, { kind: "run" }>): HTMLElement {
@@ -125,6 +201,7 @@ function runView(view: Extract<PanelView, { kind: "run" }>): HTMLElement {
 function render(): void {
   if (!root) return;
   const view = viewFor(online, state, receivedAt, Date.now());
+  drawn = view.kind;
   root.replaceChildren();
   if (view.kind === "offline") {
     root.append(
@@ -136,8 +213,7 @@ function render(): void {
       const scope = view.last.preset ? `${view.last.realm} · ${view.last.preset}` : view.last.realm;
       note.append(el("p", { text: `${endedHeading(view.last.reason)}: ${view.last.focusMinutes} min focused in ${scope}.` }));
     }
-    note.append(el("p", { text: "Start one in the Ascend app." }));
-    root.append(note);
+    root.append(note, quickView(quick));
   } else {
     root.append(runView(view));
   }
@@ -156,16 +232,34 @@ function tick(): void {
     meta.textContent = `${view.paused ? "Paused · " : ""}${view.focusedMinutes} min focused`;
     return;
   }
-  render();
+  if (view.kind !== drawn) render();
 }
 
 function handle(message: PanelMessage): void {
+  if (message.type === "extras") {
+    quick = message.quick;
+    today = message.today;
+    queue = message.queue;
+    render();
+    renderSlots();
+    return;
+  }
+  if (message.type === "result" && message.outcome !== undefined && captureStatus) {
+    // A Quick-capture: its answer goes under the field, and the field is cleared once it is safe.
+    captureStatus.textContent = captureOutcomeText(message.outcome);
+    if (message.ok && captureInput) captureInput.value = "";
+  }
   if (message.type === "snapshot") {
     online = message.online;
     state = message.state;
     receivedAt = Date.now();
     // A run that ended, or one that was never here, leaves no form behind.
     if (!state?.run) leaving = false;
+    // Offline, nothing from the Service may look current.
+    if (!online) {
+      quick = undefined;
+      today = undefined;
+    }
   } else if (pending.delete(message.id)) {
     busy = false;
     if (message.ok) {
@@ -177,7 +271,30 @@ function handle(message: PanelMessage): void {
     }
   }
   render();
+  renderSlots();
 }
+
+/** Sends the Quick-capture field, if it holds something. Enter saves; Shift+Enter adds a line. */
+function submitCapture(): void {
+  const text = captureText(captureInput?.value);
+  if (!port || text === undefined) {
+    if (captureStatus) captureStatus.textContent = port ? "Type something to capture." : "Not connected. Try again in a moment.";
+    return;
+  }
+  if (captureStatus) captureStatus.textContent = "Saving...";
+  port.postMessage({ type: "capture", id: crypto.randomUUID(), text });
+}
+
+captureForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitCapture();
+});
+captureInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    submitCapture();
+  }
+});
 
 /**
  * Opens the port to the worker. A suspended and restarted worker closes it,

@@ -39,7 +39,9 @@ export type CaptureOutcome = "saved" | "queued" | "full" | "refused";
 /** The handle `background.ts` holds. */
 export interface Outbox {
   /** Saves a capture now, or queues it, or refuses it, and notifies about which. */
-  capture(capture: Capture): Promise<CaptureOutcome>;
+  capture(capture: Capture, options?: { silent?: boolean }): Promise<CaptureOutcome>;
+  /** The captures waiting to be sent, oldest first. */
+  pending(): Promise<QueuedCapture[]>;
   /** Sends what is queued. Called when the connection opens. Returns how many were saved. */
   flush(): Promise<number>;
 }
@@ -123,8 +125,14 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         return saved.length;
       }),
 
-    capture: (capture) =>
+    pending: () => serial(() => deps.load()),
+
+    capture: (capture, options) =>
       serial(async () => {
+        // The panel shows its own result line, so it asks for no notification.
+        const say = (message: string): void => {
+          if (!options?.silent) deps.notify(message);
+        };
         const queue = await deps.load();
         const item: QueuedCapture = { id: deps.newId(), capture, queuedAt: deps.now() };
         // Behind anything already queued: order is kept, and if the Service
@@ -132,9 +140,9 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         if (queue.length >= OUTBOX_LIMIT) {
           // A full queue may only be stale: try to empty it before refusing.
           const { saved } = await drain(queue);
-          if (saved.length > 0) deps.notify(MESSAGES.saved);
+          if (saved.length > 0) say(MESSAGES.saved);
           if (queue.length >= OUTBOX_LIMIT) {
-            deps.notify(MESSAGES.full);
+            say(MESSAGES.full);
             return "full";
           }
         }
@@ -142,15 +150,15 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         await deps.save(queue);
         const { saved } = await drain(queue);
         if (queue.some((queued) => queued.id === item.id)) {
-          deps.notify(MESSAGES.queued);
+          say(MESSAGES.queued);
           return "queued";
         }
         // The new capture is gone from the queue: it was saved or refused.
         if (saved.includes(item.id)) {
-          deps.notify(MESSAGES.saved);
+          say(MESSAGES.saved);
           return "saved";
         }
-        deps.notify("Ascend did not accept that capture");
+        say("Ascend did not accept that capture");
         return "refused";
       }),
   };
