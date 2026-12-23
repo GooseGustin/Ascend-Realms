@@ -19,6 +19,7 @@ import {
   type QueuedItem,
   type QuickPlan,
 } from "./panel-model.js";
+import { applyPanelTheme } from "./panel-theme.js";
 
 /**
  * The side panel page (issue #18): the Dungeon countdown beside any tab, with
@@ -236,6 +237,10 @@ function tick(): void {
 }
 
 function handle(message: PanelMessage): void {
+  if (message.type === "context") {
+    applyPanelTheme(document.documentElement, message.realm);
+    return;
+  }
   if (message.type === "extras") {
     quick = message.quick;
     today = message.today;

@@ -1,4 +1,5 @@
 import { focusMillis, type SessionEndReason } from "@ascend/shared";
+import type { PanelRealm } from "./panel-theme.js";
 
 /**
  * What the side panel and the worker say to each other, and the panel's whole
@@ -60,6 +61,15 @@ export interface PanelState {
   last: PanelLast | undefined;
 }
 
+/**
+ * Worker to panel: the Realm the Service says is in front, or `null` for none
+ * (and while offline, so the panel falls back to its neutral palette).
+ */
+export interface PanelContextMessage {
+  type: "context";
+  realm: PanelRealm | null;
+}
+
 /** Worker to panel. */
 export type PanelMessage =
   | {
@@ -71,7 +81,8 @@ export type PanelMessage =
     }
   | { type: "result"; id: string; ok: true; outcome?: string }
   | { type: "result"; id: string; ok: false; error: string; outcome?: string }
-  | PanelExtras;
+  | PanelExtras
+  | PanelContextMessage;
 
 /** Panel to worker. */
 export interface PanelRequest {
@@ -227,14 +238,18 @@ export function errorText(code: string): string {
 
 // ------------------------------------------------------------- app tab rule
 
+/** The port `bun run dev` serves the app on; the Service's own port is only known at run time. */
+export const DEV_APP_PORT = 5173;
+
 /**
- * Whether a tab URL is the Ascend app: loopback on the Service's own port.
- * The panel is switched off there because the app's Dungeon panel already
- * shows the same timer. With no known port nothing counts as the app, so a
- * worker that has not yet found the Service errs towards showing the panel.
+ * Whether a tab URL is the Ascend app: loopback on the Service's own port, or
+ * on the dev server's (issue #127). The panel is switched off there because
+ * the app already shows the timer and the notes. With no known Service port
+ * only the dev port counts, so a worker that has not yet found the Service
+ * errs towards showing the panel.
  */
 export function isAppTab(url: string | undefined, servicePort: number | undefined): boolean {
-  if (url === undefined || servicePort === undefined) return false;
+  if (url === undefined) return false;
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -243,7 +258,8 @@ export function isAppTab(url: string | undefined, servicePort: number | undefine
   }
   if (parsed.protocol !== "http:") return false;
   if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") return false;
-  return Number(parsed.port) === servicePort;
+  const port = Number(parsed.port);
+  return port === DEV_APP_PORT || (servicePort !== undefined && port === servicePort);
 }
 
 /** The per-tab options `chrome.sidePanel.setOptions` takes. */
@@ -275,7 +291,7 @@ export const QUICK_START_COMMAND = "dungeon.quick.start";
 export const TICK_COMMAND = "task.complete";
 
 /** The two read-only Service commands that feed the panel. */
-export const PANEL_QUERIES = { quick: "dungeon.quick", today: "daily.tasks" } as const;
+export const PANEL_QUERIES = { quick: "dungeon.quick", today: "daily.tasks", context: "panel.context" } as const;
 
 /** What "start my last Dungeon" would do, as the panel shows it before starting. */
 export interface QuickPlan {

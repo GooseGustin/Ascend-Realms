@@ -26,11 +26,13 @@ function harness(reply: (type: string, payload: Record<string, unknown>) => unkn
   const captured: string[] = [];
   let outcome = "saved";
   let opened = 0;
+  let contextReply: unknown = { realm: null };
   const queued: Array<{ id: string; label: string }> = [];
   const bridge = createPanelBridge({
     request: async (type, payload) => {
       allCalls.push({ type, payload });
-      if (type !== "dungeon.quick" && type !== "daily.tasks") calls.push({ type, payload });
+      if (type !== "dungeon.quick" && type !== "daily.tasks" && type !== "panel.context") calls.push({ type, payload });
+      if (type === "panel.context") return contextReply;
       if (type === "dungeon.quick") return plan;
       if (type === "daily.tasks") return todayReply;
       const value = reply(type, payload);
@@ -56,6 +58,7 @@ function harness(reply: (type: string, payload: Record<string, unknown>) => unkn
     allCalls,
     captured,
     queued,
+    setContext: (value: unknown) => void (contextReply = value),
     setOutcome: (value: string) => void (outcome = value),
     opens: () => opened,
     messages,
@@ -138,5 +141,50 @@ describe("the panel bridge", () => {
     messages.length = 0;
     bridge.receiveEvent("dungeon.state", { now: 1 });
     expect(messages).toEqual([]);
+  });
+});
+
+describe("the panel's Realm context", () => {
+  const coding = { path: "Coding", name: "Coding", wash: "#1d4475", accent: "#3b82f6", font: "mono" };
+
+  test("a panel that opens online is told the Service's Realm", async () => {
+    const { bridge, messages, port, flush, setContext } = harness();
+    setContext({ realm: coding });
+    bridge.setOnline(true);
+    bridge.attach(port);
+    await flush();
+    expect(lastOf(messages, "context")).toEqual({ type: "context", realm: coding });
+  });
+
+  test("a panel.context.changed event re-tints an open panel with no reload", () => {
+    const { bridge, messages, port } = harness();
+    bridge.setOnline(true);
+    bridge.attach(port);
+    bridge.receiveEvent("panel.context.changed", { realm: { ...coding, name: "Writing", accent: "#f43f5e" } });
+    expect(lastOf(messages, "context")).toMatchObject({ realm: { name: "Writing", accent: "#f43f5e" } });
+  });
+
+  test("a Realm that goes away, or a closed socket, returns the panel to neutral", () => {
+    const { bridge, messages, port } = harness();
+    bridge.setOnline(true);
+    bridge.attach(port);
+    bridge.receiveEvent("panel.context.changed", { realm: coding });
+    bridge.receiveEvent("panel.context.changed", { realm: null });
+    expect(lastOf(messages, "context")).toEqual({ type: "context", realm: null });
+    bridge.receiveEvent("panel.context.changed", { realm: coding });
+    bridge.setOnline(false);
+    expect(lastOf(messages, "context")).toEqual({ type: "context", realm: null });
+  });
+
+  test("a malformed answer changes nothing, and the panel never names a Realm itself", async () => {
+    const { bridge, messages, port, allCalls, flush } = harness();
+    bridge.setOnline(true);
+    bridge.attach(port);
+    bridge.receiveEvent("panel.context.changed", "junk");
+    await flush();
+    expect(messages.filter((message) => message.type === "context")).toEqual([]);
+    const asked = allCalls.filter((call) => call.type === "panel.context");
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((call) => Object.keys(call.payload).length === 0)).toBe(true);
   });
 });

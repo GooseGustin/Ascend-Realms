@@ -121,6 +121,22 @@ export interface QuickStartPlan {
 }
 
 /**
+ * The Realm in front in the app and its three theme tokens, as the side panel
+ * dresses itself from them (issue #127). `realm` is null when none is known.
+ * A token is null when the Realm sets none; `font` is the Realm's typography
+ * name (`sans`, `serif` or `mono`), which the panel maps to a font stack.
+ */
+export interface PanelContext {
+  realm: {
+    path: string;
+    name: string;
+    wash: string | null;
+    accent: string | null;
+    font: string | null;
+  } | null;
+}
+
+/**
  * Hostnames normalised the one way (`normaliseHost`), each once, sorted. An
  * entry that is not a hostname is dropped: the compiler would drop it anyway,
  * and the launcher must not show a site the browser never blocks.
