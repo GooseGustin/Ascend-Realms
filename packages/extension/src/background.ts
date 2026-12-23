@@ -13,13 +13,16 @@ import { showNotice } from "./notices.js";
 import { challengeFor, requestPass } from "./passes.js";
 import { CAPTURE_MENU, captureFromClick } from "./capture.js";
 import { createOutbox, parseQueue } from "./outbox.js";
+import { createPanelBridge, type PanelPort } from "./panel-bridge.js";
+import { PANEL_PAGE, PANEL_PORT, panelOptionsFor } from "./panel-model.js";
 import { BLOCKED_MESSAGE, BLOCKED_PAGE, CHALLENGE_MESSAGE, CHALLENGE_PAGE, PASS_MESSAGE } from "./rules.js";
 
 /**
  * The extension's service worker: Chrome wiring around `connection.ts`,
  * `notices.ts`, `enforcer.ts` and `passes.ts`, and nothing that needs a test of its own.
  * Every decision is made in those modules; this file only hands them the
- * browser. Later Stage 2 tickets add the side panel here.
+ * browser. The side panel (issue #18) is wired at the bottom: the worker owns
+ * the socket, so the panel page talks to it over a port and never to the Service.
  *
  * An MV3 worker is suspended after about 30 seconds of quiet. An open
  * WebSocket that carries a message every 20 seconds keeps it awake (Chrome
@@ -167,6 +170,12 @@ const outbox = createOutbox({
   now: () => Date.now(),
 });
 
+// The Service's port, once discovered. The side panel is switched off on the
+// tab that is the app, which is the loopback tab on this port.
+let servicePort: number | undefined;
+
+const panelBridge = createPanelBridge({ request: (type, payload) => requestService(type, payload) });
+
 const connection = createConnection({
   discover: () => chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { type: NATIVE_DISCOVER }),
   openSocket: (url, handlers) => {
@@ -190,9 +199,17 @@ const connection = createConnection({
     void enforcer.connected();
     // Whatever was captured while the Service was away goes now.
     void outbox.flush().catch(() => undefined);
+    panelBridge.setOnline(true);
+  },
+  onClose: () => panelBridge.setOnline(false),
+  onDiscovered: (port) => {
+    if (servicePort === port) return;
+    servicePort = port;
+    void applyPanelOptions();
   },
   onEvent: (type, payload) => {
     if (type === BLOCKING_MESSAGES.rules) void enforcer.receive(payload);
+    panelBridge.receiveEvent(type, payload);
   },
 });
 requestService = (type, payload) => connection.request(type, payload);
@@ -285,6 +302,50 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   const capture = captureFromClick(info, tab);
   if (capture) void outbox.capture(capture).catch((caught: unknown) => console.warn("Ascend: capture failed", caught));
+});
+
+// ---------------------------------------------------------------- side panel
+// The toolbar icon opens the panel (`openPanelOnActionClick`). The panel is on
+// for every tab except the Ascend app's own, where the app's Dungeon panel
+// already shows the timer. Both are set on every wake: they are cheap, and a
+// browser restart keeps the per-tab options only as long as the tab lives.
+
+// DIRECT OPEN (issue #8) WOULD GO HERE. It is deliberately absent: whether a
+// click in a web page may open the side panel is unproven, and until a human
+// has tried it in Chrome and Edge the app only tells the user to click the
+// toolbar icon. If #8 says yes, the worker handles the app's message here and
+// calls `chrome.sidePanel.open({ tabId })` synchronously, before any `await`,
+// because a user gesture does not survive one. See spike/sidepanel/README.md.
+
+/** Puts the panel's default and each tab's on/off right: off on the app tab, on elsewhere. */
+async function applyPanelOptions(): Promise<void> {
+  try {
+    await chrome.sidePanel.setOptions({ path: PANEL_PAGE, enabled: true });
+    for (const tab of await chrome.tabs.query({})) {
+      const options = panelOptionsFor(tab, servicePort);
+      if (options) await chrome.sidePanel.setOptions(options);
+    }
+  } catch (caught) {
+    console.warn("Ascend: side panel options failed", caught);
+  }
+}
+
+void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => undefined);
+void applyPanelOptions();
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (changeInfo.url === undefined) return;
+  const options = panelOptionsFor(tab, servicePort);
+  if (options) void chrome.sidePanel.setOptions(options).catch(() => undefined);
+});
+
+// Only the extension's own panel page may open this port.
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== PANEL_PORT || port.sender?.id !== chrome.runtime.id) return;
+  if (!port.sender.url?.startsWith(chrome.runtime.getURL(PANEL_PAGE))) return;
+  const panel: PanelPort = { postMessage: (message) => port.postMessage(message) };
+  panelBridge.attach(panel);
+  port.onMessage.addListener((message) => panelBridge.receive(panel, message));
+  port.onDisconnect.addListener(() => panelBridge.detach(panel));
 });
 
 // Creating an alarm that exists replaces it, so this is safe on every wake.

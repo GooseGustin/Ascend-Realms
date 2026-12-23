@@ -241,8 +241,21 @@ export function normaliseHost(value: string): string | undefined {
 }
 
 /** Milliseconds of focus so far: the run up to `at`, less every paused stretch. */
-export function focusMillis(run: DungeonRun, at: number): number {
+export function focusMillis(
+  run: Pick<DungeonRun, "startedAt" | "endsAt" | "pausedAt" | "pausedMs">,
+  at: number,
+): number {
   const end = Math.min(at, run.endsAt);
   const openPause = run.pausedAt === undefined ? 0 : Math.max(0, end - run.pausedAt);
   return Math.max(0, end - run.startedAt - run.pausedMs - openPause);
+}
+
+/** `mm:ss`, or `h:mm:ss` past an hour. Never negative. */
+export function formatRemaining(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
 }

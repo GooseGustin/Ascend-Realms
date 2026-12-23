@@ -114,7 +114,35 @@ to Ascend Inbox**, shown over a selection, a link and an image.
    answered by the Service from memory and saves once.
 4. Notifications say "Saved to Inbox" or "Ascend is not running, queued".
 
-The side panel does not exist yet. When it does, it lists the `outbox` key.
+The side panel does not list the `outbox` key yet; issue #19 adds that.
+
+## Side panel
+
+Issue #18. The toolbar icon opens a side panel that shows the running Dungeon's countdown with
+Pause (Resume while paused) and End early, so the run follows the user to any tab. It needs the
+`sidePanel` permission, the manifest's `action` and `side_panel` keys, and no framework: the page
+is `panel.html` plus `src/panel.ts`, plain DOM.
+
+1. The worker owns the socket. The panel opens a port named `ascend-panel` to it; only the
+   extension's own `panel.html` is accepted. `src/panel-bridge.ts` pushes a snapshot on every
+   `dungeon.state` event and on each connect or disconnect, and runs the three commands the panel
+   may send: `dungeon.pause`, `dungeon.resume` and `dungeon.end` (with the phrase when the Preset
+   has one). The panel cannot extend, shorten, start or dismiss.
+2. The countdown is the Service's clock. The panel draws `endsAt` minus the Service's `now` from
+   the last report, carried forward by the local time since it arrived. When that reaches zero it
+   shows `00:00` and waits for the Service to say the run ended. A closed socket hides the run
+   and shows "Service not running" with `ascend start`; the extension never launches the Service.
+3. End early asks for the phrase inline, in the panel. A wrong phrase keeps the form open.
+4. The panel is off on the Ascend app's tab (`chrome.sidePanel.setOptions({ tabId, enabled: false })`)
+   and on everywhere else. The app tab is the loopback tab on the Service's port, found at
+   discovery (`src/panel-model.ts`, `isAppTab`). The Vite dev server at `:5173` is not matched,
+   so in development the panel stays available there.
+5. The app's "Keep the timer beside other tabs" link shows a hint to click the toolbar icon. Whether
+   a click in the page can open the panel is the open spike #8; `background.ts` marks where that
+   would go.
+
+Room is left in `panel.html` (`#slots`) for the quick-start, today's Tasks and Quick-capture of
+issue #19. The logic is under `bun test`; the Chrome wiring is checked in the dogfood checklist (#24).
 
 ## Notices
 

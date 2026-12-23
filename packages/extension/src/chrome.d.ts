@@ -15,6 +15,15 @@ declare namespace chrome {
     function sendMessage(message: object): Promise<unknown>;
     function getManifest(): { version: string };
     function getURL(path: string): string;
+    interface Port {
+      name: string;
+      sender?: MessageSender;
+      postMessage(message: unknown): void;
+      onMessage: { addListener(callback: (message: unknown) => void): void };
+      onDisconnect: { addListener(callback: () => void): void };
+    }
+    function connect(connectInfo: { name: string }): Port;
+    const onConnect: { addListener(callback: (port: Port) => void): void };
     const onStartup: { addListener(callback: () => void): void };
     const onInstalled: { addListener(callback: () => void): void };
     const onMessage: {
@@ -44,6 +53,14 @@ declare namespace chrome {
     }
     function query(queryInfo: Record<string, never>): Promise<Tab[]>;
     function reload(tabId: number): Promise<void>;
+    const onUpdated: {
+      addListener(callback: (tabId: number, changeInfo: { url?: string }, tab: Tab) => void): void;
+    };
+  }
+  namespace sidePanel {
+    /** Per tab with `tabId`, otherwise the default for every tab. */
+    function setOptions(options: { tabId?: number; path?: string; enabled?: boolean }): Promise<void>;
+    function setPanelBehavior(behavior: { openPanelOnActionClick: boolean }): Promise<void>;
   }
   namespace alarms {
     interface Alarm {

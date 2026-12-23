@@ -139,6 +139,18 @@ function pressed(name: string): string | null {
   return screen.getByRole("button", { name }).getAttribute("aria-pressed");
 }
 
+describe("DungeonPanel — the side panel link", () => {
+  test("reveals the toolbar-icon hint and does not touch the extension", async () => {
+    renderPanel(fakeClient());
+    const link = await screen.findByRole("button", { name: "Keep the timer beside other tabs" });
+    expect(screen.queryByRole("note")).toBeNull();
+    fireEvent.click(link);
+    expect(screen.getByRole("note").textContent).toContain("toolbar");
+    fireEvent.click(link);
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+});
+
 describe("launcherChoices", () => {
   test("surfaces the Realm's Presets with its default selected", () => {
     const choices = launcherChoices(REALMS[1], [DEEP, SKIM, WRITE]);
