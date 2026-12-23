@@ -13,6 +13,7 @@ import {
   FolderPlus,
   History,
   Inbox,
+  Lock,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,6 +25,7 @@ import {
   User,
   X,
 } from "lucide-react";
+import { isPrivatePath } from "./privatePaths";
 import {
   useEffect,
   useMemo,
@@ -224,6 +226,20 @@ function buildTree(files: string[], realm: string): ExplorerNode[] {
   return order(root.children);
 }
 
+/** The small lock that marks a Private entry: kept out of git and away from the Steward. */
+function LockBadge({ what }: { what: string }) {
+  return (
+    <span
+      className="private-lock grid place-items-center text-[var(--ink-dim)]"
+      role="img"
+      aria-label={`${what} is private`}
+      title="Private: not committed to git, hidden from the Steward"
+    >
+      <Lock className="w-3 h-3" aria-hidden="true" />
+    </span>
+  );
+}
+
 function Row({
   icon,
   text,
@@ -354,6 +370,7 @@ function Branch({
   folders,
   revealed,
   onToggleFolder,
+  privatePaths,
 }: {
   node: ExplorerNode;
   depth: number;
@@ -369,6 +386,8 @@ function Branch({
   /** The folders holding an open note, which show open unless the user chose otherwise. */
   revealed: ReadonlySet<string>;
   onToggleFolder: (folder: string, open: boolean) => void;
+  /** Vault paths marked Private; a path under one of them is private too. */
+  privatePaths: readonly string[];
 }) {
   const open = folderIsOpen(folders, node.path, revealed);
   const isFolder = node.children.length > 0;
@@ -380,6 +399,7 @@ function Branch({
         level={depth + 1}
         icon={<FileText className="w-3.5 h-3.5 text-[var(--ink-dim)] shrink-0" />}
         text={label(node.name)}
+        badge={isPrivatePath(privatePaths, node.path) ? <LockBadge what={label(node.name)} /> : undefined}
         active={selected === node.path}
         onClick={() => onSelect(node.path)}
         action={
@@ -417,6 +437,7 @@ function Branch({
           </>
         }
         text={`${node.name}/`}
+        badge={isPrivatePath(privatePaths, node.path) ? <LockBadge what={`${node.name}/`} /> : undefined}
         onClick={() => onToggleFolder(node.path, !open)}
         action={
           <>
@@ -469,6 +490,7 @@ function Branch({
             folders={folders}
             revealed={revealed}
             onToggleFolder={onToggleFolder}
+            privatePaths={privatePaths}
           />
         ))}
     </div>
@@ -548,8 +570,10 @@ function WorkspaceHeader({
   realm,
   purpose,
   onCollapse,
+  isPrivate,
 }: {
   realm: string;
+  isPrivate: boolean;
   purpose: string | undefined;
   onCollapse: () => void;
 }) {
@@ -557,6 +581,7 @@ function WorkspaceHeader({
     <div className="px-3 py-3 border-b border-[var(--realm-hairline)] shrink-0">
       <div className="flex items-center gap-2">
         <h2 className="text-sm font-semibold text-[var(--realm-accent-text)] truncate">{realm} Realm</h2>
+        {isPrivate && <LockBadge what={`${realm} Realm`} />}
         <button
           type="button"
           onClick={onCollapse}
@@ -629,8 +654,11 @@ export function FileExplorer({
   folders,
   openNotes,
   onToggleFolder,
+  privatePaths = [],
 }: {
   realm: string;
+  /** Vault paths marked Private (files, folders, Realms); they show a lock. */
+  privatePaths?: readonly string[] | undefined;
   /** The user's open/closed choice per folder they toggled; see `folderState.ts`. */
   folders: FolderChoices;
   /** The notes open as tabs, and the selected one: their folders show open by default. */
@@ -736,7 +764,12 @@ export function FileExplorer({
       className="border-r border-[var(--ink-line)] bg-[var(--page)] flex flex-col min-h-0 text-[13px]"
       aria-label={`${realm} files`}
     >
-      <WorkspaceHeader realm={realm} purpose={purpose} onCollapse={onCollapse} />
+      <WorkspaceHeader
+        realm={realm}
+        purpose={purpose}
+        onCollapse={onCollapse}
+        isPrivate={isPrivatePath(privatePaths, realm)}
+      />
 
       <div
         ref={treeRef}
@@ -835,6 +868,7 @@ export function FileExplorer({
               folders={folders}
               revealed={revealed}
               onToggleFolder={onToggleFolder}
+              privatePaths={privatePaths}
             />
           ))
         )}

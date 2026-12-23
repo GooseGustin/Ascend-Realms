@@ -1,3 +1,4 @@
+import { remapPrivate } from "./private-notes.js";
 import path from "node:path";
 import { readFile, rename, stat } from "node:fs/promises";
 import type { TrashEntry } from "@ascend/shared";
@@ -97,6 +98,8 @@ export async function renameRealm(
   });
 
   await rewriteInboundLinks(context.vault, from, to);
+  // A private Realm stays private under its new name, or its notes would be committed.
+  await remapPrivate(context.vault, from, to);
 
   writePins(context.database, readPins(context.database).map((pin) => remapPath(pin, from, to)));
   const view = readViewState(context.database);

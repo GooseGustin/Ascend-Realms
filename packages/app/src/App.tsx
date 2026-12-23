@@ -122,6 +122,15 @@ async function loadRealmFolders(realm: string): Promise<string[]> {
 }
 
 /** The workspace shell: all state, all data loading, and the one keyboard listener. */
+/**
+ * The vault's Private paths. A failure reads as none: the lock icons are a
+ * convenience, and they must never keep the workspace from loading.
+ */
+async function readPrivatePaths(): Promise<string[]> {
+  const result = await api.privatePaths().catch(() => undefined);
+  return Array.isArray(result?.paths) ? result.paths : [];
+}
+
 export function App() {
   const [realms, setRealms] = useState<SharedRealm[]>([]);
   const [files, setFiles] = useState<string[]>([]);
@@ -183,6 +192,8 @@ export function App() {
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [showGitConsent, setShowGitConsent] = useState(false);
   const [inboxCount, setInboxCount] = useState(0);
+  /** Vault paths marked Private, for the explorer's lock icons. */
+  const [privatePaths, setPrivatePaths] = useState<string[]>([]);
   /** DESIGN.md §5: the Pool shows top-level lines by default. */
   const [flatPool, setFlatPool] = useState(false);
   const [relocating, setRelocating] = useState<RelocateRequest | null>(null);
@@ -402,13 +413,15 @@ export function App() {
         // First, do handshake to get auth token
         await api.handshake();
 
-        const [bootstrap, statusData, gitStatusData] = await Promise.all([
+        const [bootstrap, statusData, gitStatusData, privateList] = await Promise.all([
           api.bootstrap(),
           api.status(),
           api.git.status(),
+          readPrivatePaths(),
         ]);
         if (superseded()) return;
         setFiles(bootstrap.files);
+        setPrivatePaths(privateList);
         setRealms(bootstrap.realms);
         // A tab whose note was deleted or moved outside Ascend has nothing to show.
         setOpenTabs((current) => {
@@ -582,6 +595,7 @@ export function App() {
     const bootstrap = await api.bootstrap();
     setFiles(bootstrap.files);
     setInboxCount(bootstrap.inboxCount ?? 0);
+    setPrivatePaths(await readPrivatePaths());
   }, []);
 
   /**
@@ -808,11 +822,11 @@ export function App() {
    */
   const startNote = (folder: string = selectedRealm) => setCreating({ kind: "note", folder });
 
-  const createNote = (path: string) =>
+  const createNote = (path: string, isPrivate: boolean) =>
     void guard(async () => {
       setCreating(null);
       const title = path.split("/").pop()?.replace(/\.md$/, "") || "Untitled";
-      const created = await api.createNote(selectedRealm, title, path);
+      const created = await api.createNote(selectedRealm, title, path, "", isPrivate);
       await load(selectedRealm, created.path);
     }, `Unable to create ${path}`);
 
@@ -1430,6 +1444,7 @@ export function App() {
             files={files}
             folders={folders}
             openNotes={explorerOpenNotes}
+            privatePaths={privatePaths}
             onToggleFolder={(folder, open) => setFolders((current) => withFolder(current, folder, open))}
             selected={selectedPath}
             inboxCount={inboxCount}

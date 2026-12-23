@@ -149,6 +149,22 @@ export type GitPhase = "idle" | "committing" | "syncing" | "halted";
 /** A multi-step git operation the vault's repository is in the middle of. */
 export type GitOperation = "merge" | "rebase" | "cherry-pick" | "revert";
 
+/**
+ * What marking a path Private did. `tracked` is true when git already held the
+ * path, in which case `untracked` says whether `git rm --cached` took it out;
+ * either way what was committed earlier stays in history, which is what the
+ * app warns about.
+ */
+export interface PrivateAddResult {
+  path: string;
+  /** False when the path was already listed as Private. */
+  added: boolean;
+  tracked: boolean;
+  untracked: boolean;
+  /** Why a tracked path could not be untracked, when it could not. */
+  message: string | undefined;
+}
+
 /** The vault repository's state, as `GET /api/git` reports it. */
 export interface GitStatus {
   /**

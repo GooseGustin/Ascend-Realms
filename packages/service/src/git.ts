@@ -404,6 +404,44 @@ async function ensureIgnored(file: string): Promise<void> {
   await appendFile(file, separator + missing.map((line) => `${line}\n`).join(""), "utf8");
 }
 
+/**
+ * Takes a path out of git's index with `git rm --cached`, leaving the file on
+ * disk, so a path that was committed before it became Private stops being
+ * committed from now on. Earlier commits keep it; that is the caller's to
+ * report. Does nothing without git, outside the vault's own repository, or
+ * without consent, because the user's own repository is theirs until they
+ * agreed to let Ascend run git in it.
+ */
+export async function gitUntrack(
+  context: GitContext,
+  relative: string,
+): Promise<{ tracked: boolean; untracked: boolean; message: string | undefined }> {
+  const none = { tracked: false, untracked: false, message: undefined };
+  if (!context.available) return none;
+  const found = await probe(context);
+  if (!found.repo) return none;
+  // `:(literal)` keeps a name with `*` or `[` from being read as a pattern.
+  const pathspec = `:(literal)${relative}`;
+  const listed = await runGit(context, ["ls-files", "-z", "--", pathspec]);
+  if (listed.exitCode !== 0 || listed.stdout.length === 0) return none;
+  if (getConsent(context.database) !== "granted") {
+    return { tracked: true, untracked: false, message: "Git consent not granted, so it was left tracked" };
+  }
+  if (context.phase !== "idle") {
+    return { tracked: true, untracked: false, message: `Git is busy (${context.phase}), so it was left tracked` };
+  }
+  context.phase = "committing";
+  try {
+    const removed = await runGit(context, ["rm", "-r", "-f", "--cached", "--quiet", "--", pathspec]);
+    if (removed.exitCode !== 0) {
+      return { tracked: true, untracked: false, message: `git rm --cached failed: ${removed.stderr.trim()}` };
+    }
+    return { tracked: true, untracked: true, message: undefined };
+  } finally {
+    context.phase = "idle";
+  }
+}
+
 /** Records consent for a vault that is already its own repository. */
 export async function gitEnable(context: GitContext): Promise<{ ok: boolean; message: string }> {
   if (!context.available) return { ok: false, message: "Git is not installed" };

@@ -205,17 +205,17 @@ describe("FileExplorer", () => {
 
 describe("NewItemDialog", () => {
   test("creates the note at the typed name", () => {
-    const onCreate = mock((_path: string) => undefined);
+    const onCreate = mock((_path: string, _private: boolean) => undefined);
     render(
       <NewItemDialog kind="note" folder="Coding/Notes" files={FILES} onCreate={onCreate} onCancel={() => undefined} />,
     );
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Gamma Ray" } });
     fireEvent.click(screen.getByRole("button", { name: "Create note" }));
-    expect(onCreate).toHaveBeenCalledWith("Coding/Notes/gamma-ray.md");
+    expect(onCreate).toHaveBeenCalledWith("Coding/Notes/gamma-ray.md", false);
   });
 
   test("says why a taken name is refused, and creates nothing", () => {
-    const onCreate = mock((_path: string) => undefined);
+    const onCreate = mock((_path: string, _private: boolean) => undefined);
     render(
       <NewItemDialog kind="note" folder="Coding/Notes" files={FILES} onCreate={onCreate} onCancel={() => undefined} />,
     );
@@ -226,14 +226,39 @@ describe("NewItemDialog", () => {
   });
 
   test("a new folder is created with its first note", () => {
-    const onCreate = mock((_path: string) => undefined);
+    const onCreate = mock((_path: string, _private: boolean) => undefined);
     render(
       <NewItemDialog kind="folder" folder="Coding" files={FILES} onCreate={onCreate} onCancel={() => undefined} />,
     );
     fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Research" } });
     fireEvent.change(screen.getByLabelText("First note"), { target: { value: "Overview" } });
     fireEvent.click(screen.getByRole("button", { name: "Create folder" }));
-    expect(onCreate).toHaveBeenCalledWith("Coding/research/overview.md");
+    expect(onCreate).toHaveBeenCalledWith("Coding/research/overview.md", false);
+  });
+
+  test("the Private box is on the note dialog and sends the choice", () => {
+    const onCreate = mock((_path: string, _private: boolean) => undefined);
+    render(
+      <NewItemDialog kind="note" folder="Coding/Notes" files={FILES} onCreate={onCreate} onCancel={() => undefined} />,
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Gamma" } });
+    fireEvent.click(screen.getByLabelText("Private"));
+    fireEvent.click(screen.getByRole("button", { name: "Create note" }));
+    expect(onCreate).toHaveBeenCalledWith("Coding/Notes/gamma.md", true);
+  });
+
+  test("on the folder dialog the Private box is about the first note, not the folder", () => {
+    const onCreate = mock((_path: string, _private: boolean) => undefined);
+    render(
+      <NewItemDialog kind="folder" folder="Coding" files={FILES} onCreate={onCreate} onCancel={() => undefined} />,
+    );
+    expect(screen.getByText(/first note only/i)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Research" } });
+    fireEvent.change(screen.getByLabelText("First note"), { target: { value: "Overview" } });
+    fireEvent.click(screen.getByLabelText("Private"));
+    fireEvent.click(screen.getByRole("button", { name: "Create folder" }));
+    // The path is the note's; the folder itself is never what is marked.
+    expect(onCreate).toHaveBeenCalledWith("Coding/research/overview.md", true);
   });
 
   test("Escape cancels", () => {
@@ -278,5 +303,54 @@ describe("collapsing the sidebar", () => {
     render(<SidebarEdge onExpand={onExpand} />);
     fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
     expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("private lock icons", () => {
+  function renderWith(privatePaths: string[]) {
+    render(
+      <FileExplorer
+        realm="Coding"
+        files={FILES}
+        selected={null}
+        loading={false}
+        folders={{ "Coding/Notes": true }}
+        openNotes={[]}
+        privatePaths={privatePaths}
+        onToggleFolder={() => undefined}
+        onSelect={() => undefined}
+        onNewNote={() => undefined}
+        onNewFolder={() => undefined}
+        onRelocate={() => undefined}
+        onDelete={() => undefined}
+        onCollapse={() => undefined}
+        onRename={() => undefined}
+      />,
+    );
+  }
+
+  test("an exact path shows a lock and its neighbours do not", () => {
+    renderWith(["Coding/Notes/alpha.md"]);
+    expect(screen.getAllByRole("img", { name: /is private/ })).toHaveLength(1);
+    expect(screen.getByRole("img", { name: "alpha is private" })).toBeTruthy();
+  });
+
+  test("a private folder locks itself and everything under it", () => {
+    renderWith(["Coding/Notes"]);
+    expect(screen.getByRole("img", { name: "Notes/ is private" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "alpha is private" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "beta is private" })).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "readme is private" })).toBeNull();
+  });
+
+  test("a private Realm locks its header and every row", () => {
+    renderWith(["Coding"]);
+    expect(screen.getByRole("img", { name: "Coding Realm is private" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "readme is private" })).toBeTruthy();
+  });
+
+  test("no private paths, no locks", () => {
+    renderWith([]);
+    expect(screen.queryAllByRole("img", { name: /is private/ })).toHaveLength(0);
   });
 });

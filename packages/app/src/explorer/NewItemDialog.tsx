@@ -71,8 +71,11 @@ export interface NewItemDialogProps {
   folder: string;
   /** Every note in the vault, to refuse a name that is already taken. */
   files: readonly string[];
-  /** Called with the path of the note to create. */
-  onCreate: (path: string) => void;
+  /**
+   * Called with the path of the note to create and whether it is Private. In
+   * the folder dialog the choice is about the first note only, never the folder.
+   */
+  onCreate: (path: string, isPrivate: boolean) => void;
   onCancel: () => void;
 }
 
@@ -81,6 +84,7 @@ export function NewItemDialog({ kind, folder, files, onCreate, onCancel }: NewIt
   const [name, setName] = useState("");
   const [noteName, setNoteName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [isPrivate, setIsPrivate] = useState(false);
   const id = useId();
   const title = kind === "note" ? "New note" : "New folder";
 
@@ -91,7 +95,7 @@ export function NewItemDialog({ kind, folder, files, onCreate, onCancel }: NewIt
       setError(result.error);
       return;
     }
-    onCreate(result.path);
+    onCreate(result.path, isPrivate);
   };
 
   // Escape is handled on the dialog itself so it never reaches the workspace
@@ -145,6 +149,22 @@ export function NewItemDialog({ kind, folder, files, onCreate, onCancel }: NewIt
             />
           </>
         )}
+        {/* Shown whether or not git is installed: the line goes into .gitignore
+            either way, so a git installed later does not publish the note. */}
+        <label className="flex items-center gap-2 mt-3" htmlFor={`${id}-private`}>
+          <input
+            id={`${id}-private`}
+            type="checkbox"
+            checked={isPrivate}
+            onChange={(event) => setIsPrivate(event.target.checked)}
+            aria-describedby={`${id}-private-hint`}
+          />
+          Private
+        </label>
+        <p id={`${id}-private-hint`} className="muted text-xs">
+          {kind === "folder" ? "Applies to the first note only, not the folder. " : ""}
+          Never committed to git and never read by the Steward.
+        </p>
         {error && (
           <p id={`${id}-error`} className="overlay-error" role="alert">
             {error}

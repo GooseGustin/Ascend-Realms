@@ -7,6 +7,7 @@ import { remapWidgetSources } from "./widgets.js";
 import { assertPlainName, resolveVaultEntry } from "./vault-path.js";
 import { type PathMove, rewriteMovedLinks } from "./links.js";
 import { withFileLocks } from "./write-lock.js";
+import { remapPrivate } from "./private-notes.js";
 
 /**
  * Moving and copying notes and folders.
@@ -117,6 +118,8 @@ export async function moveEntry(
   // A save to the note mid-move would recreate it at the old path.
   await withFileLocks([sourcePath, targetPath], () => rename(sourcePath, targetPath));
   const rewritten = await rewriteOrMoveBack(vault, from, sourcePath, targetPath);
+  // After the rewrite, so a move that was undone leaves the list as it was.
+  await remapPrivate(vault, from, toRelative(vault, targetPath));
   return { from, to: toRelative(vault, targetPath), rewritten };
 }
 
@@ -207,6 +210,7 @@ export async function renameEntry(
     rename(resolvedSource.absolute, target.absolute),
   );
   const rewritten = await rewriteOrMoveBack(vault, from, resolvedSource.absolute, target.absolute);
+  await remapPrivate(vault, from, target.relative);
   return { from, to: target.relative, rewritten };
 }
 
