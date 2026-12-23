@@ -20,6 +20,7 @@ import {
   type QuickPlan,
 } from "./panel-model.js";
 import { initFilesUi } from "./panel-editor.js";
+import { RESCUE_ID_PREFIX } from "./panel-files.js";
 import { applyPanelTheme, type PanelRealm } from "./panel-theme.js";
 import { othersLine, taskText, todayButtonLabel } from "./panel-today.js";
 import {
@@ -321,6 +322,12 @@ function tick(): void {
 
 function handle(message: PanelMessage): void {
   if (message.type === "files-result" || message.type === "files-changed") {
+    files.handle(message);
+    return;
+  }
+  // A rescue copy of unsaved note text (#141) answers like a Quick-capture, but
+  // it must not touch the Quick-capture field or its status line.
+  if (message.type === "result" && message.id.startsWith(RESCUE_ID_PREFIX)) {
     files.handle(message);
     return;
   }
