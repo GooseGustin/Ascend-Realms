@@ -42,6 +42,7 @@ import {
   runDungeonCommand,
 } from "./dungeon.js";
 import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
+import { type CommitSchedule, runGitSettings } from "./commit-schedule.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
 import { BLOCKING_COMMANDS, isBlockingCommand, runBlockingCommand } from "./blocking.js";
 import {
@@ -95,6 +96,8 @@ export const COMMANDS = [
   NOTICE_ACK,
   APP_PRESENCE,
   "protection.gap.list",
+  "git.settings.get",
+  "git.settings.set",
   ...DUNGEON_COMMANDS,
   ...PRESET_COMMANDS,
   ...BLOCKING_COMMANDS,
@@ -106,6 +109,8 @@ export const EVENTS = {
   indexChanged: "index.changed",
   /** The git state the status bar shows moved, e.g. clean to dirty or conflict. */
   gitStateChanged: "git.state.changed",
+  /** The auto-commit frequency changed; the payload is `{ commitFrequency }`. */
+  gitSettingsChanged: "git.settings.changed",
   /** The local date moved past midnight, so today's Daily Note is a new file. */
   dailyRollover: "daily.rollover",
   /** A browser's extension connected or went away; the payload is the full list. */
@@ -222,6 +227,8 @@ export interface ProtocolContext extends OperationContext {
    * unrelated test needs none; the Service always passes one.
    */
   protectionGaps?: ProtectionGapContext | undefined;
+  /** The auto-commit schedule behind the `git.settings.*` commands; the Service always passes one. */
+  commitSchedule?: CommitSchedule | undefined;
   now?: (() => number) | undefined;
 }
 
@@ -366,6 +373,12 @@ async function runCommand(
       return appPresence(context, payload, connection);
     case "protection.gap.list":
       return { gaps: listProtectionGaps(context.database, optionalNumber(payload, "limit")) };
+    case "git.settings.get":
+    case "git.settings.set": {
+      const schedule = context.commitSchedule;
+      if (!schedule) throw new OperationError("not_found", "Git settings are not available");
+      return runGitSettings(schedule, type === "git.settings.set" ? payload : undefined);
+    }
     default:
       if (isDungeonCommand(type)) return runDungeonCommand(dungeonContext(context), type, payload);
       if (isPresetCommand(type)) return runPresetCommand(context, type, payload);

@@ -169,6 +169,24 @@ export interface GitStatus {
   consent: "unasked" | "granted" | "declined";
 }
 
+/**
+ * How often the Service saves the vault to git on its own. Machine-local, so
+ * it is never in the vault. `on-save` commits a few seconds after the last
+ * write; `on-quit` and `manual` never commit on a timer.
+ */
+export const COMMIT_FREQUENCIES = ["on-save", "5m", "15m", "60m", "on-quit", "manual"] as const;
+
+/** One of {@link COMMIT_FREQUENCIES}. */
+export type CommitFrequency = (typeof COMMIT_FREQUENCIES)[number];
+
+/** The frequency a machine uses until its user picks another. */
+export const DEFAULT_COMMIT_FREQUENCY: CommitFrequency = "15m";
+
+/** Narrows an unknown value to a {@link CommitFrequency}. */
+export function isCommitFrequency(value: unknown): value is CommitFrequency {
+  return typeof value === "string" && (COMMIT_FREQUENCIES as readonly string[]).includes(value);
+}
+
 export interface ProtocolEnvelope<P = unknown> {
   v: 1;
   id: string;

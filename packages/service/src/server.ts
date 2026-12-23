@@ -19,6 +19,7 @@ import { rebuildIndex, scanVault } from "./indexer.js";
 import { sweepReviewed } from "./inbox.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
 import * as git from "./git.js";
+import { type CommitSchedule, createCommitSchedule } from "./commit-schedule.js";
 import { createReminderSchedule, recomputeReminders, stopReminders } from "./reminders.js";
 import { connectionClosed, createNoticeDispatcher, raiseNotice, stopNotices } from "./notices.js";
 import * as trash from "./trash.js";
@@ -75,7 +76,10 @@ export interface RunningService {
 export interface StartServiceOptions {
   configDir?: string;
   environment?: Environment;
+  /** Test override: the period of the 15-minute auto-commit choice, in milliseconds. */
   autoCommitInterval?: number;
+  /** Test override: how long "on every save" waits after the last write, in milliseconds. */
+  autoCommitDebounce?: number;
   vault?: string;
   bootstrap?: boolean;
 }
@@ -231,9 +235,13 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
       );
     }
   };
+  // Assigned below, once the timers exist; a write that lands before then has
+  // nothing to debounce.
+  let commitSchedule: CommitSchedule | undefined;
   // Mutations from either transport report the files they wrote here.
   const onChange = (paths: string[]): void => {
     publishEvent(events, EVENTS.indexChanged, { paths, changed: paths.length, removed: 0 });
+    commitSchedule?.noteChange();
     rescheduleReminders();
   };
   // A Reminder whose time passed while the Service was down fires now, late.
@@ -332,7 +340,6 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
       });
   }, 30_000);
 
-  const AUTO_COMMIT_INTERVAL_MS = options.autoCommitInterval ?? 15 * 60 * 1000;
   // The git layer's phase is the guard against overlapping saves: a save that
   // finds it committing, syncing or halted does nothing.
   const autoCommit = async (quit = false) => {
@@ -342,9 +349,21 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
       void logger.log("warn", `Auto-commit failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  const commitTimer = setInterval(() => {
-    void autoCommit();
-  }, AUTO_COMMIT_INTERVAL_MS);
+  // The frequency is a machine-local setting (SQLite meta), and changing it
+  // rearms the timer in place. `autoCommitInterval` stands for the 15-minute
+  // choice in tests; the 5- and 60-minute choices keep their ratio to it.
+  const testInterval = options.autoCommitInterval;
+  commitSchedule = createCommitSchedule({
+    frequency: git.getCommitFrequency(database.database),
+    save: () => autoCommit(),
+    persist: (frequency) => git.setCommitFrequency(database.database, frequency),
+    onChanged: (commitFrequency) => publishEvent(events, EVENTS.gitSettingsChanged, { commitFrequency }),
+    ...(testInterval === undefined
+      ? {}
+      : { periodMs: (frequency: "5m" | "15m" | "60m") => testInterval * { "5m": 1 / 3, "15m": 1, "60m": 4 }[frequency] }),
+    debounceMs: options.autoCommitDebounce,
+  });
+  const schedule = commitSchedule;
 
   // Trash purge: run at startup and every 6 hours
   const TRASH_PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -371,7 +390,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     if (stopped) return;
     stopped = true;
     clearInterval(poll);
-    clearInterval(commitTimer);
+    schedule.stop();
     clearInterval(purgeTimer);
     stopReminders(reminders);
     stopNotices(notices);
@@ -393,7 +412,8 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
 
     // Commit on quit. Commit only: every git call has a timeout, and a pull
     // and push on top would hold shutdown hostage to the network.
-    await autoCommit(true);
+    // "Manual" means the user decides when to commit, quit included.
+    if (schedule.frequency() !== "manual") await autoCommit(true);
     // A commit can move the git state; nobody is left to tell, so no event.
 
     // Open sockets keep a graceful stop waiting for ever, so they are closed
@@ -442,6 +462,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     getPort: () => server?.port ?? 0,
     stop,
     git: gitContext,
+    commitSchedule: schedule,
   };
   const statusInputs = () => ({ port: server?.port ?? 0, environment, startedAt, git: gitContext.status });
   const protocolContext: ProtocolContext = {
@@ -456,6 +477,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     extensions,
     notices,
     protectionGaps,
+    commitSchedule: schedule,
   };
 
   try {
