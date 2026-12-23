@@ -15,7 +15,7 @@ import { challengeFor, requestPass } from "./passes.js";
 import { CAPTURE_MENU, captureFromClick } from "./capture.js";
 import { createOutbox, parseQueue } from "./outbox.js";
 import { createPanelBridge, type PanelPort } from "./panel-bridge.js";
-import { PANEL_PAGE, PANEL_PORT, panelOptionsFor } from "./panel-model.js";
+import { openAppPlan, PANEL_PAGE, PANEL_PORT, panelOptionsFor, queueLabel } from "./panel-model.js";
 import { BLOCKED_MESSAGE, BLOCKED_PAGE, CHALLENGE_MESSAGE, CHALLENGE_PAGE, PASS_MESSAGE } from "./rules.js";
 
 /**
@@ -175,7 +175,23 @@ const outbox = createOutbox({
 // tab that is the app, which is the loopback tab on this port.
 let servicePort: number | undefined;
 
-const panelBridge = createPanelBridge({ request: (type, payload) => requestService(type, payload) });
+const panelBridge = createPanelBridge({
+  request: (type, payload) => requestService(type, payload),
+  // The panel's Quick-capture shares the right-click path: same outbox, same
+  // command, same entry format. Silent because the panel prints its own result.
+  capture: (text) => outbox.capture({ kind: "text", text }, { silent: true }),
+  loadQueue: async () => (await outbox.pending()).map((item) => ({ id: item.id, label: queueLabel(item.capture) })),
+  openApp: async () => {
+    if (servicePort === undefined) throw new Error("not_connected");
+    const plan = openAppPlan(await chrome.tabs.query({}), servicePort);
+    if (plan.kind === "open") {
+      await chrome.tabs.create({ url: plan.url, active: true });
+      return;
+    }
+    const tab = await chrome.tabs.update(plan.tabId, { active: true });
+    if (tab.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
+  },
+});
 
 const connection = createConnection({
   discover: () => chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { type: NATIVE_DISCOVER }),
@@ -199,7 +215,10 @@ const connection = createConnection({
   onOpen: () => {
     void enforcer.connected();
     // Whatever was captured while the Service was away goes now.
-    void outbox.flush().catch(() => undefined);
+    void outbox
+      .flush()
+      .catch(() => undefined)
+      .then(() => panelBridge.queueChanged());
     panelBridge.setOnline(true);
   },
   onClose: () => panelBridge.setOnline(false),

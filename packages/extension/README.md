@@ -124,7 +124,7 @@ to Ascend Inbox**, shown over a selection, a link and an image.
    answered by the Service from memory and saves once.
 4. Notifications say "Saved to Inbox" or "Ascend is not running, queued".
 
-The side panel does not list the `outbox` key yet; issue #19 adds that.
+The side panel lists the queued captures (issue #19, "Side panel" below).
 
 ## Side panel
 
@@ -151,8 +151,24 @@ is `panel.html` plus `src/panel.ts`, plain DOM.
    a click in the page can open the panel is the open spike #8; `background.ts` marks where that
    would go.
 
-Room is left in `panel.html` (`#slots`) for the quick-start, today's Tasks and Quick-capture of
-issue #19. The logic is under `bun test`; the Chrome wiring is checked in the dogfood checklist (#24).
+Issue #19 fills `#slots`. The panel never names a Service command or builds a payload: it sends a
+request kind and `src/panel-bridge.ts` maps it, so the panel cannot send anything else.
+
+- **Quick-start.** With no run going the panel shows one button, `Start <Realm> · <Preset> · <n> min`,
+  and the effective allowlist in one line (ADR-0018). The Service remembers the last start's Realm,
+  Preset and duration in `meta` (`dungeon.last_start`) and answers `dungeon.quick`; the button runs
+  `dungeon.quick.start`. "Open Ascend to change" focuses the loopback tab on the Service's port, or
+  opens `http://127.0.0.1:<port>`. A Realm or Preset that has since gone hides the button.
+- **Today's Tasks.** `daily.tasks` lists the open lines of today's Daily Note. A tick runs
+  `task.complete` (the completion cascade), only for a `Core/Daily/YYYY-MM-DD.md` path.
+- **Quick-capture.** The text goes through the same outbox and `capture.add` as the right-click
+  menu, as `{ kind: "text" }`, so the Inbox entry has one format. With the Service away it joins the
+  outbox (50 at most) and the panel lists what is queued. The panel shows its own result line, so the
+  outbox raises no notification for it.
+
+The panel's request allowlist, in the worker: `pause`, `resume`, `end` (timer); `quick-start`,
+`tick`, `capture`, `open-app`. The logic is under `bun test`; the Chrome wiring is checked in the
+dogfood checklist (#24).
 
 ## Notices
 

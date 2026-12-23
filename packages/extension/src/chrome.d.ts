@@ -54,9 +54,12 @@ declare namespace chrome {
       /** Present for every tab, since the extension holds `<all_urls>` host access. */
       url?: string;
       title?: string;
+      windowId?: number;
     }
     function query(queryInfo: Record<string, never>): Promise<Tab[]>;
     function reload(tabId: number): Promise<void>;
+    function create(properties: { url: string; active?: boolean }): Promise<Tab>;
+    function update(tabId: number, properties: { active?: boolean }): Promise<Tab>;
     const onUpdated: {
       addListener(callback: (tabId: number, changeInfo: { url?: string }, tab: Tab) => void): void;
     };
@@ -116,6 +119,7 @@ declare namespace chrome {
   namespace windows {
     const WINDOW_ID_NONE: number;
     function getLastFocused(): Promise<{ focused: boolean }>;
+    function update(windowId: number, info: { focused?: boolean }): Promise<unknown>;
     const onFocusChanged: { addListener(callback: (windowId: number) => void): void };
   }
   namespace declarativeNetRequest {

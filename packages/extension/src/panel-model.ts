@@ -69,8 +69,9 @@ export type PanelMessage =
       /** Always `undefined` while offline: a stale run must not look live. */
       state: PanelState | undefined;
     }
-  | { type: "result"; id: string; ok: true }
-  | { type: "result"; id: string; ok: false; error: string };
+  | { type: "result"; id: string; ok: true; outcome?: string }
+  | { type: "result"; id: string; ok: false; error: string; outcome?: string }
+  | PanelExtras;
 
 /** Panel to worker. */
 export interface PanelRequest {
@@ -259,4 +260,192 @@ export function panelOptionsFor(
 ): TabPanelOptions | undefined {
   if (tab.id === undefined) return undefined;
   return { tabId: tab.id, enabled: !isAppTab(tab.url, servicePort), path: PANEL_PAGE };
+}
+
+// ------------------------------------------------- quick-start, Tasks, capture
+//
+// Issue #19. The panel gains three things beside the timer. The worker, not
+// the panel, picks the Service command and builds its payload, so a panel
+// script cannot send anything else. The commands are named here once.
+
+/** The Service command that starts the last Dungeon again. The panel sends no settings with it. */
+export const QUICK_START_COMMAND = "dungeon.quick.start";
+
+/** The Service command that ticks (or unticks) a Task through the completion cascade. */
+export const TICK_COMMAND = "task.complete";
+
+/** The two read-only Service commands that feed the panel. */
+export const PANEL_QUERIES = { quick: "dungeon.quick", today: "daily.tasks" } as const;
+
+/** What "start my last Dungeon" would do, as the panel shows it before starting. */
+export interface QuickPlan {
+  realm: string;
+  preset: string | undefined;
+  minutes: number;
+  /** The effective allowlist the run would fix at start (ADR-0018). */
+  allowlist: string[];
+}
+
+/** One open line of today's Daily Note. */
+export interface PanelTask {
+  path: string;
+  /** 1-based, as the Service indexes it. */
+  line: number;
+  text: string;
+  /** Nesting depth, so subtasks read as children. */
+  indent: number;
+}
+
+/** A capture waiting in the outbox, as one line of text. */
+export interface QueuedItem {
+  id: string;
+  label: string;
+}
+
+/** Worker to panel, after a read: the data beside the timer. */
+export interface PanelExtras {
+  type: "extras";
+  /** `undefined` while offline or when there is no earlier Dungeon to start. */
+  quick: QuickPlan | undefined;
+  /** `undefined` while offline, so a stale list is never shown as today's. */
+  today: PanelTask[] | undefined;
+  /** What the outbox holds. Known offline too: it lives in the browser. */
+  queue: QueuedItem[];
+}
+
+/** Every request the panel may send besides the three timer commands. */
+export type PanelExtraRequest =
+  | { type: "quick-start"; id: string }
+  | { type: "open-app"; id: string }
+  | { type: "capture"; id: string; text: string }
+  | { type: "tick"; id: string; path: string; line: number; done: boolean };
+
+/** The longest Quick-capture the panel accepts, in characters. */
+export const CAPTURE_MAX = 2_000;
+
+/**
+ * The Daily Note a tick may touch: `Core/Daily/YYYY-MM-DD.md` and nothing
+ * else. The panel lists only that note, so any other path was not offered by
+ * the panel and is dropped rather than forwarded.
+ */
+export const DAILY_PATH = /^Core\/Daily\/\d{4}-\d{2}-\d{2}\.md$/;
+
+/** The text of a Quick-capture, trimmed; `undefined` when empty, too long or not text. */
+export function captureText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  return text.length === 0 || text.length > CAPTURE_MAX ? undefined : text;
+}
+
+/** Narrows a raw port message to one of the extra requests; anything else is dropped. */
+export function parseExtraRequest(value: unknown): PanelExtraRequest | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const raw = value as Record<string, unknown>;
+  const { type, id } = raw;
+  if (typeof id !== "string" || id.length === 0) return undefined;
+  if (type === "quick-start" || type === "open-app") return { type, id };
+  if (type === "capture") {
+    const text = captureText(raw.text);
+    return text === undefined ? undefined : { type, id, text };
+  }
+  if (type === "tick") {
+    const { path, line, done } = raw;
+    if (typeof path !== "string" || !DAILY_PATH.test(path)) return undefined;
+    if (typeof line !== "number" || !Number.isInteger(line) || line < 1) return undefined;
+    if (typeof done !== "boolean") return undefined;
+    return { type, id, path, line, done };
+  }
+  return undefined;
+}
+
+/** Narrows the answer to `dungeon.quick`. `{ plan: null }` means no earlier Dungeon. */
+export function parseQuickPlan(value: unknown): QuickPlan | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const plan = (value as { plan?: unknown }).plan;
+  if (typeof plan !== "object" || plan === null) return undefined;
+  const raw = plan as Record<string, unknown>;
+  const minutes = finite(raw.minutes);
+  if (typeof raw.realm !== "string" || minutes === undefined || !Array.isArray(raw.allowlist)) return undefined;
+  return {
+    realm: raw.realm,
+    preset: optionalString(raw.preset),
+    minutes,
+    allowlist: raw.allowlist.filter((host): host is string => typeof host === "string"),
+  };
+}
+
+/** Narrows the answer to `daily.tasks` to the lines the panel can tick. */
+export function parseTodayTasks(value: unknown): PanelTask[] | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const tasks = (value as { tasks?: unknown }).tasks;
+  if (!Array.isArray(tasks)) return undefined;
+  const found: PanelTask[] = [];
+  for (const item of tasks) {
+    if (typeof item !== "object" || item === null) continue;
+    const { path, line, text, indent } = item as Record<string, unknown>;
+    if (typeof path !== "string" || !DAILY_PATH.test(path)) continue;
+    if (typeof line !== "number" || !Number.isInteger(line) || typeof text !== "string") continue;
+    found.push({ path, line, text, indent: typeof indent === "number" && indent > 0 ? Math.floor(indent) : 0 });
+  }
+  return found;
+}
+
+/** The scope and length of the Dungeon the button starts, such as `Coding · Deep · 25 min`. */
+export function quickLabel(plan: QuickPlan): string {
+  const scope = plan.preset ? `${plan.realm} · ${plan.preset}` : plan.realm;
+  return `${scope} · ${plan.minutes} min`;
+}
+
+/** How many allowed sites the one-line summary names before it says "and N more". */
+const ALLOWLIST_SHOWN = 6;
+
+/**
+ * The effective allowlist in one line (ADR-0018). Without a Preset nothing is
+ * blocked by the run, which the line says instead of showing an empty list
+ * that reads like a lockdown.
+ */
+export function allowlistLine(plan: Pick<QuickPlan, "preset" | "allowlist">): string {
+  if (!plan.preset) return "No Preset: this run blocks nothing beyond the Always-Blocked List.";
+  if (plan.allowlist.length === 0) return "Allowed sites: none.";
+  const shown = plan.allowlist.slice(0, ALLOWLIST_SHOWN).join(", ");
+  const more = plan.allowlist.length - ALLOWLIST_SHOWN;
+  return more > 0 ? `Allowed sites: ${shown} and ${more} more.` : `Allowed sites: ${shown}.`;
+}
+
+/** A queued capture as one line: its text, its link text or its address. */
+export function queueLabel(capture: {
+  kind: string;
+  text?: string | undefined;
+  url?: string | undefined;
+  label?: string | undefined;
+}): string {
+  const text = capture.kind === "text" ? capture.text : capture.label || capture.url;
+  return (text ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+/** Focus an open app tab, or open one. */
+export type OpenAppPlan = { kind: "focus"; tabId: number } | { kind: "open"; url: string };
+
+/** Whether to focus the app's tab or open it; the URL is the Service's own loopback port. */
+export function openAppPlan(
+  tabs: ReadonlyArray<{ id?: number | undefined; url?: string | undefined }>,
+  servicePort: number,
+): OpenAppPlan {
+  const existing = tabs.find((tab) => tab.id !== undefined && isAppTab(tab.url, servicePort));
+  if (existing?.id !== undefined) return { kind: "focus", tabId: existing.id };
+  return { kind: "open", url: `http://127.0.0.1:${servicePort}` };
+}
+
+/** What a Quick-capture's outcome says to the user. */
+export function captureOutcomeText(outcome: string): string {
+  switch (outcome) {
+    case "saved":
+      return "Saved to Inbox.";
+    case "queued":
+      return "Ascend is not running. Queued until it is.";
+    case "full":
+      return "Ascend is not running and 50 captures are already queued.";
+    default:
+      return "Ascend did not accept that capture.";
+  }
 }

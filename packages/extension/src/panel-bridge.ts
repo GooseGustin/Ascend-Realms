@@ -1,18 +1,28 @@
 import {
   DUNGEON_STATE_EVENT,
   PANEL_COMMANDS,
+  PANEL_QUERIES,
+  parseExtraRequest,
   parsePanelRequest,
   parsePanelState,
+  parseQuickPlan,
+  parseTodayTasks,
+  QUICK_START_COMMAND,
+  TICK_COMMAND,
   type PanelMessage,
   type PanelState,
+  type QueuedItem,
 } from "./panel-model.js";
 
 /**
- * The worker's end of the side panel (issue #18). The panel is a page with no
- * socket of its own; this keeps the last Dungeon state the Service reported,
- * pushes it to every open panel, and runs the three commands the panel may
- * send. Chrome's ports reach it only through `PanelPort`, so it runs under
- * `bun test`.
+ * The worker's end of the side panel (issues #18 and #19). The panel is a page
+ * with no socket of its own; this keeps the last Dungeon state the Service
+ * reported, pushes it to every open panel, and runs the few commands the panel
+ * may send: pause, resume and end; start the last Dungeon; tick a Task of
+ * today's Daily Note; Quick-capture; and open the app tab. Everything else a
+ * panel says is dropped here, and the panel never names a Service command or
+ * builds a payload: this module does both. Chrome's ports reach it only
+ * through `PanelPort`, so it runs under `bun test`.
  *
  * Nothing here times anything. The state is whatever the Service last said,
  * and a closed socket hides it, so the panel never shows a run the worker can
@@ -24,10 +34,20 @@ export interface PanelPort {
   postMessage(message: PanelMessage): void;
 }
 
-/** What the bridge needs from the connection. */
+/** What the bridge needs from the connection and the browser. */
 export interface PanelBridgeDeps {
   /** Sends a command to the Service and resolves with its response payload. */
   request(type: string, payload: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Quick-capture one line of text through the outbox: the same path as the
+   * right-click menu. Resolves with the outbox's outcome (`saved`, `queued`,
+   * `full` or `refused`).
+   */
+  capture(text: string): Promise<string>;
+  /** The captures waiting in the outbox, oldest first. */
+  loadQueue(): Promise<QueuedItem[]>;
+  /** Focuses the app's tab, or opens it. Rejects with `not_connected` when the port is unknown. */
+  openApp(): Promise<void>;
 }
 
 /** The handle `background.ts` holds. */
@@ -40,15 +60,22 @@ export interface PanelBridge {
   receive(port: PanelPort, raw: unknown): void;
   /** The socket to the Service opened or closed. Opening asks for the state. */
   setOnline(online: boolean): void;
-  /** Any Service event; `dungeon.state` updates the panels, the rest is ignored. */
+  /** Any Service event; `dungeon.state` and `index.changed` refresh the panels, the rest is ignored. */
   receiveEvent(type: string, payload: unknown): void;
+  /** The outbox changed (a flush ran): panels are sent the queue again. */
+  queueChanged(): void;
 }
+
+/** The event the Service pushes when notes changed on disk or through a command. */
+const INDEX_CHANGED_EVENT = "index.changed";
 
 /** Creates the bridge. It starts offline, with no panel attached. */
 export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
   const ports = new Set<PanelPort>();
   let online = false;
   let state: PanelState | undefined;
+  // Only the newest refresh may post, so a slow answer never overwrites a newer one.
+  let generation = 0;
 
   const snapshot = (): PanelMessage => ({ type: "snapshot", online, state: online ? state : undefined });
 
@@ -63,8 +90,74 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
     broadcast();
   };
 
+  /** Reads what sits beside the timer and pushes it. Offline, only the outbox is known. */
+  const refreshExtras = (): void => {
+    if (ports.size === 0) return;
+    const mine = ++generation;
+    const queue = deps.loadQueue().catch((): QueuedItem[] => []);
+    const quick = online
+      ? deps.request(PANEL_QUERIES.quick, {}).then(parseQuickPlan, () => undefined)
+      : Promise.resolve(undefined);
+    const today = online
+      ? deps.request(PANEL_QUERIES.today, {}).then(parseTodayTasks, () => undefined)
+      : Promise.resolve(undefined);
+    void Promise.all([queue, quick, today]).then(([queued, plan, tasks]) => {
+      if (mine !== generation) return;
+      for (const port of ports) port.postMessage({ type: "extras", quick: plan, today: tasks, queue: queued });
+    });
+  };
+
   const refresh = (): void => {
     deps.request("dungeon.state", {}).then(accept, () => undefined);
+    refreshExtras();
+  };
+
+  const reply = (port: PanelPort, id: string, work: Promise<unknown>, after?: () => void): void => {
+    work.then(
+      (response) => {
+        accept(response);
+        port.postMessage({ type: "result", id, ok: true });
+        after?.();
+      },
+      (caught: unknown) => {
+        port.postMessage({ type: "result", id, ok: false, error: caught instanceof Error ? caught.message : "error" });
+      },
+    );
+  };
+
+  const receiveExtra = (port: PanelPort, raw: unknown): void => {
+    const request = parseExtraRequest(raw);
+    if (!request) return;
+    switch (request.type) {
+      case "quick-start":
+        reply(port, request.id, deps.request(QUICK_START_COMMAND, {}), refreshExtras);
+        return;
+      case "tick":
+        reply(
+          port,
+          request.id,
+          deps.request(TICK_COMMAND, { path: request.path, line: request.line, done: request.done }),
+          refreshExtras,
+        );
+        return;
+      case "open-app":
+        reply(port, request.id, deps.openApp());
+        return;
+      case "capture":
+        deps.capture(request.text).then(
+          (outcome) => {
+            const saved = outcome === "saved" || outcome === "queued";
+            port.postMessage(
+              saved
+                ? { type: "result", id: request.id, ok: true, outcome }
+                : { type: "result", id: request.id, ok: false, error: outcome, outcome },
+            );
+            refreshExtras();
+          },
+          () => port.postMessage({ type: "result", id: request.id, ok: false, error: "error", outcome: "refused" }),
+        );
+        return;
+    }
   };
 
   return {
@@ -74,37 +167,35 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
       // A worker that was suspended may be behind the Service, so a panel
       // that opens asks again rather than trusting what was kept.
       if (online) refresh();
+      else refreshExtras();
     },
     detach(port) {
       ports.delete(port);
     },
     receive(port, raw) {
       const request = parsePanelRequest(raw);
-      if (!request) return;
+      if (!request) {
+        receiveExtra(port, raw);
+        return;
+      }
       const payload = request.action === "end" && request.phrase !== undefined ? { phrase: request.phrase } : {};
-      deps.request(PANEL_COMMANDS[request.action], payload).then(
-        (response) => {
-          accept(response);
-          port.postMessage({ type: "result", id: request.id, ok: true });
-        },
-        (caught: unknown) => {
-          port.postMessage({
-            type: "result",
-            id: request.id,
-            ok: false,
-            error: caught instanceof Error ? caught.message : "error",
-          });
-        },
-      );
+      reply(port, request.id, deps.request(PANEL_COMMANDS[request.action], payload));
     },
     setOnline(next) {
       if (online === next) return;
       online = next;
       broadcast();
       if (online) refresh();
+      else refreshExtras();
     },
     receiveEvent(type, payload) {
-      if (type === DUNGEON_STATE_EVENT) accept(payload);
+      if (type === DUNGEON_STATE_EVENT) {
+        accept(payload);
+        refreshExtras();
+      } else if (type === INDEX_CHANGED_EVENT) {
+        refreshExtras();
+      }
     },
+    queueChanged: refreshExtras,
   };
 }
