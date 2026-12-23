@@ -174,7 +174,7 @@ Issues #127 to #132 turn the panel into a notes companion for one Realm (ADR-003
 - **Realm and colours.** `panel.context` returns the Realm in front in the app and its `--wash`, `--accent`
   and font. The panel re-tints live and shows a neutral palette when offline.
 - **Files.** The panel-only commands `panel.note.list`, `panel.note.search`, `panel.note.read`,
-  `panel.note.save` and `panel.note.create` are answered only on the extension's socket, and the Service
+  `panel.note.save` and `panel.note.create`, plus `panel.folder.list` (the Realm's folder tree for "+ New note"), are answered only on the extension's socket, and the Service
   keeps every path inside the Realm and refuses Private notes. The editor is a plain `<textarea>`,
   autosaved with `baseVersion`.
 - **Conflicts and offline.** A refused save shows a Reload / Keep mine banner; an untouched panel

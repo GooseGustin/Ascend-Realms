@@ -46,7 +46,7 @@ import {
 } from "./dungeon.js";
 import { panelContext } from "./panel-context.js";
 import { addPanelTask, panelToday } from "./panel-today.js";
-import { createPanelNote, listPanelNotes, readPanelNote, savePanelNote, searchPanelNotes } from "./panel-notes.js";
+import { createPanelNote, listPanelFolders, listPanelNotes, readPanelNote, savePanelNote, searchPanelNotes } from "./panel-notes.js";
 import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
 import { type CommitSchedule, runGitSettings } from "./commit-schedule.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
@@ -101,6 +101,7 @@ export const COMMANDS = [
   "panel.note.read",
   "panel.note.save",
   "panel.note.create",
+  "panel.folder.list",
   "realm.list",
   "realm.create",
   "project.create",
@@ -382,11 +383,13 @@ async function runCommand(
     case "panel.note.search":
     case "panel.note.read":
     case "panel.note.save":
-    case "panel.note.create": {
+    case "panel.note.create":
+    case "panel.folder.list": {
       if (connection?.client !== "extension") {
         throw new OperationError(ErrorCodes.forbidden, "Only the side panel uses the panel note commands");
       }
       // A `realm` in the payload is deliberately never read: the Service uses the app's.
+      if (type === "panel.folder.list") return listPanelFolders(context);
       if (type === "panel.note.list") return listPanelNotes(context);
       if (type === "panel.note.search") return searchPanelNotes(context, requireString(payload, "query"));
       if (type === "panel.note.read") return readPanelNote(context, payload.path);

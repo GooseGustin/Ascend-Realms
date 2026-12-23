@@ -334,3 +334,59 @@ describe("panel.note.create", () => {
     expect(await Bun.file(path.join(vault, "Coding", "New.md")).exists()).toBe(false);
   });
 });
+
+describe("panel.folder.list", () => {
+  test("lists the Realm's folders, empty ones too, and not the Realm itself", async () => {
+    await mkdir(path.join(vault, "Coding", "empty", "inner"), { recursive: true });
+    const { realm, folders } = await ok<{ realm: string; folders: string[] }>("panel.folder.list");
+    expect(realm).toBe("Coding");
+    expect(folders).toEqual(["Coding/deep", "Coding/empty", "Coding/empty/inner"]);
+  });
+
+  test("never lists dot folders or anything under them", async () => {
+    await mkdir(path.join(vault, "Coding", ".hidden", "sub"), { recursive: true });
+    await mkdir(path.join(vault, "Coding", "deep", ".git"), { recursive: true });
+    const { folders } = await ok<{ folders: string[] }>("panel.folder.list");
+    expect(folders.some((folder) => folder.includes("/."))).toBe(false);
+    expect(folders.some((folder) => folder.includes("hidden"))).toBe(false);
+  });
+
+  test("never lists a Private folder or what is under it", async () => {
+    await mkdir(path.join(vault, "Coding", "vault-private", "child"), { recursive: true });
+    const { folders } = await ok<{ folders: string[] }>("panel.folder.list");
+    expect(folders.some((folder) => folder.includes("vault-private"))).toBe(false);
+  });
+
+  test("never lists another Realm's folders, a lookalike, or a link that leads out of the Realm", async () => {
+    await mkdir(path.join(vault, "Writing", "drafts"), { recursive: true });
+    await mkdir(path.join(vault, "CodingX", "lookalike"), { recursive: true });
+    try {
+      await symlink(path.join(vault, "Writing"), path.join(vault, "Coding", "link"), "junction");
+    } catch {
+      // no permission to make links here
+    }
+    const { folders } = await ok<{ folders: string[] }>("panel.folder.list");
+    expect(folders.every((folder) => folder.startsWith("Coding/"))).toBe(true);
+    expect(folders.some((folder) => folder.includes("link") || folder.includes("drafts"))).toBe(false);
+  });
+
+  test("a Realm named in the payload is ignored", async () => {
+    await mkdir(path.join(vault, "Writing", "drafts"), { recursive: true });
+    const { realm, folders } = await ok<{ realm: string; folders: string[] }>("panel.folder.list", {
+      realm: "Writing",
+      path: "Writing",
+    });
+    expect(realm).toBe("Coding");
+    expect(folders).not.toContain("Writing/drafts");
+  });
+
+  test("answers no_realm while no Realm is in front", async () => {
+    writeViewState(database, { realm: null });
+    expect(await code("panel.folder.list")).toBe("no_realm");
+  });
+
+  test("only the extension's socket may ask", async () => {
+    const reply = await send("panel.folder.list", {}, APP);
+    expect((reply.payload as { code: string }).code).toBe("forbidden");
+  });
+});

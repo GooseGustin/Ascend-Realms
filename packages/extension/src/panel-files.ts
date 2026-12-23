@@ -18,6 +18,7 @@ export const FILES_COMMANDS = {
   read: "panel.note.read",
   save: "panel.note.save",
   create: "panel.note.create",
+  folders: "panel.folder.list",
 } as const;
 
 /** Longest note the panel will send in one save, in characters. */
@@ -32,7 +33,8 @@ export type FilesRequest =
   | { type: "files"; id: string; op: "search"; query: string }
   | { type: "files"; id: string; op: "read"; path: string }
   | { type: "files"; id: string; op: "save"; path: string; content: string; baseVersion: string }
-  | { type: "files"; id: string; op: "create"; path: string };
+  | { type: "files"; id: string; op: "create"; path: string }
+  | { type: "files"; id: string; op: "folders" };
 
 /** One note in the picker, as the Service listed it. */
 export interface FileEntry {
@@ -53,6 +55,7 @@ export interface OpenNote {
 export type FilesMessage =
   | { type: "files-result"; id: string; ok: true; op: "list" | "search"; notes: FileEntry[] }
   | { type: "files-result"; id: string; ok: true; op: "read" | "save" | "create"; note: OpenNote }
+  | { type: "files-result"; id: string; ok: true; op: "folders"; folders: string[] }
   | { type: "files-result"; id: string; ok: false; op: FilesRequest["op"]; error: string; code: string };
 
 function text(value: unknown, max: number): string | undefined {
@@ -89,6 +92,8 @@ export function parseFilesRequest(value: unknown): FilesRequest | undefined {
       const path = text(raw.path, TEXT_MAX);
       return path === undefined ? undefined : { type: "files", id, op: "create", path };
     }
+    case "folders":
+      return { type: "files", id, op: "folders" };
     default:
       return undefined;
   }
@@ -98,6 +103,7 @@ export function parseFilesRequest(value: unknown): FilesRequest | undefined {
 export function filesPayload(request: FilesRequest): Record<string, unknown> {
   switch (request.op) {
     case "list":
+    case "folders":
       return {};
     case "search":
       return { query: request.query };
@@ -142,6 +148,12 @@ export async function runFiles(
   const failed = (error: string, code: string): FilesMessage => ({ type: "files-result", id, ok: false, op, error, code });
   try {
     const answer = await request(FILES_COMMANDS[op], filesPayload(files));
+    if (op === "folders") {
+      const list = (answer as { folders?: unknown } | null)?.folders;
+      return Array.isArray(list)
+        ? { type: "files-result", id, ok: true, op, folders: list.filter((item): item is string => typeof item === "string") }
+        : failed("Unexpected answer", "bad_answer");
+    }
     if (op === "list" || op === "search") {
       const notes = entries(answer);
       return notes ? { type: "files-result", id, ok: true, op, notes } : failed("Unexpected answer", "bad_answer");
@@ -195,20 +207,19 @@ export function newNotePath(realm: string | null, folder: string, name: string):
 }
 
 /**
- * The folders of a Realm worth offering for a new note, as Realm-relative
- * paths with "" (the Realm root) first. They are read off the notes the picker
- * already lists, so a folder with no notes yet is not offered.
+ * The "+ New note" folder choices from the Service's folder list: Realm-relative
+ * paths, "" (the Realm root) first. The Service already left out dot folders,
+ * Private folders and anything outside the Realm; the prefix test here only
+ * strips the Realm name and drops a path that would not carry it.
  */
-export function folderChoices(realm: string | null, paths: string[]): string[] {
-  const folders = new Set<string>();
+export function folderOptions(realm: string | null, folders: string[]): string[] {
+  const found = new Set<string>();
   if (realm !== null) {
-    for (const path of paths) {
-      if (!path.startsWith(`${realm}/`)) continue;
-      const parts = path.slice(realm.length + 1).split("/").slice(0, -1);
-      for (let depth = 1; depth <= parts.length; depth += 1) folders.add(parts.slice(0, depth).join("/"));
+    for (const folder of folders) {
+      if (folder.startsWith(`${realm}/`)) found.add(folder.slice(realm.length + 1));
     }
   }
-  return ["", ...[...folders].sort()];
+  return ["", ...[...found].sort()];
 }
 
 /**

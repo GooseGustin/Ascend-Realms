@@ -5,7 +5,7 @@ import {
   createAutosave,
   FILES_COMMANDS,
   filesPayload,
-  folderChoices,
+  folderOptions,
   newNotePath,
   parseFilesRequest,
   runFiles,
@@ -52,8 +52,9 @@ describe("filesPayload", () => {
     expect(filesPayload(request!)).toEqual({ path: "Coding/a.md", content: "x", baseVersion: "v" });
   });
 
-  test("the worker may call only the five panel note commands", () => {
+  test("the worker may call only the five panel note commands and the folder list", () => {
     expect(Object.values(FILES_COMMANDS).sort()).toEqual([
+      "panel.folder.list",
       "panel.note.create",
       "panel.note.list",
       "panel.note.read",
@@ -331,9 +332,48 @@ describe("new note", () => {
     expect(newNotePath(null, "", "x")).toBeUndefined();
   });
 
-  test("lists the Realm's folders from its notes, root first", () => {
-    const notes = ["Coding/a.md", "Coding/deep/b.md", "Coding/deep/er/c.md", "Core/Daily/d.md", "Coding/z/e.md"];
-    expect(folderChoices("Coding", notes)).toEqual(["", "deep", "deep/er", "z"]);
-    expect(folderChoices("Coding", [])).toEqual([""]);
+  test("offers the Service's folders Realm-relative, root first, and drops strangers", () => {
+    const listed = ["Coding/z", "Coding/deep/er", "Coding/deep", "Writing/x", "CodingX/y"];
+    expect(folderOptions("Coding", listed)).toEqual(["", "deep", "deep/er", "z"]);
+    expect(folderOptions("Coding", [])).toEqual([""]);
+    expect(folderOptions(null, listed)).toEqual([""]);
+  });
+
+  test("parses a folders request and carries no Realm or path", () => {
+    const request = parseFilesRequest({ type: "files", id: "1", op: "folders", realm: "Writing", path: "Writing" });
+    expect(request).toEqual({ type: "files", id: "1", op: "folders" });
+    expect(filesPayload(request!)).toEqual({});
+    expect(parseFilesRequest({ type: "files", op: "folders" })).toBeUndefined();
+  });
+
+  test("relays through panel.folder.list and answers with the folder paths", async () => {
+    const calls: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const answer = await runFiles(
+      async (type, payload) => {
+        calls.push({ type, payload });
+        return { realm: "Coding", folders: ["Coding/empty", 7, "Coding/deep"] };
+      },
+      { type: "files", id: "1", op: "folders" },
+    );
+    expect(calls).toEqual([{ type: "panel.folder.list", payload: {} }]);
+    expect(answer).toEqual({
+      type: "files-result",
+      id: "1",
+      ok: true,
+      op: "folders",
+      folders: ["Coding/empty", "Coding/deep"],
+    });
+  });
+
+  test("a folders refusal or a malformed answer comes back as a failure", async () => {
+    const refusal = await runFiles(
+      async () => {
+        throw new Error("no_realm");
+      },
+      { type: "files", id: "1", op: "folders" },
+    );
+    expect(refusal).toMatchObject({ ok: false, op: "folders", code: "no_realm" });
+    const odd = await runFiles(async () => ({}), { type: "files", id: "2", op: "folders" });
+    expect(odd).toMatchObject({ ok: false, code: "bad_answer" });
   });
 });

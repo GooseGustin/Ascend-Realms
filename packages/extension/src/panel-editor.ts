@@ -1,7 +1,7 @@
 import {
   createAutosave,
   FilesError,
-  folderChoices,
+  folderOptions,
   INDENT,
   newNotePath,
   noteTitle,
@@ -317,11 +317,12 @@ function wire(post: (request: FilesRequest | RescueRequest) => void, dom: Dom): 
     if (!next) return;
     if (formMessage) formMessage.hidden = true;
     nameInput.value = "";
-    // The folders come from the Realm's notes as they are now; the root is always offered.
-    const fill = (paths: string[]): void => {
+    // The folders are the Realm's tree as the Service lists it, empty folders
+    // included; the root is always offered, even before the answer arrives.
+    const fill = (listed: string[]): void => {
       const chosen = folderSelect.value;
       folderSelect.replaceChildren();
-      for (const folder of folderChoices(realmPath, paths)) {
+      for (const folder of folderOptions(realmPath, listed)) {
         const option = document.createElement("option");
         option.value = folder;
         option.textContent = folder === "" ? "Realm root" : folder;
@@ -330,8 +331,8 @@ function wire(post: (request: FilesRequest | RescueRequest) => void, dom: Dom): 
       folderSelect.value = chosen;
     };
     fill([]);
-    ask({ type: "files", id: id(), op: "list" }, (answer) => {
-      if (answer.ok && answer.op === "list") fill(answer.notes.map((note) => note.path));
+    ask({ type: "files", id: id(), op: "folders" }, (answer) => {
+      if (answer.ok && answer.op === "folders") fill(answer.folders);
     });
     nameInput.focus();
   }
