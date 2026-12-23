@@ -27,7 +27,7 @@ app.
   it would make Web Store review heavier; that, not the idea of editing, was the reason for the old
   rule "never the editor".
 - **The Service enforces the limits, not the panel.** The panel-only commands `panel.note.list`,
-  `panel.note.search`, `panel.note.read`, `panel.note.save` and `panel.note.create` answer only the
+  `panel.note.search`, `panel.note.read`, `panel.note.save` and `panel.note.create`, plus `panel.folder.list` (the Realm's folders for "+ New note", empty ones included), answer only the
   extension's socket. Each keeps the path inside the active Realm (after `resolveVaultNote`, so symlinks
   and `..` fail), refuses Private notes (`steward: never`, or the vault's private `.gitignore` block)
   with the same error as a path outside the Realm, and requires a `baseVersion` to save. The app's own

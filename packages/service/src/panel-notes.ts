@@ -4,7 +4,9 @@ import { parseFrontmatter } from "./frontmatter.js";
 import { toFtsQuery } from "./indexer.js";
 import { createNoteAndIndex, OperationError, saveNoteAndIndex, type OperationContext } from "./operations.js";
 import { isPrivate, listPrivate } from "./private-notes.js";
-import { resolveVaultNote } from "./vault-path.js";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
+import { resolveVaultEntry, resolveVaultNote } from "./vault-path.js";
 import { dailyNotePath, readNote } from "./vault.js";
 import { readViewState } from "./view-state.js";
 
@@ -180,6 +182,55 @@ export async function readPanelNote(context: PanelNoteContext, value: unknown) {
   const note = await readNote(context.vault, relative);
   if (stewardNever(note.content)) throw refused();
   return note;
+}
+
+/** The most folders `panel.folder.list` returns; a select has no use for more. */
+export const PANEL_FOLDER_LIMIT = 500;
+
+/**
+ * Every folder under the active Realm, empty ones included, as vault-relative
+ * POSIX paths sorted by name, for the "+ New note" folder select (issue #142).
+ * The Realm folder itself is left out; the panel offers it as "Realm root".
+ *
+ * It reads the disk, not the index, because the index only knows folders that
+ * hold notes. The limits match the note commands: a dot folder is never
+ * entered (so nothing under it is listed), each folder goes through the vault
+ * guard and must come back as itself (so a link out of the Realm is dropped),
+ * and a folder under the vault's private `.gitignore` block is left out. The
+ * Realm is the app's, never the payload's.
+ */
+export async function listPanelFolders(context: PanelNoteContext): Promise<{ realm: string; folders: string[] }> {
+  const realm = requireRealm(context.database);
+  const hidden = await listPrivate(context.vault);
+  const found: string[] = [];
+  const walk = async (folder: string): Promise<void> => {
+    let children: string[];
+    try {
+      const entries = await readdir(path.join(context.vault, ...folder.split("/")), { withFileTypes: true });
+      // `isDirectory()` is false for a link, so a link is never followed from here.
+      children = entries
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+        .map((entry) => entry.name)
+        .sort();
+    } catch {
+      return;
+    }
+    for (const name of children) {
+      if (found.length >= PANEL_FOLDER_LIMIT) return;
+      const relative = `${folder}/${name}`;
+      if (isPrivate(hidden, relative)) continue;
+      try {
+        const resolved = await resolveVaultEntry(context.vault, relative, "folder");
+        if (resolved.relative !== relative) continue;
+      } catch {
+        continue;
+      }
+      found.push(relative);
+      await walk(relative);
+    }
+  };
+  await walk(realm);
+  return { realm, folders: found.sort() };
 }
 
 /** Longest single file or folder name, and longest whole path, a panel may create. */
