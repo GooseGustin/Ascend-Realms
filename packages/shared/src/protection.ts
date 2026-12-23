@@ -24,7 +24,7 @@ export type ProtectionGapKind = "no-extension" | "incognito" | "fault";
 export interface ProtectionGap {
   id: number;
   kind: ProtectionGapKind;
-  /** The browser the gap belongs to; absent for `no-extension`, which covers every browser. */
+  /** The browser the gap belongs to; absent only for a `no-extension` gap opened before any browser was heard. */
   browser: string | undefined;
   /** For `fault`, the extension's stable code, e.g. `ruleset:adult`. */
   code: string | undefined;

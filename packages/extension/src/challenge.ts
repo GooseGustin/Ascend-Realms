@@ -1,5 +1,5 @@
 import { PASS_MINUTES } from "@ascend/shared";
-import { blockedHost, isFreshAttempt } from "./page.js";
+import { blockedHost, isFramed, isFreshAttempt } from "./page.js";
 import type { Challenge, NotChallenged, PassOutcome } from "./passes.js";
 import { BLOCKED_MESSAGE, CHALLENGE_MESSAGE, PASS_MESSAGE } from "./rules.js";
 
@@ -121,4 +121,6 @@ async function run(): Promise<void> {
   });
 }
 
-if (typeof document !== "undefined" && typeof chrome !== "undefined") void run();
+// A framed copy never runs, so a web page cannot put the form under a decoy
+// (issue #50); the form is hidden until `run` shows it.
+if (typeof document !== "undefined" && typeof chrome !== "undefined" && !isFramed(window)) void run();

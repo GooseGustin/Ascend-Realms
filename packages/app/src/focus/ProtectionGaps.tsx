@@ -17,7 +17,7 @@ export function gapTitle(gap: ProtectionGap): string {
   const where = gap.browser ? ` · ${gap.browser}` : "";
   switch (gap.kind) {
     case "no-extension":
-      return "No extension heartbeat";
+      return `No extension heartbeat${where}`;
     case "incognito":
       return `Incognito without extension access${where}`;
     case "fault": {
@@ -34,7 +34,7 @@ export function gapTitle(gap: ProtectionGap): string {
 export function gapExplanation(gap: ProtectionGap): string {
   switch (gap.kind) {
     case "no-extension":
-      return "No browser had the extension connected, so nothing was blocked.";
+      return gap.browser ? `${gap.browser} had no extension connected, so it was not blocking.` : "No browser had the extension connected, so nothing was blocked.";
     case "incognito":
       return `Private windows${gap.browser ? ` in ${gap.browser}` : ""} were not blocked. Turn on “Allow in Incognito” on the browser's extensions page.`;
     case "fault":

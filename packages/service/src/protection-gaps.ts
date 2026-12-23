@@ -6,18 +6,22 @@ import type { ProtectionFault, ProtectionGap, ProtectionGapKind } from "@ascend/
  * when blocking was not in force.
  *
  * Three signals feed it, all from the extension connection:
- * - silence: no `extension.heartbeat` from any browser for longer than
- *   `thresholdMs` opens a `no-extension` gap, dated from the last heartbeat
- *   (or from when the Service started watching); the next heartbeat closes it;
+ * - silence: a browser seen during this run whose `extension.heartbeat` stops
+ *   for longer than `thresholdMs` opens its own `no-extension` gap, dated from
+ *   its last heartbeat, even while another browser keeps beating (issue #50:
+ *   disabling the extension in one browser must not hide behind another). Only
+ *   that browser's next heartbeat closes it. Before any browser has been seen,
+ *   silence opens one browserless `no-extension` gap from when the Service
+ *   started watching, and the first heartbeat from any browser closes it;
  * - `incognitoAllowed: false` in a browser's heartbeat opens an `incognito` gap
  *   for that browser, and `true` closes it;
  * - `faults` in a browser's heartbeat open a `fault` gap per code, and a code
  *   that drops out of the list closes its gap. This is the hook the Hard Blocks
  *   work reports "ruleset failed to enable" through (ADR-0033).
  *
- * A browser's own gaps also close when that browser goes silent, at the last
- * heartbeat that confirmed them, because past that point the Service no longer
- * knows; the `no-extension` gap takes over once every browser is silent.
+ * A browser's own `incognito` and `fault` gaps also close when that browser
+ * goes silent, at the last heartbeat that confirmed them, because past that
+ * point the Service no longer knows; its `no-extension` gap takes over.
  *
  * The Service's clock drives `checkProtectionGaps`, like the Dungeon's tick.
  * Gaps are kept in SQLite (`007_protection_gaps.sql`) and never in the vault.
@@ -26,7 +30,7 @@ import type { ProtectionFault, ProtectionGap, ProtectionGapKind } from "@ascend/
 /** The event published whenever a gap opens or closes; the payload is the `ProtectionGap`. */
 export const PROTECTION_GAP_EVENT = "protection.gap";
 
-/** What the monitor needs, passed in explicitly; `lastHeartbeatAt` and `lastCheckedAt` move. */
+/** What the monitor needs, passed in explicitly; `lastHeartbeats` and `lastCheckedAt` move. */
 export interface ProtectionGapContext {
   database: Database;
   publish?: ((type: string, payload: unknown) => void) | undefined;
@@ -34,8 +38,8 @@ export interface ProtectionGapContext {
   thresholdMs: number;
   /** Silence is measured from here until the first heartbeat arrives. */
   watchingSince: number;
-  /** The latest heartbeat from any browser, or undefined before the first. */
-  lastHeartbeatAt: number | undefined;
+  /** The latest heartbeat of each browser seen during this run, by browser name. */
+  lastHeartbeats: Map<string, number>;
   /** When `checkProtectionGaps` last ran, to tell a suspended Service from a silent extension. */
   lastCheckedAt: number | undefined;
 }
@@ -63,7 +67,7 @@ export function createProtectionGapMonitor(options: {
     publish: options.publish,
     thresholdMs: options.thresholdMs ?? 60_000,
     watchingSince: options.startedAt,
-    lastHeartbeatAt: undefined,
+    lastHeartbeats: new Map(),
     lastCheckedAt: undefined,
   };
 }
@@ -162,13 +166,16 @@ export function recoverProtectionGaps(context: ProtectionGapContext): number {
  */
 export function recordExtensionReport(context: ProtectionGapContext, report: ExtensionReport, now: number): void {
   const suspended = wasSuspended(context, now);
-  context.lastHeartbeatAt = now;
+  context.lastHeartbeats.set(report.browser, now);
   const rows = openRows(context.database);
 
   for (const row of rows) {
+    // The browserless gap means no browser was ever heard, so any heartbeat
+    // ends it; a browser's own gap ends only on that browser's heartbeat.
+    if (row.kind !== "no-extension" || (row.browser !== "" && row.browser !== report.browser)) continue;
     // After a suspension the silence ended when the Service stopped
     // watching, not when it woke up and heard the heartbeat.
-    if (row.kind === "no-extension") closeGap(context, row, suspended ? (context.lastCheckedAt ?? now) : now);
+    closeGap(context, row, suspended ? (context.lastCheckedAt ?? now) : now);
   }
 
   const mine = rows.filter((row) => row.kind !== "no-extension" && row.browser === report.browser);
@@ -197,10 +204,12 @@ export function recordExtensionReport(context: ProtectionGapContext, report: Ext
 }
 
 /**
- * The Service clock's beat. Opens a `no-extension` gap once every browser has
- * been silent for longer than the threshold, dated from the last heartbeat,
- * and closes a browser's own gaps once that browser has gone silent. After a
- * suspension it starts watching afresh instead of counting the sleep.
+ * The Service clock's beat. Opens a `no-extension` gap for each browser that
+ * has been silent for longer than the threshold, dated from its last
+ * heartbeat, and closes a browser's own `incognito` and `fault` gaps once it
+ * has gone silent. Before any browser has been heard, one browserless gap
+ * covers the silence. After a suspension it starts watching afresh instead of
+ * counting the sleep.
  */
 export function checkProtectionGaps(context: ProtectionGapContext, now: number): void {
   if (wasSuspended(context, now)) {
@@ -221,9 +230,21 @@ export function checkProtectionGaps(context: ProtectionGapContext, now: number):
     else if (now - row.last_seen_at > context.thresholdMs) closeGap(context, row, row.last_seen_at);
   }
 
-  const silentSince = Math.max(context.lastHeartbeatAt ?? context.watchingSince, context.watchingSince);
-  if (now - silentSince > context.thresholdMs && !rows.some((row) => row.kind === "no-extension")) {
-    openGap(context, { kind: "no-extension" }, silentSince, now);
+  const silentSince = (lastHeartbeat: number | undefined): number =>
+    Math.max(lastHeartbeat ?? context.watchingSince, context.watchingSince);
+  const isOpenFor = (browser: string): boolean =>
+    rows.some((row) => row.kind === "no-extension" && row.browser === browser);
+
+  if (context.lastHeartbeats.size === 0) {
+    const since = silentSince(undefined);
+    if (now - since > context.thresholdMs && !isOpenFor("")) openGap(context, { kind: "no-extension" }, since, now);
+    return;
+  }
+  for (const [browser, lastHeartbeat] of context.lastHeartbeats) {
+    const since = silentSince(lastHeartbeat);
+    if (now - since > context.thresholdMs && !isOpenFor(browser)) {
+      openGap(context, { kind: "no-extension", browser }, since, now);
+    }
   }
 }
 

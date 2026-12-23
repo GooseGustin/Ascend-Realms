@@ -130,7 +130,7 @@ describe("no extension heartbeat", () => {
       {
         id: 1,
         kind: "no-extension",
-        browser: undefined,
+        browser: "Chrome",
         code: undefined,
         detail: undefined,
         startedAt: iso(START),
@@ -140,15 +140,60 @@ describe("no extension heartbeat", () => {
     expect(gapEvents()).toHaveLength(1);
   });
 
-  test("the next heartbeat closes it, from any browser", async () => {
+  test("the next heartbeat from the silent browser closes its gap", async () => {
     await beat(CHROME, "Chrome");
     advance(5 * 60_000);
-    await beat(EDGE, "Edge");
+    await beat(CHROME, "Chrome");
 
     const [gap] = await gaps();
-    expect(gap).toMatchObject({ kind: "no-extension", startedAt: iso(START), endedAt: iso(START + 5 * 60_000) });
+    expect(gap).toMatchObject({ kind: "no-extension", browser: "Chrome", startedAt: iso(START), endedAt: iso(START + 5 * 60_000) });
     // Opened, then closed: the app hears both.
     expect(gapEvents().map((event) => event.endedAt)).toEqual([undefined, iso(START + 5 * 60_000)]);
+  });
+
+  test("a browser that loses its extension opens its own gap while another keeps beating", async () => {
+    await beat(CHROME, "Chrome");
+    await beat(EDGE, "Edge");
+    for (let index = 0; index < 5; index += 1) {
+      advance(20_000);
+      await beat(EDGE, "Edge");
+    }
+    expect(await gaps()).toMatchObject([
+      { kind: "no-extension", browser: "Chrome", startedAt: iso(START), endedAt: undefined },
+    ]);
+  });
+
+  test("another browser's heartbeat does not close a silent browser's gap", async () => {
+    await beat(CHROME, "Chrome");
+    await beat(EDGE, "Edge");
+    for (let index = 0; index < 5; index += 1) {
+      advance(20_000);
+      await beat(EDGE, "Edge");
+    }
+    await beat(EDGE, "Edge");
+    expect(await gaps()).toMatchObject([{ browser: "Chrome", endedAt: undefined }]);
+
+    await beat(CHROME, "Chrome");
+    expect(await gaps()).toMatchObject([{ browser: "Chrome", endedAt: iso(clock) }]);
+  });
+
+  test("every browser going silent opens one gap each, not a shared one", async () => {
+    await beat(CHROME, "Chrome");
+    await beat(EDGE, "Edge");
+    advance(65_000);
+    const open = (await gaps()).filter((gap) => gap.endedAt === undefined);
+    expect(open.map((gap) => gap.browser).sort()).toEqual(["Chrome", "Edge"]);
+  });
+
+  test("a suspended Service does not count the sleep against a silent browser either", async () => {
+    await beat(CHROME, "Chrome");
+    await beat(EDGE, "Edge");
+    advance(20_000);
+    clock += 8 * 60 * 60_000;
+    checkProtectionGaps(monitor, clock);
+    await beat(EDGE, "Edge");
+    advance(30_000);
+    expect(await gaps()).toEqual([]);
   });
 
   test("a Service that never hears an extension opens a gap from when it started watching", async () => {
@@ -208,7 +253,11 @@ describe("Incognito access", () => {
       advance(20_000);
       await beat(EDGE, "Edge", { incognitoAllowed: true });
     }
-    expect(await gaps()).toMatchObject([{ kind: "incognito", browser: "Chrome", endedAt: iso(START) }]);
+    // Chrome's silence is its own gap now, so its Incognito gap is one of two.
+    expect((await gaps()).find((gap) => gap.kind === "incognito")).toMatchObject({
+      browser: "Chrome",
+      endedAt: iso(START),
+    });
   });
 
   test("a heartbeat that does not say leaves the record alone", async () => {

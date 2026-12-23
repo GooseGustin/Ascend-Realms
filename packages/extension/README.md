@@ -37,6 +37,14 @@ so without the reload a YouTube tab open at the start would play for the whole r
 `dnr:dynamic` fault in every heartbeat until an update succeeds, and the Service records it as a
 Protection Gap (see "Protection Gaps" below).
 
+### The extension pages and frames
+
+`blocked.html` and `challenge.html` are web-accessible so a redirect can reach them, which means
+any web page could also embed them. The manifest therefore sets `use_dynamic_url: true`, so the
+pages' address is per session and a site cannot guess it. The worker also counts a blocked
+attempt, and answers the challenge, only for a message from a tab's top-level document
+(`sender.tab` present and `frameId === 0`), and both pages do nothing when `top !== self`.
+
 ## Soft Blocks
 
 While a Dungeon runs, a Soft Block page load goes to `challenge.html` instead. The page names the
@@ -190,9 +198,13 @@ A Protection Gap is a period the Service could detect when blocking was not in f
 Service records three kinds, keeps them in its SQLite cache (never in the vault), and lists them
 under **Protection Gaps** on the Focus settings page:
 
-- **No extension heartbeat.** No browser sent a heartbeat for longer than 60 seconds while the
-  Service ran. The gap is dated from the last heartbeat and closes at the next one, from any
-  browser. Time the Service itself was not running, or the machine was asleep, is not counted.
+- **No extension heartbeat.** Gaps are kept per browser. A browser the Service has heard from
+  during this run that then sends no heartbeat for longer than 60 seconds opens its own gap,
+  even while another browser keeps beating. The gap is dated from that browser's last heartbeat
+  and closes at that browser's next one. Before any browser has been heard, silence opens one
+  gap that covers every browser, and the first heartbeat from any browser closes it. A browser
+  the Service has not heard from since it started cannot be named, so it has no gap of its own.
+  Time the Service itself was not running, or the machine was asleep, is not counted.
 - **Incognito without extension access.** Every heartbeat carries
   `chrome.extension.isAllowedIncognitoAccess()`. While it is `false`, private windows in that
   browser are unblocked. Turn on **Allow in Incognito** on the extension's details page.
@@ -213,8 +225,8 @@ The extension blocks only inside a Chromium browser it is installed and allowed 
 records the gaps it can detect, but it cannot detect all of them:
 
 - **Uninstalling or disabling it.** A removed extension sends nothing. While the Service runs,
-  that shows as a "No extension heartbeat" gap, unless another browser still has the extension
-  connected, because one heartbeat from any browser closes that gap.
+  that shows as a "No extension heartbeat" gap for that browser, as long as the Service had heard
+  from it since the Service started. Another browser's heartbeats do not hide it.
 - **Other browsers.** Firefox, Safari, or a Chromium browser without the extension never connect,
   so the Service cannot tell they are in use. Install the extension in every browser you use.
 - **Incognito.** Ascend records a gap while Incognito access is off, but recording it does not
@@ -223,6 +235,12 @@ records the gaps it can detect, but it cannot detect all of them:
 - **Ascend itself not running.** While the Service is stopped there are no heartbeats and no
   records. The extension fails closed: it keeps enforcing the last rules it received until the
   run's end time.
+
+- **A browser that is offline when a run is extended.** Blocking fails open at the run's end
+  time. If you press +5 min while a browser cannot reach the Service, that browser never hears
+  the new end time and stops enforcing at the original one. It catches up on the next
+  connection, but the extra minutes are not enforced there. Online browsers, which get the new
+  rules at once, are not affected.
 
 For a stronger layer, use a **filtering DNS resolver** that blocks adult content and the sites
 you choose on your router or on each device. Examples are Cloudflare for Families
