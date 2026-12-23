@@ -1,0 +1,243 @@
+import {
+  createAutosave,
+  INDENT,
+  type FileEntry,
+  type FilesMessage,
+  type FilesRequest,
+  type OpenNote,
+  type SaveStatus,
+} from "./panel-files.js";
+
+/**
+ * The side panel's file picker and plain-text editor (issue #129): the DOM
+ * half of `panel-files.ts`. The editor is a `<textarea>` showing Markdown
+ * source, with no live preview and no CodeMirror, which keeps the editor out
+ * of Web Store review. Every limit on what may be opened lives in the Service;
+ * this only draws what the Service allowed.
+ */
+
+/** The handle `panel.ts` holds. */
+export interface FilesUi {
+  /** An answer from the worker. Ignored when it is not a files answer. */
+  handle(message: { type: string }): void;
+  /** The socket to the Service opened or closed. Opening loads the list. */
+  setOnline(online: boolean): void;
+  /** The Realm in front changed (or went away): what was open belongs to the old one. */
+  realmChanged(realm: string | null): void;
+}
+
+type Waiter = (message: Extract<FilesMessage, { type: "files-result" }>) => void;
+
+function statusText(status: SaveStatus): string {
+  if (status === "saved") return "Saved";
+  if (status === "saving") return "Saving...";
+  if (status === "unsaved") return "Unsaved";
+  return status.error;
+}
+
+function baseName(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.md$/, "");
+}
+
+/** Wires the picker row and the editor already in `panel.html`. Missing elements make it do nothing. */
+export function initFilesUi(post: (request: FilesRequest) => void): FilesUi {
+  const noteName = document.getElementById("note-name");
+  const status = document.getElementById("save-status");
+  const searchButton = document.getElementById("picker-search");
+  const list = document.getElementById("file-list");
+  const query = document.getElementById("file-query") as HTMLInputElement | null;
+  const items = document.getElementById("file-items");
+  const listNote = document.getElementById("file-note");
+  const text = document.getElementById("note-text") as HTMLTextAreaElement | null;
+  const message = document.getElementById("editor-msg");
+  if (!noteName || !status || !searchButton || !list || !query || !items || !listNote || !text || !message) {
+    return { handle: () => undefined, setOnline: () => undefined, realmChanged: () => undefined };
+  }
+  return wire(post, { noteName, status, searchButton, list, query, items, listNote, text, message });
+}
+
+/** The elements the files feature draws into, all present. */
+interface Dom {
+  noteName: HTMLElement;
+  status: HTMLElement;
+  searchButton: HTMLElement;
+  list: HTMLElement;
+  query: HTMLInputElement;
+  items: HTMLElement;
+  listNote: HTMLElement;
+  text: HTMLTextAreaElement;
+  message: HTMLElement;
+}
+
+function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
+  const { noteName, status, searchButton, list, query, items, listNote, text, message } = dom;
+
+  const waiting = new Map<string, Waiter>();
+  let online = false;
+  let openPath: string | undefined;
+  // Today's note, or the newest, opens once per Realm; after that the user chooses.
+  let openedDefault = false;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function ask<T extends FilesRequest>(request: T, then: Waiter): void {
+    waiting.set(request.id, then);
+    post(request);
+  }
+  const id = (): string => crypto.randomUUID();
+
+  const autosave = createAutosave({
+    save: (path, content, baseVersion) =>
+      new Promise<OpenNote>((resolve, reject) => {
+        ask({ type: "files", id: id(), op: "save", path, content, baseVersion }, (answer) => {
+          if (answer.ok && answer.op === "save") resolve(answer.note);
+          else reject(new Error(answer.ok ? "That did not work. Try again." : answer.error));
+        });
+      }),
+    onStatus: (next) => {
+      status.textContent = statusText(next);
+      status.classList.toggle("problem", typeof next === "object");
+    },
+    setTimer: (callback, ms) => setTimeout(callback, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  });
+
+  function showMessage(value: string): void {
+    message.textContent = value;
+    message.hidden = value === "";
+  }
+
+  function drawList(notes: FileEntry[], empty: string): void {
+    items.replaceChildren();
+    for (const note of notes) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "file-item";
+      const folder = note.path.includes("/") ? note.path.slice(0, note.path.lastIndexOf("/")) : "";
+      const title = document.createElement("span");
+      title.textContent = note.daily ? `${note.title} (Today)` : note.title;
+      const where = document.createElement("span");
+      where.className = "file-where";
+      where.textContent = folder;
+      button.append(title, where);
+      button.addEventListener("click", () => {
+        setListOpen(false);
+        open(note.path);
+      });
+      const row = document.createElement("li");
+      row.append(button);
+      items.append(row);
+    }
+    listNote.textContent = notes.length === 0 ? empty : "";
+  }
+
+  function loadList(): void {
+    const needle = query.value.trim();
+    if (needle.length >= 2) {
+      ask({ type: "files", id: id(), op: "search", query: needle }, (answer) => {
+        if (answer.ok && answer.op === "search") drawList(answer.notes, "Nothing matches.");
+        else if (!answer.ok) listNote.textContent = answer.error;
+      });
+      return;
+    }
+    ask({ type: "files", id: id(), op: "list" }, (answer) => {
+      if (!answer.ok) {
+        listNote.textContent = answer.error;
+        if (!openedDefault) showMessage(answer.error);
+        return;
+      }
+      if (answer.op !== "list") return;
+      drawList(answer.notes, "No notes in this Realm yet.");
+      if (!openedDefault) {
+        openedDefault = true;
+        const first = answer.notes.find((note) => note.daily) ?? answer.notes[0];
+        if (first && !openPath) open(first.path);
+        else if (!first) showMessage("No notes in this Realm yet.");
+      }
+    });
+  }
+
+  function open(path: string): void {
+    // Save what was typed before the next note replaces it.
+    void autosave.flush().then(() => {
+      ask({ type: "files", id: id(), op: "read", path }, (answer) => {
+        if (!answer.ok) {
+          showMessage(answer.error);
+          return;
+        }
+        if (answer.op !== "read") return;
+        showMessage("");
+        openPath = answer.note.path;
+        text.value = answer.note.content;
+        text.readOnly = !online;
+        text.hidden = false;
+        noteName.textContent = baseName(answer.note.path);
+        autosave.open(answer.note);
+      });
+    });
+  }
+
+  function setListOpen(next: boolean): void {
+    list.hidden = !next;
+    searchButton.setAttribute("aria-expanded", String(next));
+    if (next) {
+      loadList();
+      query.focus();
+    }
+  }
+
+  searchButton.addEventListener("click", () => setListOpen(list.hidden === true));
+  noteName.addEventListener("click", () => setListOpen(list.hidden === true));
+  query.addEventListener("input", () => {
+    if (searchTimer !== undefined) clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadList, 250);
+  });
+  query.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setListOpen(false);
+  });
+  text.addEventListener("input", () => autosave.edit(text.value));
+  text.addEventListener("keydown", (event) => {
+    // Tab indents, so a list or code block can be written without leaving the field.
+    // Shift+Tab is left alone: it is the keyboard's way out of the editor.
+    if (event.key !== "Tab" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    text.setRangeText(INDENT, text.selectionStart, text.selectionEnd, "end");
+    autosave.edit(text.value);
+  });
+  // Typed text is not lost to a closing panel or a tab switch while the timer waits.
+  window.addEventListener("pagehide", () => void autosave.flush());
+
+  function reset(): void {
+    autosave.close();
+    openPath = undefined;
+    openedDefault = false;
+    text.value = "";
+    text.hidden = true;
+    noteName.textContent = "No note open";
+    status.textContent = "";
+    items.replaceChildren();
+    listNote.textContent = "";
+    showMessage("");
+  }
+  reset();
+
+  return {
+    handle(incoming) {
+      if (incoming.type !== "files-result") return;
+      const answer = incoming as Extract<FilesMessage, { type: "files-result" }>;
+      const then = waiting.get(answer.id);
+      waiting.delete(answer.id);
+      then?.(answer);
+    },
+    setOnline(next) {
+      online = next;
+      text.readOnly = !next;
+      if (next) loadList();
+      else showMessage(openPath ? "Ascend is not reachable. Your notes will reopen when it is back." : "Ascend is not reachable.");
+      if (next && openPath) showMessage("");
+    },
+    realmChanged() {
+      reset();
+      if (online) loadList();
+    },
+  };
+}

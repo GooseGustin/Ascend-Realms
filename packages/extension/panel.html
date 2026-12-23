@@ -193,15 +193,81 @@
         line-height: 22px;
       }
 
+      #note-name {
+        text-align: left;
+        border: 0;
+        padding: 0;
+      }
+      #save-status {
+        flex: none;
+        min-height: 0;
+        max-width: 45%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #file-list {
+        flex: none;
+        max-height: 50%;
+        overflow: auto;
+        padding: 4px 8px 8px;
+        border-bottom: 1px solid var(--line);
+        background: var(--fill);
+      }
+      #file-list[hidden] {
+        display: none;
+      }
+      #file-query {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      #file-items {
+        list-style: none;
+        margin: 4px 0 0;
+        padding: 0;
+      }
+      .file-item {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        width: 100%;
+        border: 0;
+        padding: 3px 4px;
+        text-align: left;
+      }
+      .file-where {
+        font-size: 11px;
+        color: var(--ink-dim);
+      }
+
+      /* The editor takes the rest of the column; the textarea scrolls itself. */
       #editor {
         flex: 1;
         min-height: 0;
-        overflow: auto;
         display: flex;
-        align-items: center;
-        justify-content: center;
+        flex-direction: column;
+        padding: 0;
+      }
+      #editor-msg {
         padding: 12px;
         text-align: center;
+      }
+      #note-text {
+        flex: 1;
+        min-height: 0;
+        width: 100%;
+        box-sizing: border-box;
+        resize: none;
+        padding: 8px;
+        border: 0;
+        outline: 0;
+        color: var(--ink);
+        background: var(--bg);
+        font: var(--fs-body) / 1.5 ui-monospace, monospace;
+        tab-size: 2;
+      }
+      #note-text[hidden] {
+        display: none;
       }
 
       /* Dock: two buttons. Sheets slide up over the editor, never over the dock. */
@@ -305,11 +371,20 @@
     <div id="shell">
       <header id="head"><div id="view"></div></header>
       <div id="picker">
-        <span id="note-name"></span>
-        <button type="button" id="picker-search" aria-label="Search notes" disabled>&#128269;</button>
+        <button type="button" id="note-name" class="link-plain" aria-label="Choose a note">No note open</button>
+        <span id="save-status" class="status" role="status"></span>
+        <button type="button" id="picker-search" aria-label="Search notes" aria-expanded="false" aria-controls="file-list">&#128269;</button>
         <button type="button" id="picker-new" aria-label="New note" disabled>+</button>
       </div>
-      <main id="editor"><p>Your notes will open here.</p></main>
+      <div id="file-list" hidden>
+        <input id="file-query" type="search" autocomplete="off" aria-label="Search notes" placeholder="Search this Realm" />
+        <ul id="file-items"></ul>
+        <p id="file-note" class="status"></p>
+      </div>
+      <main id="editor">
+        <p id="editor-msg" class="status" hidden></p>
+        <textarea id="note-text" spellcheck="false" aria-label="Note" hidden></textarea>
+      </main>
       <section id="sheet-today" class="sheet" aria-label="Today">
         <div id="tasks-section" hidden>
           <h2>Today</h2>

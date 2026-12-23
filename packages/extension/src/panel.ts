@@ -19,11 +19,11 @@ import {
   type QueuedItem,
   type QuickPlan,
 } from "./panel-model.js";
+import { initFilesUi } from "./panel-editor.js";
 import { applyPanelTheme, type PanelRealm } from "./panel-theme.js";
 import { othersLine, taskText, todayButtonLabel } from "./panel-today.js";
 import {
   nextSheet,
-  pickerLabel,
   presetsForRealm,
   shellRealm,
   startMinutes,
@@ -65,6 +65,8 @@ const captureStatus = document.getElementById("capture-status");
 const queueList = document.getElementById("queue");
 const tasksOffline = document.getElementById("tasks-offline");
 const noteName = document.getElementById("note-name");
+// The picker and editor (#129). They talk to the worker through the same port, as `files` requests.
+const files = initFilesUi((request) => port?.postMessage(request));
 const sheets: Record<DockSheet, HTMLElement | null> = {
   today: document.getElementById("sheet-today"),
   inbox: document.getElementById("sheet-inbox"),
@@ -163,7 +165,6 @@ function renderSlots(): void {
   // The dock shows how many Tasks are left; offline nothing is known, so no number.
   if (dockButtons.today) dockButtons.today.textContent = todayButtonLabel(today?.length);
   if (tasksOffline) tasksOffline.hidden = online && today !== undefined;
-  if (noteName) noteName.textContent = pickerLabel(undefined);
   if (queueList) {
     queueList.replaceChildren();
     for (const item of queue) queueList.append(el("li", { text: item.label }));
@@ -319,7 +320,13 @@ function tick(): void {
 }
 
 function handle(message: PanelMessage): void {
+  if (message.type === "files-result") {
+    files.handle(message);
+    return;
+  }
   if (message.type === "context") {
+    // The files belong to one Realm: a different one starts the picker over.
+    if ((message.realm?.path ?? null) !== (contextRealm?.path ?? null)) files.realmChanged(message.realm?.path ?? null);
     contextRealm = message.realm;
     applyPanelTheme(document.documentElement, message.realm);
     render();
@@ -347,7 +354,9 @@ function handle(message: PanelMessage): void {
   if (message.type === "snapshot") {
     // A run starting or ending changes what the header's detail holds, so it closes.
     if (Boolean(message.state?.run) !== Boolean(state?.run)) expanded = false;
+    const wasOnline = online;
     online = message.online;
+    if (online !== wasOnline) files.setOnline(online);
     state = message.state;
     receivedAt = Date.now();
     // A run that ended, or one that was never here, leaves no form behind.

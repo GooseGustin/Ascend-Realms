@@ -13,6 +13,7 @@ import {
   type PanelState,
   type QueuedItem,
 } from "./panel-model.js";
+import { parseFilesRequest, runFiles } from "./panel-files.js";
 import { parsePanelContext, type PanelRealm } from "./panel-theme.js";
 import { ADD_TASK_COMMAND, parseOthers } from "./panel-today.js";
 import {
@@ -240,6 +241,12 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
       ports.delete(port);
     },
     receive(port, raw) {
+      // The files feature (#129) has its own module; the Service enforces its limits.
+      const files = parseFilesRequest(raw);
+      if (files) {
+        void runFiles(deps.request, files).then((answer) => port.postMessage(answer));
+        return;
+      }
       const request = parsePanelRequest(raw);
       if (!request) {
         receiveExtra(port, raw);
