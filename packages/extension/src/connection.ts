@@ -83,6 +83,14 @@ export interface ConnectionDeps {
 /** How long a command waits for its reply before it is given up as lost. */
 export const REQUEST_TIMEOUT_MS = 10_000;
 
+/**
+ * How long a discovery may take before it is given up as hung. The native
+ * host answers in milliseconds, so a wait this long means it is stuck, and
+ * without a limit the state would stay `discovering` and `ensureConnected`
+ * would never try again (issue #50).
+ */
+export const DISCOVER_TIMEOUT_MS = 10_000;
+
 /** Where the connection is, for diagnostics and tests. */
 export type ConnectionState = "idle" | "discovering" | "connecting" | "open" | "waiting";
 
@@ -333,12 +341,30 @@ export function createConnection(deps: ConnectionDeps): Connection {
     heartbeatTimer = deps.setTimer(() => beat(socket, current), HEARTBEAT_INTERVAL_MS);
   };
 
+  /**
+   * `deps.discover()` raced against a timer. A reply that arrives after the
+   * timeout finds the promise already rejected and does nothing.
+   */
+  const discoverWithTimeout = (): Promise<unknown> =>
+    new Promise<unknown>((resolve, reject) => {
+      const timer = deps.setTimer(() => reject(new Error("discover_timeout")), DISCOVER_TIMEOUT_MS);
+      deps.discover().then(
+        (reply) => {
+          deps.clearTimer(timer);
+          resolve(reply);
+        },
+        (caught: unknown) => {
+          deps.clearTimer(timer);
+          reject(caught);
+        },
+      );
+    });
+
   const connect = (): void => {
     attempt += 1;
     const current = attempt;
     state = "discovering";
-    deps
-      .discover()
+    discoverWithTimeout()
       .then((reply) => {
         if (current !== attempt) return;
         const discovery = parseDiscovery(reply);

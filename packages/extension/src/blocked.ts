@@ -1,4 +1,4 @@
-import { blockedHost, isFreshAttempt } from "./page.js";
+import { blockedHost, isFramed, isFreshAttempt } from "./page.js";
 import { BLOCKED_MESSAGE } from "./rules.js";
 
 /**
@@ -8,9 +8,12 @@ import { BLOCKED_MESSAGE } from "./rules.js";
  *
  * Only a fresh navigation counts. Reloading this page, or coming back to it
  * through history, is not another attempt to reach the site.
+ *
+ * A framed copy does nothing (issue #50): a web page can embed this one, and
+ * its load is not the user trying to reach a blocked site.
  */
 
-if (typeof document !== "undefined" && typeof chrome !== "undefined") {
+if (typeof document !== "undefined" && typeof chrome !== "undefined" && !isFramed(window)) {
   const host = blockedHost(location.search);
   const target = document.getElementById("host");
   // textContent, never innerHTML: the query string is whatever the URL says.

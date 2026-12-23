@@ -3,6 +3,7 @@ import { HEARTBEAT_INTERVAL_MS, NATIVE_DISCOVER_RESPONSE } from "@ascend/shared"
 import {
   backoffDelay,
   createConnection,
+  DISCOVER_TIMEOUT_MS,
   heartbeatEnvelope,
   parseDiscovery,
   socketUrl,
@@ -19,6 +20,9 @@ interface FakeSocket {
   closed: boolean;
 }
 
+/** A reply that never comes, like a native host that hangs. */
+const HANG = Symbol("hang");
+
 function harness(replies: unknown[]) {
   let now = 0;
   let nextHandle = 0;
@@ -31,6 +35,7 @@ function harness(replies: unknown[]) {
     discover: async () => {
       discoveries += 1;
       const reply = replies.shift();
+      if (reply === HANG) return new Promise<unknown>(() => undefined);
       if (reply instanceof Error) throw reply;
       return reply;
     },
@@ -152,6 +157,59 @@ describe("connection", () => {
 
     expect(discoveries()).toBe(4);
     expect(sockets).toHaveLength(1);
+  });
+
+  test("a native host that never answers times out and is retried with backoff", async () => {
+    const { connection, sockets, advance, discoveries, errors } = harness([HANG, HANG, discovery(4100, "t")]);
+    connection.ensureConnected();
+    await flush();
+    expect(connection.state()).toBe("discovering");
+
+    await advance(DISCOVER_TIMEOUT_MS);
+    expect(connection.state()).toBe("waiting");
+    expect(connection.lastError()).toBe("discover_timeout");
+    expect(errors).toEqual(["discover_timeout"]);
+
+    // The wait is the backoff's first step; the second attempt hangs too, and
+    // the wait after it is the second step.
+    await advance(1_000);
+    expect(discoveries()).toBe(2);
+    await advance(DISCOVER_TIMEOUT_MS);
+    await advance(2_000);
+    expect(discoveries()).toBe(3);
+    expect(sockets).toHaveLength(1);
+  });
+
+  test("a discovery that answers after its timeout is ignored", async () => {
+    let answerLate: (reply: unknown) => void = () => undefined;
+    let calls = 0;
+    const urls: string[] = [];
+    let fireTimeout: (() => void) | undefined;
+    const connection = createConnection({
+      discover: () => {
+        calls += 1;
+        return calls === 1
+          ? new Promise<unknown>((resolve) => (answerLate = resolve))
+          : new Promise<unknown>(() => undefined);
+      },
+      openSocket: (url) => {
+        urls.push(url);
+        return { send: () => undefined, close: () => undefined };
+      },
+      setTimer: (callback) => {
+        fireTimeout = callback;
+        return 1;
+      },
+      clearTimer: () => undefined,
+      identity: { browser: "Edge", version: "0.1.0" },
+    });
+    connection.ensureConnected();
+    await flush();
+    fireTimeout?.();
+    await flush();
+    answerLate(discovery(4100, "t"));
+    await flush();
+    expect(urls).toEqual([]);
   });
 
   test("a missing native host counts as a failure, not a crash", async () => {

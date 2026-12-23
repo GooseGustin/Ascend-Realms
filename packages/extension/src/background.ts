@@ -10,6 +10,7 @@ import { detectBrowser } from "./browser.js";
 import { createConnection } from "./connection.js";
 import { createEnforcer, emptyStore, type EnforcerStore } from "./enforcer.js";
 import { showNotice } from "./notices.js";
+import { isOwnPage, isTopLevelLoad } from "./page.js";
 import { challengeFor, requestPass } from "./passes.js";
 import { CAPTURE_MENU, captureFromClick } from "./capture.js";
 import { createOutbox, parseQueue } from "./outbox.js";
@@ -235,7 +236,7 @@ chrome.notifications.onClicked.addListener((id) => void chrome.notifications.cle
 // believed: a count that any sender could raise would make the Session lie.
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== chrome.runtime.id) return;
-  if (!sender.url?.startsWith(chrome.runtime.getURL(BLOCKED_PAGE.slice(1)))) return;
+  if (!isOwnPage(sender.url, BLOCKED_PAGE) || !isTopLevelLoad(sender)) return;
   if (typeof message !== "object" || message === null) return;
   if ((message as { type?: unknown }).type === BLOCKED_MESSAGE) void enforcer.blocked();
 });
@@ -256,7 +257,7 @@ const checkIncognito = (): void => {
 // extension's own challenge page is listened to, for the same reason.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return;
-  if (!sender.url?.startsWith(chrome.runtime.getURL(CHALLENGE_PAGE.slice(1)))) return;
+  if (!isOwnPage(sender.url, CHALLENGE_PAGE) || !isTopLevelLoad(sender)) return;
   if (typeof message !== "object" || message === null) return;
   const { type, host, phrase } = message as { type?: unknown; host?: unknown; phrase?: unknown };
   if (type === BLOCKED_MESSAGE) {

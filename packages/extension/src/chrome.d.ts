@@ -10,6 +10,10 @@ declare namespace chrome {
     interface MessageSender {
       id?: string;
       url?: string;
+      /** Present only when the message came from a tab. */
+      tab?: { id?: number };
+      /** 0 for a tab's top-level document, another number for a frame in it. */
+      frameId?: number;
     }
     function sendNativeMessage(application: string, message: object): Promise<unknown>;
     function sendMessage(message: object): Promise<unknown>;
