@@ -143,10 +143,9 @@ is `panel.html` plus `src/panel.ts`, plain DOM.
    shows `00:00` and waits for the Service to say the run ended. A closed socket hides the run
    and shows "Service not running" with `ascend start`; the extension never launches the Service.
 3. End early asks for the phrase inline, in the panel. A wrong phrase keeps the form open.
-4. The panel is off on the Ascend app's tab (`chrome.sidePanel.setOptions({ tabId, enabled: false })`)
-   and on everywhere else. The app tab is the loopback tab on the Service's port, found at
-   discovery (`src/panel-model.ts`, `isAppTab`). The Vite dev server at `:5173` is not matched,
-   so in development the panel stays available there.
+4. The panel is off on every Ascend app tab (`chrome.sidePanel.setOptions({ tabId, enabled: false })`):
+   the loopback tab on the Service's port, and the Vite dev server on `:5173` (`src/panel-model.ts`,
+   `isAppTab`). It is on everywhere else.
 5. The app's "Keep the timer beside other tabs" link shows a hint to click the toolbar icon. Whether
    a click in the page can open the panel is the open spike #8; `background.ts` marks where that
    would go.
@@ -169,6 +168,17 @@ request kind and `src/panel-bridge.ts` maps it, so the panel cannot send anythin
   menu, as `{ kind: "text" }`, so the Inbox entry has one format. With the Service away it joins the
   outbox (50 at most) and the panel lists what is queued. The panel shows its own result line, so the
   outbox raises no notification for it.
+
+Issues #127 to #132 turn the panel into a notes companion for one Realm (ADR-0036).
+
+- **Realm and colours.** `panel.context` returns the Realm in front in the app and its `--wash`, `--accent`
+  and font. The panel re-tints live and shows a neutral palette when offline.
+- **Files.** The panel-only commands `panel.note.list`, `panel.note.search`, `panel.note.read`,
+  `panel.note.save` and `panel.note.create` are answered only on the extension's socket, and the Service
+  keeps every path inside the Realm and refuses Private notes. The editor is a plain `<textarea>`,
+  autosaved with `baseVersion`.
+- **Conflicts and offline.** A refused save shows a Reload / Keep mine banner; an untouched panel
+  refreshes on `index.changed`; offline typing is held and flushed on reconnect.
 
 The panel's request allowlist, in the worker: `pause`, `resume`, `end` (timer); `quick-start`,
 `tick`, `add-task`, `capture`, `open-app`. The logic is under `bun test`; the Chrome wiring is checked in the
