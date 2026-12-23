@@ -252,6 +252,20 @@
         padding: 12px;
         text-align: center;
       }
+      .strip {
+        flex: none;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+        padding: 6px 8px;
+        font-size: var(--fs-chrome);
+        background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+      }
+      .strip[hidden] {
+        display: none;
+      }
       #note-text {
         flex: 1;
         min-height: 0;
@@ -383,6 +397,12 @@
       </div>
       <main id="editor">
         <p id="editor-msg" class="status" hidden></p>
+        <div id="conflict-banner" class="strip" role="alert" hidden>
+          <span>Changed elsewhere:</span>
+          <button type="button" id="conflict-reload">Reload</button>
+          <button type="button" id="conflict-keep">Keep mine</button>
+        </div>
+        <p id="offline-strip" class="strip" role="status" hidden></p>
         <textarea id="note-text" spellcheck="false" aria-label="Note" hidden></textarea>
       </main>
       <section id="sheet-today" class="sheet" aria-label="Today">

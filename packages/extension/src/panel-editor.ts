@@ -1,5 +1,6 @@
 import {
   createAutosave,
+  FilesError,
   INDENT,
   type FileEntry,
   type FilesMessage,
@@ -32,6 +33,8 @@ function statusText(status: SaveStatus): string {
   if (status === "saved") return "Saved";
   if (status === "saving") return "Saving...";
   if (status === "unsaved") return "Unsaved";
+  if (status === "conflict") return "Not saved";
+  if (status === "offline") return "Not saved yet";
   return status.error;
 }
 
@@ -50,10 +53,17 @@ export function initFilesUi(post: (request: FilesRequest) => void): FilesUi {
   const listNote = document.getElementById("file-note");
   const text = document.getElementById("note-text") as HTMLTextAreaElement | null;
   const message = document.getElementById("editor-msg");
-  if (!noteName || !status || !searchButton || !list || !query || !items || !listNote || !text || !message) {
+  const banner = document.getElementById("conflict-banner");
+  const reload = document.getElementById("conflict-reload");
+  const keep = document.getElementById("conflict-keep");
+  const strip = document.getElementById("offline-strip");
+  if (
+    !noteName || !status || !searchButton || !list || !query || !items || !listNote || !text || !message ||
+    !banner || !reload || !keep || !strip
+  ) {
     return { handle: () => undefined, setOnline: () => undefined, realmChanged: () => undefined };
   }
-  return wire(post, { noteName, status, searchButton, list, query, items, listNote, text, message });
+  return wire(post, { noteName, status, searchButton, list, query, items, listNote, text, message, banner, reload, keep, strip });
 }
 
 /** The elements the files feature draws into, all present. */
@@ -67,10 +77,14 @@ interface Dom {
   listNote: HTMLElement;
   text: HTMLTextAreaElement;
   message: HTMLElement;
+  banner: HTMLElement;
+  reload: HTMLElement;
+  keep: HTMLElement;
+  strip: HTMLElement;
 }
 
 function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
-  const { noteName, status, searchButton, list, query, items, listNote, text, message } = dom;
+  const { noteName, status, searchButton, list, query, items, listNote, text, message, banner, reload, keep, strip } = dom;
 
   const waiting = new Map<string, Waiter>();
   let online = false;
@@ -85,17 +99,32 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
   }
   const id = (): string => crypto.randomUUID();
 
+  const readNote = (path: string): Promise<OpenNote> =>
+    new Promise<OpenNote>((resolve, reject) => {
+      ask({ type: "files", id: id(), op: "read", path }, (answer) => {
+        if (answer.ok && answer.op === "read") resolve(answer.note);
+        else if (!answer.ok) reject(new FilesError(answer.error, answer.code));
+        else reject(new FilesError("That did not work. Try again.", "error"));
+      });
+    });
+
   const autosave = createAutosave({
     save: (path, content, baseVersion) =>
       new Promise<OpenNote>((resolve, reject) => {
         ask({ type: "files", id: id(), op: "save", path, content, baseVersion }, (answer) => {
           if (answer.ok && answer.op === "save") resolve(answer.note);
-          else reject(new Error(answer.ok ? "That did not work. Try again." : answer.error));
+          else if (!answer.ok) reject(new FilesError(answer.error, answer.code));
+          else reject(new FilesError("That did not work. Try again.", "error"));
         });
       }),
+    read: readNote,
     onStatus: (next) => {
       status.textContent = statusText(next);
       status.classList.toggle("problem", typeof next === "object");
+      banner.hidden = next !== "conflict";
+      // The strip is the one place that says the text lives only in this panel.
+      strip.hidden = next !== "offline";
+      strip.textContent = next === "offline" ? "Not saved yet. Closing the panel before Ascend is back loses this text." : "";
     },
     setTimer: (callback, ms) => setTimeout(callback, ms),
     clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -157,8 +186,17 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
   }
 
   function open(path: string): void {
-    // Save what was typed before the next note replaces it.
+    // Save what was typed before the next note replaces it. If it cannot be
+    // saved (refused, offline or failed), stay put: switching would drop it.
     void autosave.flush().then(() => {
+      if (autosave.hasUnsaved()) {
+        showMessage(
+          autosave.inConflict()
+            ? "Choose Reload or Keep mine before opening another note."
+            : "This note is not saved yet. Wait for it to save before opening another.",
+        );
+        return;
+      }
       ask({ type: "files", id: id(), op: "read", path }, (answer) => {
         if (!answer.ok) {
           showMessage(answer.error);
@@ -168,7 +206,6 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
         showMessage("");
         openPath = answer.note.path;
         text.value = answer.note.content;
-        text.readOnly = !online;
         text.hidden = false;
         noteName.textContent = baseName(answer.note.path);
         autosave.open(answer.note);
@@ -203,6 +240,22 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
     text.setRangeText(INDENT, text.selectionStart, text.selectionEnd, "end");
     autosave.edit(text.value);
   });
+  reload.addEventListener("click", () => {
+    autosave.reload().then(
+      (note) => {
+        if (note) text.value = note.content;
+        showMessage("");
+      },
+      (caught: unknown) => showMessage(caught instanceof Error ? caught.message : "That did not work. Try again."),
+    );
+  });
+  keep.addEventListener("click", () => {
+    // The text stays in the box either way; a failed re-read leaves the banner up.
+    autosave.keepMine().then(
+      () => showMessage(""),
+      (caught: unknown) => showMessage(caught instanceof Error ? caught.message : "That did not work. Try again."),
+    );
+  });
   // Typed text is not lost to a closing panel or a tab switch while the timer waits.
   window.addEventListener("pagehide", () => void autosave.flush());
 
@@ -222,6 +275,16 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
 
   return {
     handle(incoming) {
+      if (incoming.type === "files-changed") {
+        // Quiet: the autosave refuses to hand back anything that would replace unsaved text.
+        autosave.refresh().then(
+          (note) => {
+            if (note) text.value = note.content;
+          },
+          () => undefined,
+        );
+        return;
+      }
       if (incoming.type !== "files-result") return;
       const answer = incoming as Extract<FilesMessage, { type: "files-result" }>;
       const then = waiting.get(answer.id);
@@ -230,10 +293,14 @@ function wire(post: (request: FilesRequest) => void, dom: Dom): FilesUi {
     },
     setOnline(next) {
       online = next;
-      text.readOnly = !next;
-      if (next) loadList();
-      else showMessage(openPath ? "Ascend is not reachable. Your notes will reopen when it is back." : "Ascend is not reachable.");
-      if (next && openPath) showMessage("");
+      // The textarea stays editable offline: typed text is held and flushed on return.
+      void autosave.setOnline(next);
+      if (next) {
+        loadList();
+        if (openPath) showMessage("");
+      } else if (!openPath) {
+        showMessage("Ascend is not reachable.");
+      }
     },
     realmChanged() {
       reset();
