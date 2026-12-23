@@ -7,6 +7,7 @@ import path from "node:path";
 import { isNotice, syncHaltedNotice } from "@ascend/shared";
 import {
   createGitContext,
+  detectGit,
   gitAutoSave,
   gitCommitAll,
   gitEnable,
@@ -379,6 +380,47 @@ describe("gitInit", () => {
     const ctx = await context();
     expect((await gitInit(ctx)).ok).toBe(true);
     expect(await readFile(path.join(vault, ".gitignore"), "utf8")).toBe(".ascend/\n.ascend-dev/\n");
+  });
+});
+
+describe("git is not installed", () => {
+  /** A context whose probe points at a program name that does not exist. */
+  async function missing(): Promise<GitContext> {
+    return createGitContext(vault, database, {
+      hooksPath: path.join(root, "hooks"),
+      gitBinary: "ascend-no-such-git-program",
+    });
+  }
+
+  test("reports available: false and never throws out of a route function", async () => {
+    const ctx = await missing();
+    expect(ctx.available).toBe(false);
+    const status = await gitStatus(ctx);
+    expect(status.available).toBe(false);
+    expect(status.repo).toBe(false);
+    expect(describeGitState(status)).toBe("missing");
+    expect((await gitInit(ctx)).ok).toBe(false);
+    expect((await gitEnable(ctx)).ok).toBe(false);
+    expect((await gitCommitAll(ctx, "x")).committed).toBe(false);
+    expect((await gitSync(ctx)).ok).toBe(false);
+    expect(existsSync(path.join(vault, ".git"))).toBe(false);
+  });
+
+  test("a later probe notices git, and a recorded decline survives", async () => {
+    database.run("INSERT INTO meta (key, value) VALUES ('git_consent', 'declined')");
+    const ctx = await missing();
+    expect((await gitStatus(ctx)).consent).toBe("declined");
+    ctx.gitBinary = "git";
+    expect(await detectGit(ctx)).toBe(true);
+    const status = await gitStatus(ctx);
+    expect(status.available).toBe(true);
+    expect(status.consent).toBe("declined");
+  });
+
+  test("an installed git reports available: true at start", async () => {
+    const ctx = await context();
+    expect(ctx.available).toBe(true);
+    expect((await gitStatus(ctx)).available).toBe(true);
   });
 });
 

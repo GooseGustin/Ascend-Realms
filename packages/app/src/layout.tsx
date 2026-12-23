@@ -209,6 +209,8 @@ export function realmNumber(realm: SharedRealm, index: number): number {
  * there is something it could do.
  */
 function GitIndicator({ state, onClick }: { state: string; onClick: () => void }) {
+  // No git program: nothing to offer, and a badge would only nag.
+  if (state === "missing") return null;
   const pending = Number.parseInt(state, 10);
   const dirty = Number.isFinite(pending) && pending > 0;
   const conflicted = state === "conflict";
