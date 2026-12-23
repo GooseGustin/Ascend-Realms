@@ -2,6 +2,7 @@ import {
   APP_PRESENCE,
   CAPTURE_COMMAND,
   dungeonEndedNotice,
+  localDateString,
   NOTICE_ACK,
   type Notice,
   PROTECTION_FAULT_CODE_RULE,
@@ -13,7 +14,7 @@ import {
   type ServiceState,
   type SessionRecord,
 } from "@ascend/shared";
-import { queryRealms } from "./indexer.js";
+import { queryDailyTasks, queryRealms } from "./indexer.js";
 import {
   connectedExtensions,
   type ExtensionRegistry,
@@ -89,6 +90,7 @@ export const COMMANDS = [
   "task.complete",
   "task.remove",
   "task.subtask.toggle",
+  "daily.tasks",
   "realm.list",
   "realm.create",
   "project.create",
@@ -348,6 +350,12 @@ async function runCommand(
     }
     case "task.remove":
       return removeTaskAndIndex(context, taskTarget(payload));
+    // Today's open Daily Note lines, for the side panel to tick (issue #19).
+    // Ticking goes through `task.complete`, so the cascade has one home.
+    case "daily.tasks": {
+      const date = localDateString(new Date((context.now ?? Date.now)()));
+      return { date, tasks: queryDailyTasks(context.database, date) };
+    }
     case "realm.list":
       return { realms: queryRealms(context.database) };
     case "realm.create":

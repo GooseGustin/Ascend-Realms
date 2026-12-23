@@ -108,6 +108,19 @@ export interface DungeonOverview extends DungeonState {
 }
 
 /**
+ * What "start my last Dungeon" would do, resolved against the vault as it is
+ * now (issue #19). The side panel shows `allowlist` before the run begins, as
+ * ADR-0018 requires of every launcher.
+ */
+export interface QuickStartPlan {
+  realm: string;
+  preset: string | undefined;
+  minutes: number;
+  /** The effective allowlist the run would fix at start, normalised and sorted. */
+  allowlist: string[];
+}
+
+/**
  * Hostnames normalised the one way (`normaliseHost`), each once, sorted. An
  * entry that is not a hostname is dropped: the compiler would drop it anyway,
  * and the launcher must not show a site the browser never blocks.
