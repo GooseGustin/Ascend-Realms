@@ -404,7 +404,7 @@ export function FocusSettings({
   onShowPage,
 }: {
   /** Present when opened from the gear: shows the Settings tabs, and switches to another page. */
-  onShowPage?: ((page: "realms" | "trash" | "import" | "export") => void) | undefined;
+  onShowPage?: ((page: "realms" | "trash" | "import" | "export" | "git") => void) | undefined;
   /** Moves on every `protection.gap` event, so the Protection Gaps list reads again. */
   gapRevision?: number;
   /** Reads the Protection Gaps; a seam for tests, defaulting to the Service. */

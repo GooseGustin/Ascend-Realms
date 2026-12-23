@@ -1,5 +1,6 @@
 import type {
   AnkiImportReport,
+  CommitFrequency,
   DungeonOverview,
   CardQueue,
   CardReviewRequest,
@@ -12,6 +13,7 @@ import type {
   InboxItem,
   Note,
   Preset,
+  PrivateAddResult,
   Project,
   ProtectionGap,
   Realm,
@@ -322,6 +324,12 @@ export const api = {
     }),
   /** The vault paths marked Private: files, folders and Realms listed in `.gitignore`. */
   privatePaths: () => request<{ paths: string[] }>("/api/private"),
+  /** Marks a file, folder or Realm Private; the result says whether git had tracked it and stopped. */
+  addPrivate: (path: string) =>
+    request<PrivateAddResult>("/api/private", { method: "POST", body: JSON.stringify({ path }) }),
+  /** Takes a path off the Private list; the next auto-save commits it again. */
+  removePrivate: (path: string) =>
+    request<{ removed: boolean }>("/api/private/remove", { method: "POST", body: JSON.stringify({ path }) }),
   /**
    * Saves a note over the version it was loaded at. If the file changed since,
    * in Obsidian or anywhere else, the Service answers 409 and writes nothing;
@@ -550,6 +558,13 @@ export const api = {
   git: {
     /** `probe` makes the Service look for the git program again; Settings sends it on open. */
     status: (probe = false) => request<GitStatus>(probe ? "/api/git?probe=1" : "/api/git"),
+    /** The machine-local auto-commit frequency. */
+    settings: () => request<{ commitFrequency: CommitFrequency }>("/api/git/settings"),
+    setSettings: (commitFrequency: CommitFrequency) =>
+      request<{ commitFrequency: CommitFrequency }>("/api/git/settings", {
+        method: "PUT",
+        body: JSON.stringify({ commitFrequency }),
+      }),
     init: () => request<{ ok: boolean; message: string }>("/api/git/init", { method: "POST" }),
     enable: () => request<{ ok: boolean; message: string }>("/api/git/enable", { method: "POST" }),
     decline: () => request<{ ok: boolean; message: string }>("/api/git/decline", { method: "POST" }),
