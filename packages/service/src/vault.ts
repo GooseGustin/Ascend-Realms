@@ -86,7 +86,7 @@ function toPosix(value: string): string {
 function relativePath(root: string, filePath: string): string {
   return toPosix(path.relative(root, filePath));
 }
-function sanitizeName(name: string): string {
+export function sanitizeName(name: string): string {
   return (
     name
       .trim()
@@ -128,7 +128,7 @@ async function writeIfMissing(filePath: string, contents: string): Promise<void>
  * .realm.md and Daily Notes, which have no frontmatter by design, use
  * writeIfMissing directly instead.
  */
-async function seedNote(filePath: string, contents: string): Promise<void> {
+export async function seedNote(filePath: string, contents: string): Promise<void> {
   await writeIfMissing(filePath, ensureNoteIdentity(contents));
 }
 
@@ -333,6 +333,22 @@ export function paletteFor(name: string): { background: string; accent: string; 
   return paletteForName(name);
 }
 
+/**
+ * The text of a new Realm's `.realm.md`. Creating an empty Realm and importing
+ * a folder both use it, so they start from the same widgets and `view:` block;
+ * the importer always writes a fresh one and never trusts a config that came
+ * with the folder.
+ */
+export function realmConfigText(
+  realm: string,
+  number: number,
+  purpose: string,
+  palette: { background: string; accent: string; typography: string },
+): string {
+  const purposeLine = purpose ? "purpose: \"" + sanitizePurpose(purpose) + "\"\n" : "";
+  return `---\nrealm: ${realm}\nkind: realm\nnumber: ${number}\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\n  - id: projects\n    open: true\n    span: full\n  - id: backlinks\n    open: false\n    span: half\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`;
+}
+
 export interface CreateRealmOptions {
   view?: { background: string; accent: string; typography?: string };
 }
@@ -358,9 +374,8 @@ export async function createRealm(vault: string, name: string, purpose = "", opt
   
   const number = (await listRealms(vault)).length + 1;
   const trimmedPurpose = purpose.trim();
-  const purposeLine = trimmedPurpose ? "purpose: \"" + sanitizePurpose(trimmedPurpose) + "\"\n" : "";
   
-  const frontmatter = `---\nrealm: ${realm}\nkind: realm\nnumber: ${number}\n${purposeLine}view:\n  background: "${palette.background}"\n  accent: "${palette.accent}"\n  typography: ${palette.typography}\nwidgets:\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\n  - id: projects\n    open: true\n    span: full\n  - id: backlinks\n    open: false\n    span: half\npresets: []\nallowlist: []\n---\n\n# ${realm}\n`;
+  const frontmatter = realmConfigText(realm, number, trimmedPurpose, palette);
   await writeIfMissing(path.join(directory, ".realm.md"), frontmatter);
   await seedNote(path.join(directory, "Tasks.md"), "- [ ] Add tasks here.\n");
   await mkdir(path.join(directory, "Projects"), { recursive: true });

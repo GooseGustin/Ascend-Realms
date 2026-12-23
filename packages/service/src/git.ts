@@ -306,7 +306,8 @@ export function setCommitFrequency(db: Database, frequency: CommitFrequency): vo
   writeMeta(db, "git_commit_frequency", frequency);
 }
 
-function getConsent(db: Database): "unasked" | "granted" | "declined" {
+/** Whether the user agreed to auto-commit, declined, or was never asked. */
+export function getConsent(db: Database): "unasked" | "granted" | "declined" {
   const value = readMeta(db, "git_consent");
   return value === "granted" || value === "declined" ? value : "unasked";
 }

@@ -24,6 +24,7 @@ import { createReminderSchedule, recomputeReminders, stopReminders } from "./rem
 import { connectionClosed, createNoticeDispatcher, raiseNotice, stopNotices } from "./notices.js";
 import * as trash from "./trash.js";
 import { createAuthState } from "./auth.js";
+import { createImportRegistry, sweepImportLeftovers } from "./realm-import.js";
 import { type DungeonContext, recordHeartbeat, recoverDungeon, tickDungeon } from "./dungeon.js";
 import { describeGitState, serviceState } from "./operations.js";
 import {
@@ -445,6 +446,10 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   // SEC-012: Bind to loopback only - local-first architecture, no external exposure.
   // The Service is designed to run on the user's machine only. To expose remotely,
   // use a reverse proxy (e.g., Tailscale, ngrok, or SSH tunnel) in front.
+  // Copies of outside folders are built under the cache directory; one a crash
+  // left behind is removed now, before any import can be mistaken for it.
+  const importRegistry = createImportRegistry();
+  void sweepImportLeftovers(cacheDirectory, importRegistry);
   const requestContext: RequestContext = {
     config: { ...config, vault },
     configDir,
@@ -463,6 +468,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     stop,
     git: gitContext,
     commitSchedule: schedule,
+    imports: importRegistry,
   };
   const statusInputs = () => ({ port: server?.port ?? 0, environment, startedAt, git: gitContext.status });
   const protocolContext: ProtocolContext = {

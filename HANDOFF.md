@@ -283,6 +283,9 @@ GET  /api/bootstrap              → { ok, vault, realms, files, inboxCount }
 GET  /api/vault                  → { ok, root, realms, files, inboxCount }
 GET  /api/realms                 → { realms }
 POST /api/realm         { name, purpose }                   → Realm
+POST /api/realm/import/scan { path, name? }                 → RealmImportScan   preview of copying an outside folder, nothing written (#113)
+POST /api/realm/import { path, name, purpose? }             → RealmImportProgress (202)   copy into <cache>/import-<id>, rename into place; app tab or CLI token only
+GET/DELETE /api/realm/import/:id                            → RealmImportProgress   poll / cancel
 GET  /api/config                 → ServiceConfig
 GET  /api/pins                   → { pins: string[] }
 PUT  /api/pins          { pins }                            → { pins }

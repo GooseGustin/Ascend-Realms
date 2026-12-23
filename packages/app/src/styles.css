@@ -1246,6 +1246,18 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .overlay-card input:focus { border-color: var(--realm-hairline-strong); outline: none; }
 .overlay-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+/* Copy a folder into a Realm: the progress bar, and the problems and warnings above it. */
+.import-progress {
+  height: 6px; border-radius: 3px; overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.import-progress-fill { height: 100%; background: var(--accent); transition: width .3s ease; }
+@media (prefers-reduced-motion: reduce) { .import-progress-fill { transition: none; } }
+.overlay-card p.import-problem { color: var(--danger); }
+.overlay-card p.import-warning { color: var(--warn); }
+.import-skipped { font-size: 12px; color: var(--ink-dim); }
+.import-skipped ul { max-height: 140px; overflow-y: auto; margin: 6px 0 0; padding-left: 18px; }
+.import-skipped code { overflow-wrap: anywhere; }
 
 /* ── Focus settings ────────────────────────────────────────────────────── */
 

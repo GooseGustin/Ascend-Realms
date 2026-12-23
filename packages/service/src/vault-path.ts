@@ -158,6 +158,25 @@ export function resolveVaultNote(vault: string, value: unknown): Promise<VaultPa
 }
 
 /**
+ * Why one file or folder name, read from somewhere that is not the vault,
+ * could not live in the vault, or undefined when it could. This applies the
+ * guard's lexical rules (the characters rule 1 refuses, rule 2's leading dot
+ * and rule 3's trailing dot or space on Windows) to a single segment, so the
+ * importer can skip such a name and say why rather than fail the whole copy.
+ * It never relaxes a rule: whatever it accepts, {@link resolveVaultEntry}
+ * accepts too.
+ */
+export function vaultNameProblem(name: string): string | undefined {
+  if (name === "" || name === "." || name === "..") return "not a usable name";
+  if (name.startsWith(".")) return "hidden (starts with a dot)";
+  if (/[\\:\u0000-\u001f]/.test(name)) return "name contains a colon, backslash or control character";
+  if (process.platform === "win32" && /[. ]$/.test(name)) {
+    return "name ends in a dot or a space, which Windows strips";
+  }
+  return undefined;
+}
+
+/**
  * Checks a single name a request supplies for a new Realm, project or a
  * rename, and returns it trimmed. A name is one path segment, so it may not
  * contain a separator or a colon, may not be `.` or `..`, may not start with
