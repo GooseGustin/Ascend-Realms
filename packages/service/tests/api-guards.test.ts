@@ -39,7 +39,7 @@ afterEach(async () => {
   await rm(vault, { recursive: true, force: true });
 });
 
-function call(method: string, route: string, body?: unknown): Promise<Response> {
+function call(method: string, route: string, body?: unknown, logged?: string[]): Promise<Response> {
   return handleRequest(
     new Request(`${APP_ORIGIN}${route}`, {
       method,
@@ -52,7 +52,12 @@ function call(method: string, route: string, body?: unknown): Promise<Response> 
       database,
       cacheDirectory: path.join(vault, ".ascend-dev"),
       configDir: path.join(vault, "config"),
-      logger: { tail: async () => "" },
+      logger: {
+        tail: async () => "",
+        log: async (_level, message) => {
+          logged?.push(message);
+        },
+      },
       auth: APP_AUTH,
       startedAt: Date.now(),
       appDistDirectory: path.join(vault, "dist"),
@@ -115,4 +120,18 @@ test("a rename to a dot-name or a parent path is refused", async () => {
     expect(response.status).toBe(400);
   }
   expect(await readFile(path.join(vault, "Core", "Keep.md"), "utf8")).toContain("k");
+});
+
+test("a refused rename returns a message and code without a stack, and logs the stack", async () => {
+  const logged: string[] = [];
+  const response = await call("POST", "/api/rename", { source: "Core", newName: "Elsewhere" }, logged);
+  expect(response.status).toBe(400);
+  const text = await response.text();
+  const body = JSON.parse(text) as { code: string; message: string };
+  expect(body.code).toBe("error");
+  expect(body.message.length).toBeGreaterThan(0);
+  expect(body).not.toHaveProperty("details");
+  expect(text).not.toMatch(/\n\s+at |stack/i);
+  // The stack is not lost: it goes to the Service log.
+  expect(logged.some((line) => line.includes("/api/rename") && /\n\s+at /.test(line))).toBe(true);
 });

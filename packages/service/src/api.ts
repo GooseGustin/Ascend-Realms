@@ -271,14 +271,9 @@ function sendError(
   details?: unknown,
   request?: Request,
   port = 0,
-  environment?: "development" | "production",
 ): Promise<Response> {
-  // SEC-007: Don't leak error stacks in production
-  const safeDetails = environment === "production" && details instanceof Error
-    ? undefined
-    : details;
   return sendJson(
-    { code: "error", message, ...(safeDetails === undefined ? {} : { details: safeDetails }) },
+    { code: "error", message, ...(details === undefined ? {} : { details }) },
     { status },
     request,
     port,
@@ -1190,8 +1185,18 @@ export async function handleRequest(request: Request, context: RequestContext): 
         port,
       );
     }
+    // The one place the route layer shapes an unexpected error. The message
+    // reaches the client because refusals such as "A Realm is not moved from
+    // the explorer." are plain Errors the user needs to read. The stack never
+    // does (it names source files and absolute paths, and the old guard only
+    // stripped it in production, from a string it could not recognise as an
+    // Error); it goes to the Service log instead.
     const message = error instanceof Error ? error.message : "Unknown error";
-    return sendError(message, 400, error instanceof Error ? error.stack : undefined, request, port, context.config.environment);
+    const failure = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    await context.logger
+      .log?.("error", `${request.method} ${new URL(request.url).pathname} failed: ${failure}`)
+      .catch(() => undefined);
+    return sendError(message, 400, undefined, request, port);
   }
 
   const staticResponse = await serveStatic(request, context);
