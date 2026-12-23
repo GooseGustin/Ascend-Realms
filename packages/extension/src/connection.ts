@@ -66,6 +66,13 @@ export interface ConnectionDeps {
   onNotice?: (notice: Notice) => Promise<unknown>;
   /** Told each time a socket opens, after the first heartbeat is sent. */
   onOpen?: () => void;
+  /** Told each time a socket that was open closes, so a view of the Service can go dark at once. */
+  onClose?: () => void;
+  /**
+   * Told the Service's port whenever a discovery succeeds. The side panel is
+   * switched off on the tab that is the app, which is found by this port.
+   */
+  onDiscovered?: (port: number) => void;
   /**
    * Handed every other `event` envelope the Service pushes, such as
    * `blocking.rules`. `notice.show` goes to `onNotice` instead, never here.
@@ -339,6 +346,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
           fail(discovery.error);
           return;
         }
+        deps.onDiscovered?.(discovery.port);
         state = "connecting";
         let opened = false;
         const socket = deps.openSocket(socketUrl(discovery), {
@@ -358,6 +366,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
             heartbeatTimer = undefined;
             openSocket = undefined;
             rejectWaiting("closed");
+            if (opened) deps.onClose?.();
             // A socket that opened and then closed is a Service going away,
             // not a failure to reach it: the first retry comes quickly.
             if (opened) failures = 0;

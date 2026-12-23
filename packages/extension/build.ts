@@ -3,7 +3,7 @@ import path from "node:path";
 
 /**
  * Builds the unpacked extension into `dist/`: the bundled service worker, the
- * pages a Hard Block and a Soft Block redirect to, and the manifest and the
+ * pages a Hard Block and a Soft Block redirect to, the side panel, and the manifest and the
  * notification icon beside them. Load `packages/extension/dist` with "Load
  * unpacked" in Chrome or Edge; the manifest's fixed `key` gives it the same ID
  * in both.
@@ -19,6 +19,7 @@ const result = await Bun.build({
     path.join(root, "src", "background.ts"),
     path.join(root, "src", "blocked.ts"),
     path.join(root, "src", "challenge.ts"),
+    path.join(root, "src", "panel.ts"),
   ],
   outdir: dist,
   target: "browser",
@@ -32,4 +33,5 @@ await copyFile(path.join(root, "manifest.json"), path.join(dist, "manifest.json"
 await copyFile(path.join(root, "icon-128.png"), path.join(dist, "icon-128.png"));
 await copyFile(path.join(root, "blocked.html"), path.join(dist, "blocked.html"));
 await copyFile(path.join(root, "challenge.html"), path.join(dist, "challenge.html"));
+await copyFile(path.join(root, "panel.html"), path.join(dist, "panel.html"));
 console.log(`Extension built into ${dist}`);

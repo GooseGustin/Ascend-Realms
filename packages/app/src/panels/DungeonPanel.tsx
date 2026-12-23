@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChevronDown, ChevronRight, Minus, Pause, Play, Plus, Timer } from "lucide-react";
 import type { DungeonOverview, DungeonRun, DungeonState, Preset, Realm, SessionRecord } from "@ascend/shared";
-import { focusMillis, resolveEffectiveRules } from "@ascend/shared";
+import { focusMillis, formatRemaining, resolveEffectiveRules } from "@ascend/shared";
 import { api, ApiError } from "../api";
 import { PanelFrame } from "./PanelFrame";
 
@@ -68,15 +68,8 @@ export function launcherChoices(
   return { surfaced, defaultPreset: fallback?.name ?? surfaced[0]?.name };
 }
 
-/** `mm:ss`, or `h:mm:ss` past an hour. Never negative. */
-export function formatRemaining(ms: number): string {
-  const total = Math.max(0, Math.ceil(ms / 1000));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
-}
+/** The one countdown formatter lives in `@ascend/shared`, so the side panel reads the same. */
+export { formatRemaining };
 
 function clockTime(at: number): string {
   const date = new Date(at);
@@ -670,6 +663,42 @@ export function DungeonPanel({
           )}
         </>
       )}
+      <SidePanelHint />
     </PanelFrame>
+  );
+}
+
+/**
+ * What the app does when asked to keep the timer beside other tabs (issue #18).
+ * Whether a click in this page may open the extension's side panel is the open
+ * spike #8, so for now the link only says where the panel is: the toolbar icon.
+ * Nothing here calls the extension.
+ *
+ * DIRECT OPEN WOULD GO HERE. If #8 answers yes, replace the reveal below with
+ * the documented route (a message the extension's worker turns into
+ * `chrome.sidePanel.open`), and keep this hint as the fallback for when the
+ * extension is not connected or the call is refused.
+ */
+export const SIDE_PANEL_HINT =
+  "Click the Ascend Realms icon in your browser's toolbar to open the timer beside any other tab. If you cannot see it, pin it from the Extensions menu.";
+
+function SidePanelHint() {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="mt-4 pt-3 border-t border-[var(--realm-hairline)]">
+      <button
+        type="button"
+        className="text-left text-xs text-[var(--accent)] underline cursor-pointer"
+        aria-expanded={shown}
+        onClick={() => setShown((value) => !value)}
+      >
+        Keep the timer beside other tabs
+      </button>
+      {shown && (
+        <p role="note" className="mt-1 text-[11px] text-[var(--ink-dim)]">
+          {SIDE_PANEL_HINT}
+        </p>
+      )}
+    </div>
   );
 }
