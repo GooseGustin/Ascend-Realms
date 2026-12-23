@@ -5,6 +5,7 @@ import type {
   DungeonRun,
   DungeonState,
   Preset,
+  QuickStartPlan,
   SessionEndReason,
   SessionRecord,
   SoftPass,
@@ -72,6 +73,8 @@ export const DUNGEON_COMMANDS = [
   "dungeon.shorten",
   "dungeon.end",
   "dungeon.dismiss",
+  "dungeon.quick",
+  "dungeon.quick.start",
 ] as const;
 
 /** How much +5m and −5m move the end time by default. */
@@ -262,8 +265,70 @@ export function startDungeon(context: DungeonContext, input: StartInput): Dungeo
   context.database.transaction(() => {
     clearSlot(context, "last");
     writeSlot(context, "run", run);
+    rememberStart(context, { realm: realm.path, preset: preset?.name, minutes: input.minutes });
   })();
   return announce(context);
+}
+
+// ------------------------------------------------------------- quick start
+
+/** The `meta` key holding the settings of the most recent start. */
+const LAST_START_KEY = "dungeon.last_start";
+
+/**
+ * Remembers what a run started with. It is its own record, not the `last`
+ * slot: that one is the ended summary and is cleared by dismissing it or by
+ * starting again, while "start my last Dungeon" must outlive both. `meta`
+ * survives a schema bump, as the run itself does.
+ */
+function rememberStart(
+  context: DungeonContext,
+  start: { realm: string; preset: string | undefined; minutes: number },
+): void {
+  context.database.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", [
+    LAST_START_KEY,
+    JSON.stringify({ realm: start.realm, minutes: start.minutes, ...(start.preset ? { preset: start.preset } : {}) }),
+  ]);
+}
+
+/**
+ * What the last start would do now, or `undefined` when there was none or its
+ * Realm or Preset has since gone. A plan that quietly dropped the Preset would
+ * start a run that blocks nothing, so it is not offered instead.
+ */
+export function quickStartPlan(context: DungeonContext): QuickStartPlan | undefined {
+  const row = context.database.query("SELECT value FROM meta WHERE key = ?").get(LAST_START_KEY) as
+    | { value?: string }
+    | null;
+  if (!row?.value) return undefined;
+  let stored: { realm?: unknown; preset?: unknown; minutes?: unknown };
+  try {
+    stored = JSON.parse(row.value) as typeof stored;
+  } catch {
+    return undefined;
+  }
+  const { realm: realmPath, preset: presetName, minutes } = stored;
+  if (typeof realmPath !== "string" || typeof minutes !== "number") return undefined;
+  const realm = queryRealms(context.database).find((item) => item.path === realmPath);
+  if (!realm) return undefined;
+  let preset: Preset | undefined;
+  if (typeof presetName === "string") {
+    preset = loadPresets(context).find((item) => item.name === presetName);
+    if (!preset) return undefined;
+  }
+  const rules = resolveEffectiveRules(stringList(realm.config.allowlist), preset);
+  return { realm: realm.path, preset: preset?.name, minutes, allowlist: rules.allowlist };
+}
+
+/** Starts the last Dungeon again, with the same Realm, Preset and duration. */
+export function startQuick(context: DungeonContext): DungeonState {
+  const plan = quickStartPlan(context);
+  if (!plan) throw new OperationError("no_quick_start", "There is no earlier Dungeon to start again", 409);
+  return startDungeon(context, {
+    realm: plan.realm,
+    minutes: plan.minutes,
+    ...(plan.preset ? { preset: plan.preset } : {}),
+  });
 }
 
 /**
@@ -681,7 +746,7 @@ export async function runDungeonCommand(
   context: DungeonContext,
   type: string,
   payload: Payload,
-): Promise<DungeonState | DungeonOverview> {
+): Promise<DungeonState | DungeonOverview | { plan: QuickStartPlan | null }> {
   switch (type) {
     case "dungeon.state":
       return dungeonOverview(context);
@@ -708,6 +773,10 @@ export async function runDungeonCommand(
       return endDungeonEarly(context, { phrase: optionalString(payload, "phrase") });
     case "dungeon.dismiss":
       return dismissSession(context);
+    case "dungeon.quick":
+      return { plan: quickStartPlan(context) ?? null };
+    case "dungeon.quick.start":
+      return startQuick(context);
     default:
       throw new OperationError("unknown_command", `Unknown command "${type}"`);
   }
