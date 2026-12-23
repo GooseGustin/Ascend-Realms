@@ -14,6 +14,14 @@ import {
   type QueuedItem,
 } from "./panel-model.js";
 import { parsePanelContext, type PanelRealm } from "./panel-theme.js";
+import {
+  parseStartPresets,
+  parseStartRealms,
+  START_COMMAND_TYPE,
+  START_QUERIES,
+  startPayload,
+  type StartOptions,
+} from "./panel-shell.js";
 
 /**
  * The worker's end of the side panel (issues #18 and #19). The panel is a page
@@ -105,9 +113,22 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
     const today = online
       ? deps.request(PANEL_QUERIES.today, {}).then(parseTodayTasks, () => undefined)
       : Promise.resolve(undefined);
-    void Promise.all([queue, quick, today]).then(([queued, plan, tasks]) => {
+    // The picker lists the current Realm's Presets, so it needs both lists; either failing hides it.
+    const start: Promise<StartOptions | undefined> = online
+      ? Promise.all([deps.request(START_QUERIES.presets, {}), deps.request(START_QUERIES.realms, {})]).then(
+          ([presets, realms]) => {
+            const found = parseStartPresets(presets);
+            const configs = parseStartRealms(realms);
+            return found && configs ? { presets: found, realms: configs } : undefined;
+          },
+          () => undefined,
+        )
+      : Promise.resolve(undefined);
+    void Promise.all([queue, quick, today, start]).then(([queued, plan, tasks, options]) => {
       if (mine !== generation) return;
-      for (const port of ports) port.postMessage({ type: "extras", quick: plan, today: tasks, queue: queued });
+      for (const port of ports) {
+        port.postMessage({ type: "extras", quick: plan, today: tasks, queue: queued, start: options });
+      }
     });
   };
 
@@ -160,6 +181,9 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
     switch (request.type) {
       case "quick-start":
         reply(port, request.id, deps.request(QUICK_START_COMMAND, {}), refreshExtras);
+        return;
+      case "start":
+        reply(port, request.id, deps.request(START_COMMAND_TYPE, startPayload(request)), refreshExtras);
         return;
       case "tick":
         reply(

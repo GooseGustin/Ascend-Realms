@@ -19,12 +19,25 @@ import {
   type QueuedItem,
   type QuickPlan,
 } from "./panel-model.js";
-import { applyPanelTheme } from "./panel-theme.js";
+import { applyPanelTheme, type PanelRealm } from "./panel-theme.js";
+import {
+  nextSheet,
+  pickerLabel,
+  presetsForRealm,
+  shellRealm,
+  startMinutes,
+  type DockSheet,
+  type StartOptions,
+} from "./panel-shell.js";
 
 /**
  * The side panel page (issue #18): the Dungeon countdown beside any tab, with
  * Pause and End early. Plain DOM, no framework, so the Web Store reviews a
  * small page. Every decision is in `panel-model.ts`; this file only draws.
+ *
+ * Issue #128 reshapes it into a shell: a one-line Dungeon header (tap to
+ * expand Start or Pause/End), a file picker row, an editor placeholder and a
+ * bottom dock. Today's Tasks and Quick-capture now live in the dock's sheets.
  *
  * The countdown is the Service's. The worker hands this page the Service's
  * last report, and the one-second tick below only redraws the difference
@@ -46,11 +59,26 @@ const captureForm = document.getElementById("capture");
 const captureInput = document.getElementById("capture-text") as HTMLTextAreaElement | null;
 const captureStatus = document.getElementById("capture-status");
 const queueList = document.getElementById("queue");
+const tasksOffline = document.getElementById("tasks-offline");
+const noteName = document.getElementById("note-name");
+const sheets: Record<DockSheet, HTMLElement | null> = {
+  today: document.getElementById("sheet-today"),
+  inbox: document.getElementById("sheet-inbox"),
+};
+const dockButtons: Record<DockSheet, HTMLElement | null> = {
+  today: document.getElementById("dock-today"),
+  inbox: document.getElementById("dock-inbox"),
+};
 
 // What the worker last sent beside the timer. `undefined` means not known (offline).
 let quick: QuickPlan | undefined;
 let today: PanelTask[] | undefined;
+let startOptions: StartOptions | undefined;
 let queue: QueuedItem[] = [];
+// Whether the header's detail (Start picker, or Pause and End early) is open, and which dock sheet is.
+let contextRealm: PanelRealm | null = null;
+let expanded = false;
+let openSheet: DockSheet | undefined;
 // The kind of view drawn last, so the one-second tick redraws only on a change
 // and a button is never replaced between a press and its release.
 let drawn: PanelView["kind"] | undefined;
@@ -102,23 +130,6 @@ function sendExtra(request: PanelExtraRequest): void {
   renderSlots();
 }
 
-function quickView(plan: QuickPlan | undefined): HTMLElement {
-  const wrap = el("div", { class: "quick" });
-  if (plan) {
-    const start = el("button", { class: "primary", text: `Start ${quickLabel(plan)}`, attrs: { type: "button" } });
-    start.disabled = busy;
-    start.addEventListener("click", () => sendExtra({ type: "quick-start", id: crypto.randomUUID() }));
-    wrap.append(start, el("p", { class: "allow", text: allowlistLine(plan) }));
-  } else {
-    wrap.append(el("p", { text: "Start a Dungeon in Ascend first. This button then repeats it." }));
-  }
-  const open = el("button", { class: "link", text: "Open Ascend to change", attrs: { type: "button" } });
-  open.addEventListener("click", () => sendExtra({ type: "open-app", id: crypto.randomUUID() }));
-  wrap.append(open);
-  if (problem) wrap.append(el("p", { class: "problem", text: problem, attrs: { role: "alert" } }));
-  return wrap;
-}
-
 /** Redraws today's Tasks and the queued captures. The capture field is never rebuilt, so typing survives. */
 function renderSlots(): void {
   if (tasksSection && tasksList && tasksEmpty) {
@@ -136,19 +147,18 @@ function renderSlots(): void {
     }
     tasksEmpty.hidden = (today ?? []).length > 0;
   }
+  if (tasksOffline) tasksOffline.hidden = online && today !== undefined;
+  if (noteName) noteName.textContent = pickerLabel(undefined);
   if (queueList) {
     queueList.replaceChildren();
     for (const item of queue) queueList.append(el("li", { text: item.label }));
   }
 }
 
-function runView(view: Extract<PanelView, { kind: "run" }>): HTMLElement {
-  const wrap = el("div", { class: "run" });
-  wrap.append(
-    el("div", { class: "clock", text: formatRemaining(view.remainingMs), attrs: { role: "timer", "aria-label": "Time remaining" } }),
-    el("div", { class: "scope", text: view.scope }),
-    el("div", { class: "meta", text: `${view.paused ? "Paused · " : ""}${view.focusedMinutes} min focused` }),
-  );
+/** The header's second block, open or not: Pause, Resume and End early, with the phrase prompt. */
+function runDetail(view: Extract<PanelView, { kind: "run" }>): HTMLElement {
+  const wrap = el("div", { class: "head-detail" });
+  wrap.append(el("div", { class: "meta", text: `${view.paused ? "Paused · " : ""}${view.focusedMinutes} min focused` }));
 
   const buttons = el("div", { class: "buttons" });
   const toggle = el("button", { text: view.paused ? "Resume" : "Pause", attrs: { type: "button" } });
@@ -199,24 +209,81 @@ function runView(view: Extract<PanelView, { kind: "run" }>): HTMLElement {
   return wrap;
 }
 
+/** The header's detail with no run: the current Realm's Presets, the quick start, and a way to the app. */
+function idleDetail(view: Extract<PanelView, { kind: "idle" }>, realm: string | undefined): HTMLElement {
+  const wrap = el("div", { class: "head-detail" });
+  if (view.last) {
+    const scope = view.last.preset ? `${view.last.realm} · ${view.last.preset}` : view.last.realm;
+    wrap.append(el("p", { text: `${endedHeading(view.last.reason)}: ${view.last.focusMinutes} min focused in ${scope}.` }));
+  }
+  const presets = presetsForRealm(realm, startOptions);
+  const buttons = el("div", { class: "buttons" });
+  for (const preset of presets) {
+    const minutes = startMinutes(preset);
+    const start = el("button", { text: `${preset.name} · ${minutes} min`, attrs: { type: "button" } });
+    start.disabled = busy || realm === undefined;
+    start.addEventListener("click", () => {
+      if (realm !== undefined) sendExtra({ type: "start", id: crypto.randomUUID(), realm, preset: preset.name, minutes });
+    });
+    buttons.append(start);
+  }
+  if (quick) {
+    const again = el("button", { class: "primary", text: `Quick: ${quickLabel(quick)}`, attrs: { type: "button" } });
+    again.disabled = busy;
+    again.addEventListener("click", () => sendExtra({ type: "quick-start", id: crypto.randomUUID() }));
+    buttons.append(again);
+  }
+  if (buttons.childElementCount > 0) wrap.append(buttons);
+  if (quick) wrap.append(el("p", { class: "allow", text: allowlistLine(quick) }));
+  else if (presets.length === 0) wrap.append(el("p", { text: "Start a Dungeon in Ascend first. Quick start then repeats it." }));
+  const open = el("button", { class: "link", text: "Open Ascend to change", attrs: { type: "button" } });
+  open.addEventListener("click", () => sendExtra({ type: "open-app", id: crypto.randomUUID() }));
+  wrap.append(open);
+  if (problem) wrap.append(el("p", { class: "problem", text: problem, attrs: { role: "alert" } }));
+  return wrap;
+}
+
+/** The one-line header, and below it the detail while it is open. */
 function render(): void {
   if (!root) return;
   const view = viewFor(online, state, receivedAt, Date.now());
   drawn = view.kind;
   root.replaceChildren();
+  const realm = shellRealm(contextRealm, state?.run, quick, state?.last);
+  const line = el("div", { class: "head-line" });
+  root.append(line);
+
   if (view.kind === "offline") {
+    line.append(el("span", { class: "realm", text: "Ascend is not running" }));
     root.append(
-      el("div", { class: "note" }, el("h1", { text: "Service not running" }), el("p", { text: "Start it from a terminal:" }), el("code", { text: START_COMMAND })),
+      el("div", { class: "head-detail" }, el("p", { text: "Start the Service from a terminal:" }), el("code", { text: START_COMMAND })),
     );
-  } else if (view.kind === "idle") {
-    const note = el("div", { class: "note" }, el("h1", { text: "No Dungeon running" }));
-    if (view.last) {
-      const scope = view.last.preset ? `${view.last.realm} · ${view.last.preset}` : view.last.realm;
-      note.append(el("p", { text: `${endedHeading(view.last.reason)}: ${view.last.focusMinutes} min focused in ${scope}.` }));
+    return;
+  }
+
+  // The leave form only exists while expanded, so asking to end early opens the detail.
+  const open = expanded || leaving;
+  const toggle = el("button", { class: "toggle", attrs: { type: "button", "aria-expanded": String(open) } });
+  toggle.addEventListener("click", () => {
+    expanded = !open;
+    if (!expanded) {
+      leaving = false;
+      phrase = "";
+      problem = undefined;
     }
-    root.append(note, quickView(quick));
+    render();
+  });
+  if (view.kind === "idle") {
+    toggle.append(el("span", { text: "▶ Start" }), el("span", { class: "realm", text: realm ?? "" }));
+    line.append(toggle);
+    if (open) root.append(idleDetail(view, realm));
   } else {
-    root.append(runView(view));
+    toggle.append(
+      el("span", { class: "realm", text: view.scope }),
+      el("span", { class: "clock", text: formatRemaining(view.remainingMs), attrs: { role: "timer", "aria-label": "Time remaining" } }),
+    );
+    line.append(toggle);
+    if (open) root.append(runDetail(view));
   }
 }
 
@@ -228,9 +295,9 @@ function tick(): void {
   const view = viewFor(online, state, receivedAt, Date.now());
   const clock = root?.querySelector(".clock");
   const meta = root?.querySelector(".meta");
-  if (view.kind === "run" && clock && meta) {
+  if (view.kind === "run" && clock) {
     clock.textContent = formatRemaining(view.remainingMs);
-    meta.textContent = `${view.paused ? "Paused · " : ""}${view.focusedMinutes} min focused`;
+    if (meta) meta.textContent = `${view.paused ? "Paused · " : ""}${view.focusedMinutes} min focused`;
     return;
   }
   if (view.kind !== drawn) render();
@@ -238,11 +305,14 @@ function tick(): void {
 
 function handle(message: PanelMessage): void {
   if (message.type === "context") {
+    contextRealm = message.realm;
     applyPanelTheme(document.documentElement, message.realm);
+    render();
     return;
   }
   if (message.type === "extras") {
     quick = message.quick;
+    startOptions = message.start;
     today = message.today;
     queue = message.queue;
     render();
@@ -255,6 +325,8 @@ function handle(message: PanelMessage): void {
     if (message.ok && captureInput) captureInput.value = "";
   }
   if (message.type === "snapshot") {
+    // A run starting or ending changes what the header's detail holds, so it closes.
+    if (Boolean(message.state?.run) !== Boolean(state?.run)) expanded = false;
     online = message.online;
     state = message.state;
     receivedAt = Date.now();
@@ -263,6 +335,7 @@ function handle(message: PanelMessage): void {
     // Offline, nothing from the Service may look current.
     if (!online) {
       quick = undefined;
+      startOptions = undefined;
       today = undefined;
     }
   } else if (pending.delete(message.id)) {
@@ -288,6 +361,21 @@ function submitCapture(): void {
   }
   if (captureStatus) captureStatus.textContent = "Saving...";
   port.postMessage({ type: "capture", id: crypto.randomUUID(), text });
+}
+
+/** Slides the pressed dock button's sheet up, or the open one back down. */
+function showSheet(): void {
+  for (const name of ["today", "inbox"] as const) {
+    const open = openSheet === name;
+    sheets[name]?.classList.toggle("open", open);
+    dockButtons[name]?.setAttribute("aria-expanded", String(open));
+  }
+}
+for (const name of ["today", "inbox"] as const) {
+  dockButtons[name]?.addEventListener("click", () => {
+    openSheet = nextSheet(openSheet, name);
+    showSheet();
+  });
 }
 
 captureForm?.addEventListener("submit", (event) => {

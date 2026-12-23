@@ -1,5 +1,6 @@
 import { focusMillis, type SessionEndReason } from "@ascend/shared";
 import type { PanelRealm } from "./panel-theme.js";
+import { parseStartRequest, type StartOptions, type StartRequest } from "./panel-shell.js";
 
 /**
  * What the side panel and the worker say to each other, and the panel's whole
@@ -321,6 +322,8 @@ export interface QueuedItem {
 /** Worker to panel, after a read: the data beside the timer. */
 export interface PanelExtras {
   type: "extras";
+  /** The Presets and Realm settings the start picker needs; `undefined` while offline. */
+  start?: StartOptions | undefined;
   /** `undefined` while offline or when there is no earlier Dungeon to start. */
   quick: QuickPlan | undefined;
   /** `undefined` while offline, so a stale list is never shown as today's. */
@@ -334,7 +337,8 @@ export type PanelExtraRequest =
   | { type: "quick-start"; id: string }
   | { type: "open-app"; id: string }
   | { type: "capture"; id: string; text: string }
-  | { type: "tick"; id: string; path: string; line: number; done: boolean };
+  | { type: "tick"; id: string; path: string; line: number; done: boolean }
+  | StartRequest;
 
 /** The longest Quick-capture the panel accepts, in characters. */
 export const CAPTURE_MAX = 2_000;
@@ -359,6 +363,7 @@ export function parseExtraRequest(value: unknown): PanelExtraRequest | undefined
   const raw = value as Record<string, unknown>;
   const { type, id } = raw;
   if (typeof id !== "string" || id.length === 0) return undefined;
+  if (type === "start") return parseStartRequest(value);
   if (type === "quick-start" || type === "open-app") return { type, id };
   if (type === "capture") {
     const text = captureText(raw.text);
