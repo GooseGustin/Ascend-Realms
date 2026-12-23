@@ -151,6 +151,11 @@ export type GitOperation = "merge" | "rebase" | "cherry-pick" | "revert";
 
 /** The vault repository's state, as `GET /api/git` reports it. */
 export interface GitStatus {
+  /**
+   * Whether the `git` program is installed. While false the Service spawns
+   * nothing and the app shows no git prompt or indicator.
+   */
+  available: boolean;
   repo: boolean;
   nestedIn: string | undefined;
   dirty: number;

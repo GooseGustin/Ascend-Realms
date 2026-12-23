@@ -521,7 +521,8 @@ export const api = {
 
   // Git
   git: {
-    status: () => request<GitStatus>("/api/git"),
+    /** `probe` makes the Service look for the git program again; Settings sends it on open. */
+    status: (probe = false) => request<GitStatus>(probe ? "/api/git?probe=1" : "/api/git"),
     init: () => request<{ ok: boolean; message: string }>("/api/git/init", { method: "POST" }),
     enable: () => request<{ ok: boolean; message: string }>("/api/git/enable", { method: "POST" }),
     decline: () => request<{ ok: boolean; message: string }>("/api/git/decline", { method: "POST" }),

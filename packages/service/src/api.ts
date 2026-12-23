@@ -985,6 +985,9 @@ export async function handleRequest(request: Request, context: RequestContext): 
         return sendJson({ ok: false, message: "Git is not available" }, { status: 503 }, request, port);
       }
       if (url.pathname === "/api/git" && request.method === "GET") {
+        // `?probe=1` is what the app sends when Settings opens, so a git
+        // installed since the Service started is noticed without a restart.
+        if (url.searchParams.get("probe") === "1") await git.detectGit(gitContext);
         return sendJson(await git.gitStatus(gitContext), {}, request, port);
       }
       if (url.pathname === "/api/git/init" && request.method === "POST") {

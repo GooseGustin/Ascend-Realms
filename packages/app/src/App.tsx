@@ -659,6 +659,20 @@ export function App() {
       await openNote(path);
     }, `Unable to open ${path}`);
 
+  /**
+   * Asks the Service to look for the git program again, so installing git
+   * later is noticed when Settings opens. Failure is silent: git is optional.
+   */
+  const recheckGit = async () => {
+    try {
+      const [gitStatusData, statusData] = await Promise.all([api.git.status(true), api.status()]);
+      setGitStatus(gitStatusData);
+      setStatus({ ok: statusData.ok, port: statusData.port, gitState: statusData.gitState });
+    } catch {
+      // The next load or poll reports it.
+    }
+  };
+
   const handleGitInitialize = () =>
     void guard(async () => {
       await api.git.init();
@@ -1301,7 +1315,10 @@ export function App() {
         onSelect={selectRealm}
         onCreate={() => setCreatingRealm(true)}
         onGitIndicatorClick={() => setShowGitConsent(true)}
-        onOpenSettings={() => setRealmSettings("realms")}
+        onOpenSettings={() => {
+          setRealmSettings("realms");
+          void recheckGit();
+        }}
         onPickTheme={(palette) =>
           void guard(async () => {
             await api.setRealmView(selectedRealm, {
@@ -1360,7 +1377,7 @@ export function App() {
         />
       )}
 
-      {showGitConsent && gitStatus && (
+      {showGitConsent && gitStatus?.available && (
         <div className="overlay" role="dialog" aria-modal="true" aria-label="Git Consent">
           <div className="overlay-card" style={{ maxWidth: 480 }}>
             <GitConsentPanel

@@ -53,6 +53,10 @@ export interface GitHalt {
 export interface GitContext {
   vault: string;
   database: Database;
+  /** The program to run; `git` outside tests, which point it at a missing name. */
+  gitBinary: string;
+  /** Whether the last {@link detectGit} found the program; while false nothing is spawned. */
+  available: boolean;
   /** An empty directory outside the vault, given to git as `core.hooksPath`. */
   hooksPath: string;
   phase: GitPhase;
@@ -67,6 +71,8 @@ export interface GitContext {
 /** Options for {@link createGitContext}. */
 export interface GitContextOptions {
   hooksPath: string;
+  /** Overrides the program name; tests use a name that does not exist. */
+  gitBinary?: string | undefined;
   localTimeoutMs?: number | undefined;
   networkTimeoutMs?: number | undefined;
   onHalted?: ((halt: GitHalt) => void) | undefined;
@@ -79,9 +85,11 @@ export async function createGitContext(
   options: GitContextOptions,
 ): Promise<GitContext> {
   await mkdir(options.hooksPath, { recursive: true });
-  return {
+  const context: GitContext = {
     vault,
     database,
+    gitBinary: options.gitBinary ?? "git",
+    available: false,
     hooksPath: options.hooksPath,
     phase: getHalted(database) ? "halted" : "idle",
     status: undefined,
@@ -89,6 +97,28 @@ export async function createGitContext(
     networkTimeoutMs: options.networkTimeoutMs ?? NETWORK_TIMEOUT_MS,
     onHalted: options.onHalted,
   };
+  await detectGit(context);
+  return context;
+}
+
+/**
+ * Probes `git --version` and records whether the program exists. Run at start
+ * and whenever Settings opens, so installing git later is noticed without a
+ * restart. A missing binary makes `spawn` throw; that is the answer, not an
+ * error, so it never escapes.
+ */
+export async function detectGit(context: GitContext): Promise<boolean> {
+  try {
+    const proc = spawn([context.gitBinary, "--version"], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const limit = delay(context.localTimeoutMs);
+    const finished = await Promise.race([proc.exited.then(() => true), limit.promise.then(() => false)]);
+    limit.cancel();
+    if (!finished) proc.kill();
+    context.available = finished && (await proc.exited) === 0;
+  } catch {
+    context.available = false;
+  }
+  return context.available;
 }
 
 interface GitResult {
@@ -113,9 +143,12 @@ async function runGit(
   args: string[],
   options: { network?: boolean; cwd?: string } = {},
 ): Promise<GitResult> {
+  // Without the program there is nothing to run; failing here keeps every
+  // route from spawning git, so each reports "not a repository" or a refusal.
+  if (!context.available) return { stdout: "", stderr: "git is not installed", exitCode: -1, timedOut: false };
   const proc = spawn(
     [
-      "git",
+      context.gitBinary,
       "-c",
       "core.autocrlf=false",
       "-c",
@@ -307,6 +340,7 @@ function halt(context: GitContext, paths: string[], message: string): void {
  * who pressed a button sees why nothing happened.
  */
 function refusal(context: GitContext, found: Probe): string | undefined {
+  if (!context.available) return "Git is not installed";
   if (!found.repo) {
     return found.nestedIn ? `Vault is nested in parent repository at ${found.nestedIn}` : "Not a repository";
   }
@@ -320,6 +354,7 @@ function refusal(context: GitContext, found: Probe): string | undefined {
 
 /** Initialises the vault as a repository, makes sure the cache is ignored, and commits a first snapshot. */
 export async function gitInit(context: GitContext): Promise<{ ok: boolean; message: string }> {
+  if (!context.available) return { ok: false, message: "Git is not installed" };
   const found = await probe(context);
   if (found.repo) return { ok: false, message: "Vault is already a repository" };
   if (found.nestedIn) return { ok: false, message: `Vault is nested in parent repository at ${found.nestedIn}` };
@@ -371,6 +406,7 @@ async function ensureIgnored(file: string): Promise<void> {
 
 /** Records consent for a vault that is already its own repository. */
 export async function gitEnable(context: GitContext): Promise<{ ok: boolean; message: string }> {
+  if (!context.available) return { ok: false, message: "Git is not installed" };
   const found = await probe(context);
   if (!found.repo) {
     if (found.nestedIn) return { ok: false, message: `Vault is nested in parent repository at ${found.nestedIn}` };
@@ -391,6 +427,7 @@ export async function gitStatus(context: GitContext): Promise<GitStatus> {
   const found = await probe(context);
   const halted = getHalted(context.database);
   const common = {
+    available: context.available,
     halted,
     haltedPaths: halted ? getHaltedPaths(context.database) : [],
     phase: context.phase,
