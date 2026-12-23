@@ -169,16 +169,43 @@ export function filesErrorText(code: string): string {
   }
 }
 
-/** What the file row says about the autosave. */
-export type SaveStatus = "saved" | "saving" | "unsaved" | { error: string };
+/**
+ * What the file row says about the autosave. `conflict` is a refused save
+ * (the file changed elsewhere); `offline` is text held in memory while the
+ * socket is down.
+ */
+export type SaveStatus = "saved" | "saving" | "unsaved" | "conflict" | "offline" | { error: string };
+
+/** Worker to panel: some note changed in the vault, so an open note may be stale (issue #130). */
+export interface FilesChangedMessage {
+  type: "files-changed";
+}
 
 /** The pause after the last keystroke before a save, in milliseconds. */
 export const AUTOSAVE_DELAY_MS = 800;
 
+/** Error codes that mean "the Service could not be reached", not "the Service said no". */
+const UNREACHABLE = new Set(["not_connected", "closed", "timeout"]);
+
+/** A refusal from the Service, keeping its code so the autosave can tell a conflict from the rest. */
+export class FilesError extends Error {
+  readonly code: string;
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function codeOf(caught: unknown): string {
+  return caught instanceof FilesError ? caught.code : "error";
+}
+
 /** What the autosave controller needs from its host. */
 export interface AutosaveDeps {
-  /** Saves `content` against `baseVersion`; resolves with the new version or rejects with the refusal. */
+  /** Saves `content` against `baseVersion`; resolves with the new version or rejects with a `FilesError`. */
   save(path: string, content: string, baseVersion: string): Promise<OpenNote>;
+  /** Reads the note as it is now, for Reload, Keep mine and the quiet refresh. */
+  read(path: string): Promise<OpenNote>;
   /** Told whenever the status changes. */
   onStatus(status: SaveStatus): void;
   setTimer(callback: () => void, ms: number): unknown;
@@ -189,20 +216,47 @@ export interface AutosaveDeps {
 export interface Autosave {
   /** Starts tracking a note just read; any pending save of the previous one is dropped. */
   open(note: OpenNote): void;
-  /** The text changed: a save follows once typing pauses. */
+  /** The text changed: a save follows once typing pauses (held in memory while offline or in conflict). */
   edit(content: string): void;
   /** Saves now, if there is anything unsaved. */
   flush(): Promise<void>;
   /** Stops tracking, as when the Realm changes under the editor. */
   close(): void;
+  /**
+   * True while typed text has not reached the file (pending, refused, held
+   * offline or failed). The panel must not replace the editor then.
+   */
+  hasUnsaved(): boolean;
+  /** True while a refused save waits for Reload or Keep mine. */
+  inConflict(): boolean;
+  /** The socket opened or closed. Coming back flushes held text, still against its base version. */
+  setOnline(online: boolean): Promise<void>;
+  /** Reload: drops the typed text for the file's current text and version. Resolves with the note, or undefined if nothing is open. */
+  reload(): Promise<OpenNote | undefined>;
+  /**
+   * Keep mine: re-reads the current version and saves the typed text over it
+   * with that version. It goes through the same version check as any save, so
+   * a file that changed again meanwhile shows the conflict again.
+   */
+  keepMine(): Promise<void>;
+  /**
+   * The vault changed: quietly re-reads the open note. Resolves with the new
+   * note only when nothing unsaved exists, the version moved and the editor
+   * should show it; never with a note that would overwrite typed text.
+   */
+  refresh(): Promise<OpenNote | undefined>;
 }
 
 /**
  * Saves a note about 800 ms after typing stops, each save quoting the version
  * the last read or save returned. One save runs at a time: text typed while it
  * is out is saved by the next one, so a slow answer never overwrites newer
- * text with older. A refused save keeps the typed text and stops retrying
- * until the next keystroke; the conflict screen is a later slice.
+ * text with older.
+ *
+ * A save refused with `note_conflict` stops the autosave until the user picks
+ * Reload or Keep mine; the typed text stays in `latest`. There is deliberately
+ * no path that skips the version check. While offline, text is held in memory
+ * and flushed when the socket returns.
  */
 export function createAutosave(deps: AutosaveDeps): Autosave {
   let current: OpenNote | undefined;
@@ -210,6 +264,10 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
   let saved = "";
   let timer: unknown;
   let running: Promise<void> | undefined;
+  let online = true;
+  let conflict = false;
+  // Set by a failed save that was not a conflict: the text is kept, and the next keystroke or flush retries.
+  let failed = false;
   // Bumped on open and close, so a save that was out when the note changed cannot touch the new one.
   let epoch = 0;
 
@@ -218,11 +276,18 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
     timer = undefined;
   };
 
+  const dirty = (): boolean => current !== undefined && latest !== saved;
+
   const run = async (): Promise<void> => {
-    if (!current || latest === saved) return;
+    if (!current || latest === saved || conflict) return;
+    if (!online) {
+      deps.onStatus("offline");
+      return;
+    }
     const mine = epoch;
     const sending = latest;
     const target = current;
+    failed = false;
     deps.onStatus("saving");
     try {
       const note = await deps.save(target.path, sending, target.version);
@@ -233,7 +298,18 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
       if (latest !== saved) await run();
     } catch (caught) {
       if (mine !== epoch) return;
-      deps.onStatus({ error: caught instanceof Error ? caught.message : "Could not save" });
+      const code = codeOf(caught);
+      if (code === "note_conflict") {
+        conflict = true;
+        deps.onStatus("conflict");
+      } else if (UNREACHABLE.has(code)) {
+        // Hold the text; the socket coming back flushes it.
+        online = false;
+        deps.onStatus("offline");
+      } else {
+        failed = true;
+        deps.onStatus({ error: caught instanceof Error ? caught.message : "Could not save" });
+      }
     }
   };
 
@@ -244,6 +320,11 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
     return running;
   };
 
+  const flush = async (): Promise<void> => {
+    clear();
+    await start();
+  };
+
   return {
     open(note) {
       clear();
@@ -251,14 +332,25 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
       current = note;
       latest = note.content;
       saved = note.content;
+      conflict = false;
+      failed = false;
       deps.onStatus("saved");
     },
     edit(content) {
       if (!current) return;
       latest = content;
       clear();
+      if (conflict) {
+        deps.onStatus("conflict");
+        return;
+      }
       if (latest === saved) {
         deps.onStatus("saved");
+        return;
+      }
+      if (!online) {
+        // Held: no timer, so nothing retries against a dead socket.
+        deps.onStatus("offline");
         return;
       }
       deps.onStatus("unsaved");
@@ -267,16 +359,75 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
         void start();
       }, AUTOSAVE_DELAY_MS);
     },
-    async flush() {
-      clear();
-      await start();
-    },
+    flush,
     close() {
       clear();
       epoch += 1;
       current = undefined;
       latest = "";
       saved = "";
+      conflict = false;
+      failed = false;
+    },
+    hasUnsaved: () => dirty() || conflict || failed,
+    inConflict: () => conflict,
+    async setOnline(next) {
+      if (online === next) return;
+      online = next;
+      if (!next) {
+        clear();
+        if (dirty() && !conflict) deps.onStatus("offline");
+        return;
+      }
+      if (conflict) {
+        deps.onStatus("conflict");
+        return;
+      }
+      if (dirty()) await flush();
+    },
+    async reload() {
+      if (!current) return undefined;
+      const mine = epoch;
+      const fresh = await deps.read(current.path);
+      if (mine !== epoch) return undefined;
+      clear();
+      current = fresh;
+      latest = fresh.content;
+      saved = fresh.content;
+      conflict = false;
+      failed = false;
+      deps.onStatus("saved");
+      return fresh;
+    },
+    async keepMine() {
+      if (!current) return;
+      const mine = epoch;
+      const fresh = await deps.read(current.path);
+      if (mine !== epoch) return;
+      clear();
+      // Adopt the file's version but not its text, so `latest` differs and the save below sends the typed text.
+      current = fresh;
+      saved = fresh.content;
+      conflict = false;
+      failed = false;
+      if (latest === saved) {
+        deps.onStatus("saved");
+        return;
+      }
+      await start();
+    },
+    async refresh() {
+      if (!current || dirty() || conflict || failed || running || !online) return undefined;
+      const mine = epoch;
+      const before = current;
+      const fresh = await deps.read(before.path);
+      // Typing, a save or a note switch during the read: the read is stale, so drop it.
+      if (mine !== epoch || current !== before || dirty() || conflict || running) return undefined;
+      if (fresh.version === before.version && fresh.content === before.content) return undefined;
+      current = fresh;
+      latest = fresh.content;
+      saved = fresh.content;
+      return fresh;
     },
   };
 }

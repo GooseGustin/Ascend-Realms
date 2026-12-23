@@ -1,5 +1,5 @@
 import { focusMillis, type SessionEndReason } from "@ascend/shared";
-import type { FilesMessage } from "./panel-files.js";
+import type { FilesChangedMessage, FilesMessage } from "./panel-files.js";
 import type { PanelRealm } from "./panel-theme.js";
 import { parseStartRequest, type StartOptions, type StartRequest } from "./panel-shell.js";
 import { parseAddTask, type AddTaskRequest } from "./panel-today.js";
@@ -86,7 +86,8 @@ export type PanelMessage =
   | { type: "result"; id: string; ok: false; error: string; outcome?: string }
   | PanelExtras
   | PanelContextMessage
-  | FilesMessage;
+  | FilesMessage
+  | FilesChangedMessage;
 
 /** Panel to worker. */
 export interface PanelRequest {

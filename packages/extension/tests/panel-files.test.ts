@@ -140,6 +140,7 @@ describe("createAutosave", () => {
         version += 1;
         return { path, content, version: `v${version}` };
       },
+      read: async (path) => ({ path, content: "disk", version: "vr" }),
       onStatus: (status) => void statuses.push(status),
       setTimer: (callback, ms) => {
         next += 1;

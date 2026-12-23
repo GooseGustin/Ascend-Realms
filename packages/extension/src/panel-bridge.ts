@@ -269,6 +269,8 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
         refreshExtras();
       } else if (type === INDEX_CHANGED_EVENT) {
         refreshExtras();
+        // The open note may have changed: the panel re-reads it only if it has no unsaved text (#130).
+        for (const each of ports) each.postMessage({ type: "files-changed" });
         // A Realm's theme is edited in `.realm.md`, which arrives as an index change.
         refreshContext();
       } else if (type === PANEL_CONTEXT_EVENT) {

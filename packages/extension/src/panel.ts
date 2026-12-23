@@ -320,7 +320,7 @@ function tick(): void {
 }
 
 function handle(message: PanelMessage): void {
-  if (message.type === "files-result") {
+  if (message.type === "files-result" || message.type === "files-changed") {
     files.handle(message);
     return;
   }
