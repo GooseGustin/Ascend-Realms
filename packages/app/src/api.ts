@@ -290,11 +290,19 @@ export const api = {
   reviewCard: (review: CardReviewRequest) =>
     request<CardReviewResult>("/api/cards/review", { method: "POST", body: JSON.stringify(review) }),
   notes: (path: string) => request<Note>(`/api/notes/${encodeURIComponent(path)}`),
-  createNote: (realm: string, title: string, path?: string, content = "") =>
+  createNote: (realm: string, title: string, path?: string, content = "", isPrivate = false) =>
     request<Note>("/api/notes", {
       method: "POST",
-      body: JSON.stringify({ realm, title, content, ...(path ? { path } : {}) }),
+      body: JSON.stringify({
+        realm,
+        title,
+        content,
+        ...(path ? { path } : {}),
+        ...(isPrivate ? { private: true } : {}),
+      }),
     }),
+  /** The vault paths marked Private: files, folders and Realms listed in `.gitignore`. */
+  privatePaths: () => request<{ paths: string[] }>("/api/private"),
   /**
    * Saves a note over the version it was loaded at. If the file changed since,
    * in Obsidian or anywhere else, the Service answers 409 and writes nothing;

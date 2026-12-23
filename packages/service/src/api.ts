@@ -51,6 +51,8 @@ import {
 } from "./inbox.js";
 import * as trash from "./trash.js";
 import * as git from "./git.js";
+import { addPrivate, listPrivate, removePrivate } from "./private-notes.js";
+import { replaceFrontmatterEntry } from "./frontmatter.js";
 import type { GitContext } from "./git.js";
 import { type CommitSchedule, runGitSettings } from "./commit-schedule.js";
 import { renameSchema, moveSchema, copySchema, trashRestoreSchema } from "./validation.js";
@@ -748,6 +750,7 @@ export async function handleRequest(request: Request, context: RequestContext): 
         title?: string;
         content: string;
         realm?: string;
+        private?: boolean;
       }>(request);
       const realm = body.realm ?? "Core";
       const notePath =
@@ -763,12 +766,19 @@ export async function handleRequest(request: Request, context: RequestContext): 
       // The check and the write share one lock, so two creates cannot both
       // pass the check and the second overwrite the first.
       const target = (await resolveVaultNote(context.vault, notePath)).absolute;
+      // A private note is listed in `.gitignore` before it exists, so no
+      // commit can land between the file appearing and the line. The
+      // frontmatter is safe to touch because the note is new.
+      const marked = body.private === true ? await addPrivate(context.vault, notePath, context.git) : undefined;
+      const content = marked ? replaceFrontmatterEntry(body.content ?? "", "steward", "never") : body.content;
       const created = await withFileLock(target, async () =>
         (await Bun.file(target).exists())
           ? undefined
-          : saveNote(context.vault, notePath, body.content),
+          : saveNote(context.vault, notePath, content),
       );
       if (!created) {
+        // The name was taken: the entry is dropped if this request added it.
+        if (marked?.added) await removePrivate(context.vault, notePath);
         return sendError(
           `A note already exists at ${notePath}. Choose another name.`,
           409,
@@ -779,6 +789,20 @@ export async function handleRequest(request: Request, context: RequestContext): 
       }
       await reindexNote(context.database, context.vault, created.path);
       return sendJson(created, {}, request, port);
+    }
+    // Private paths: listed in the vault's `.gitignore`, never committed.
+    if (url.pathname === "/api/private" && request.method === "GET") {
+      return sendJson({ paths: await listPrivate(context.vault) }, {}, request, port);
+    }
+    if (url.pathname === "/api/private" && request.method === "POST") {
+      const body = await readBody<{ path?: unknown }>(request);
+      if (typeof body.path !== "string") return sendError("A path is required", 400, undefined, request, port);
+      return sendJson(await addPrivate(context.vault, body.path, context.git), {}, request, port);
+    }
+    if (url.pathname === "/api/private/remove" && request.method === "POST") {
+      const body = await readBody<{ path?: unknown }>(request);
+      if (typeof body.path !== "string") return sendError("A path is required", 400, undefined, request, port);
+      return sendJson({ removed: await removePrivate(context.vault, body.path) }, {}, request, port);
     }
     if (url.pathname === "/api/tasks" && request.method === "GET") {
       return sendJson(
