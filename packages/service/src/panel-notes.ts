@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { localDateString } from "@ascend/shared";
 import { parseFrontmatter } from "./frontmatter.js";
 import { toFtsQuery } from "./indexer.js";
-import { OperationError, saveNoteAndIndex, type OperationContext } from "./operations.js";
+import { createNoteAndIndex, OperationError, saveNoteAndIndex, type OperationContext } from "./operations.js";
 import { isPrivate, listPrivate } from "./private-notes.js";
 import { resolveVaultNote } from "./vault-path.js";
 import { dailyNotePath, readNote } from "./vault.js";
@@ -180,6 +180,60 @@ export async function readPanelNote(context: PanelNoteContext, value: unknown) {
   const note = await readNote(context.vault, relative);
   if (stewardNever(note.content)) throw refused();
   return note;
+}
+
+/** Longest single file or folder name, and longest whole path, a panel may create. */
+const NAME_MAX = 120;
+const PATH_MAX = 240;
+
+/**
+ * The lexical rules for a path the panel asks to create, on top of the vault
+ * guard's. `.`, `..` and empty segments are left to that guard (so they come
+ * back `forbidden`, like any traversal); this refuses the rest that would make
+ * a poor or hidden note: a leading dot (`.realm.md` included), characters
+ * Windows cannot hold, a blank stem, and names too long to sync.
+ */
+function checkNewName(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > PATH_MAX) {
+    throw new OperationError("invalid_payload", "A note path is required (up to 240 characters)");
+  }
+  const bad = (reason: string): never => {
+    throw new OperationError("invalid_payload", reason);
+  };
+  const segments = value.split("/");
+  segments.forEach((segment, index) => {
+    if (segment === "" || segment === "." || segment === "..") return;
+    if (segment.startsWith(".")) bad("A name cannot start with a dot");
+    if (/[<>"|?*]/.test(segment)) bad('A name cannot contain < > " | ? or *');
+    if (segment.length > NAME_MAX) bad("A name is too long");
+    if (index === segments.length - 1 && segment.replace(/\.md$/, "").trim() === "") bad("A note needs a name");
+  });
+  return value.endsWith(".md") ? value : `${value}.md`;
+}
+
+/**
+ * Creates one new note the panel names, inside the active Realm. The path
+ * goes through the same checks as read and save (canonical resolution, Realm
+ * prefix, Private) before anything is written, and an existing file is refused
+ * as `note_exists` rather than overwritten. The new note starts with a title
+ * line, and the returned note carries the version autosave quotes next.
+ */
+export async function createPanelNote(context: PanelNoteContext, value: unknown) {
+  const requested = checkNewName(value);
+  const realm = requireRealm(context.database);
+  let relative: string;
+  try {
+    ({ relative } = await resolveVaultNote(context.vault, requested));
+  } catch {
+    throw refused();
+  }
+  if (!relative.startsWith(`${realm}/`)) throw refused();
+  if (isPrivate(await listPrivate(context.vault), relative)) throw refused();
+  // A hidden note must not answer "already exists", which would confirm it is there.
+  const existing = await readNote(context.vault, relative).catch(() => undefined);
+  if (existing && stewardNever(existing.content)) throw refused();
+  const title = (relative.split("/").pop() ?? relative).replace(/\.md$/, "");
+  return createNoteAndIndex(context, relative, `# ${title}\n\n`);
 }
 
 /**

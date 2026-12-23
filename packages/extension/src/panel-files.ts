@@ -17,6 +17,7 @@ export const FILES_COMMANDS = {
   search: "panel.note.search",
   read: "panel.note.read",
   save: "panel.note.save",
+  create: "panel.note.create",
 } as const;
 
 /** Longest note the panel will send in one save, in characters. */
@@ -30,7 +31,8 @@ export type FilesRequest =
   | { type: "files"; id: string; op: "list" }
   | { type: "files"; id: string; op: "search"; query: string }
   | { type: "files"; id: string; op: "read"; path: string }
-  | { type: "files"; id: string; op: "save"; path: string; content: string; baseVersion: string };
+  | { type: "files"; id: string; op: "save"; path: string; content: string; baseVersion: string }
+  | { type: "files"; id: string; op: "create"; path: string };
 
 /** One note in the picker, as the Service listed it. */
 export interface FileEntry {
@@ -50,7 +52,7 @@ export interface OpenNote {
 /** Worker to panel: the answer to one `FilesRequest`. */
 export type FilesMessage =
   | { type: "files-result"; id: string; ok: true; op: "list" | "search"; notes: FileEntry[] }
-  | { type: "files-result"; id: string; ok: true; op: "read" | "save"; note: OpenNote }
+  | { type: "files-result"; id: string; ok: true; op: "read" | "save" | "create"; note: OpenNote }
   | { type: "files-result"; id: string; ok: false; op: FilesRequest["op"]; error: string; code: string };
 
 function text(value: unknown, max: number): string | undefined {
@@ -83,6 +85,10 @@ export function parseFilesRequest(value: unknown): FilesRequest | undefined {
       if (typeof raw.content !== "string" || raw.content.length > FILES_CONTENT_MAX) return undefined;
       return { type: "files", id, op: "save", path, content: raw.content, baseVersion };
     }
+    case "create": {
+      const path = text(raw.path, TEXT_MAX);
+      return path === undefined ? undefined : { type: "files", id, op: "create", path };
+    }
     default:
       return undefined;
   }
@@ -96,6 +102,7 @@ export function filesPayload(request: FilesRequest): Record<string, unknown> {
     case "search":
       return { query: request.query };
     case "read":
+    case "create":
       return { path: request.path };
     case "save":
       return { path: request.path, content: request.content, baseVersion: request.baseVersion };
@@ -157,6 +164,10 @@ export function filesErrorText(code: string): string {
       return "Open a Realm in Ascend to see its notes.";
     case "note_conflict":
       return "This note changed elsewhere, so it was not saved.";
+    case "note_exists":
+      return "A note with that name already exists.";
+    case "invalid_payload":
+      return "That name cannot be used. Avoid dots at the start and < > \" | ? *.";
     case "not_found":
     case "note_not_found":
       return "That note no longer exists.";
@@ -167,6 +178,37 @@ export function filesErrorText(code: string): string {
     default:
       return "That did not work. Try again.";
   }
+}
+
+/**
+ * The path to ask the Service to create: the Realm, a Realm-relative folder
+ * ("" for the Realm root) and a typed name. Returns `undefined` for an empty
+ * name or one holding a separator, since the folder select, not the name field,
+ * is where a folder is chosen. This only shapes the request; the Service
+ * validates the name and keeps it inside the Realm.
+ */
+export function newNotePath(realm: string | null, folder: string, name: string): string | undefined {
+  const stem = name.trim();
+  if (realm === null || stem === "" || /[\\/]/.test(stem)) return undefined;
+  const parts = [realm, ...folder.split("/").filter((part) => part !== ""), stem];
+  return parts.join("/");
+}
+
+/**
+ * The folders of a Realm worth offering for a new note, as Realm-relative
+ * paths with "" (the Realm root) first. They are read off the notes the picker
+ * already lists, so a folder with no notes yet is not offered.
+ */
+export function folderChoices(realm: string | null, paths: string[]): string[] {
+  const folders = new Set<string>();
+  if (realm !== null) {
+    for (const path of paths) {
+      if (!path.startsWith(`${realm}/`)) continue;
+      const parts = path.slice(realm.length + 1).split("/").slice(0, -1);
+      for (let depth = 1; depth <= parts.length; depth += 1) folders.add(parts.slice(0, depth).join("/"));
+    }
+  }
+  return ["", ...[...folders].sort()];
 }
 
 /**

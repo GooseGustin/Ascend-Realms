@@ -171,7 +171,7 @@
         text-decoration: underline;
       }
 
-      /* File picker row. Search and "+" do nothing until later slices. */
+      /* File picker row: the name, the save status, Search and "+ New note". */
       #picker {
         flex: none;
         display: flex;
@@ -216,6 +216,23 @@
       }
       #file-list[hidden] {
         display: none;
+      }
+      #new-form {
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 4px 8px 8px;
+        border-bottom: 1px solid var(--line);
+        background: var(--fill);
+      }
+      #new-form[hidden] {
+        display: none;
+      }
+      #new-form select,
+      #new-form input {
+        width: 100%;
+        box-sizing: border-box;
       }
       #file-query {
         width: 100%;
@@ -388,13 +405,22 @@
         <button type="button" id="note-name" class="link-plain" aria-label="Choose a note">No note open</button>
         <span id="save-status" class="status" role="status"></span>
         <button type="button" id="picker-search" aria-label="Search notes" aria-expanded="false" aria-controls="file-list">&#128269;</button>
-        <button type="button" id="picker-new" aria-label="New note" disabled>+</button>
+        <button type="button" id="picker-new" aria-label="New note" aria-expanded="false" aria-controls="new-form">+</button>
       </div>
       <div id="file-list" hidden>
         <input id="file-query" type="search" autocomplete="off" aria-label="Search notes" placeholder="Search this Realm" />
         <ul id="file-items"></ul>
         <p id="file-note" class="status"></p>
       </div>
+      <form id="new-form" hidden>
+        <label>Folder <select id="new-folder" aria-label="Folder for the new note"></select></label>
+        <input id="new-name" type="text" autocomplete="off" aria-label="Name of the new note" placeholder="Note name" />
+        <div class="buttons">
+          <button type="button" id="new-cancel">Cancel</button>
+          <button type="submit" class="primary" id="new-create">Create</button>
+        </div>
+        <p id="new-msg" class="status problem" role="alert" hidden></p>
+      </form>
       <main id="editor">
         <p id="editor-msg" class="status" hidden></p>
         <div id="conflict-banner" class="strip" role="alert" hidden>
