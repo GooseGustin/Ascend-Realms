@@ -1,6 +1,7 @@
 import { focusMillis, type SessionEndReason } from "@ascend/shared";
 import type { PanelRealm } from "./panel-theme.js";
 import { parseStartRequest, type StartOptions, type StartRequest } from "./panel-shell.js";
+import { parseAddTask, type AddTaskRequest } from "./panel-today.js";
 
 /**
  * What the side panel and the worker say to each other, and the panel's whole
@@ -328,6 +329,8 @@ export interface PanelExtras {
   quick: QuickPlan | undefined;
   /** `undefined` while offline, so a stale list is never shown as today's. */
   today: PanelTask[] | undefined;
+  /** How many of today's open Tasks belong to other Realms than the active one (issue #131). */
+  others: number;
   /** What the outbox holds. Known offline too: it lives in the browser. */
   queue: QueuedItem[];
 }
@@ -338,6 +341,7 @@ export type PanelExtraRequest =
   | { type: "open-app"; id: string }
   | { type: "capture"; id: string; text: string }
   | { type: "tick"; id: string; path: string; line: number; done: boolean }
+  | AddTaskRequest
   | StartRequest;
 
 /** The longest Quick-capture the panel accepts, in characters. */
@@ -364,6 +368,7 @@ export function parseExtraRequest(value: unknown): PanelExtraRequest | undefined
   const { type, id } = raw;
   if (typeof id !== "string" || id.length === 0) return undefined;
   if (type === "start") return parseStartRequest(value);
+  if (type === "add-task") return parseAddTask(raw);
   if (type === "quick-start" || type === "open-app") return { type, id };
   if (type === "capture") {
     const text = captureText(raw.text);

@@ -197,6 +197,78 @@ describe("today's Tasks", () => {
     expect(body).toContain("- [x] tag the release");
     expect((await tasks()).map((task) => task.text)).toEqual(["other"]);
   });
+
+  // Issue #131: the list follows the Realm in front, which the Service decides.
+  type Today = { date: string; realm: string | null; tasks: Task[]; others: number };
+
+  async function plan(realm: string, text: string): Promise<void> {
+    const made = await ok<Task>("task.create", { realm, text });
+    await ok("task.commit", { path: made.path, blockId: made.blockId, date: TODAY });
+  }
+
+  test("with no Realm in front it lists everything and counts no others", async () => {
+    await plan("Coding", "from coding");
+    await plan("Core", "from core");
+    const reply = await ok<Today>("daily.tasks");
+    expect(reply.realm).toBeNull();
+    expect(reply.tasks.map((task) => task.text).sort()).toEqual(["from coding", "from core"]);
+    expect(reply.others).toBe(0);
+  });
+
+  test("lists only the active Realm's Tasks and counts the others", async () => {
+    await plan("Coding", "from coding");
+    await plan("Core", "from core one");
+    await plan("Core", "from core two");
+    writeViewState(database, { realm: "Coding" });
+    const reply = await ok<Today>("daily.tasks");
+    expect(reply.realm).toBe("Coding");
+    expect(reply.tasks.map((task) => task.text)).toEqual(["from coding"]);
+    expect(reply.others).toBe(2);
+  });
+
+  test("a subtask follows its parent's Realm, and a loose Daily line shows in every Realm", async () => {
+    await plan("Core", "core parent");
+    const body = await readFile(path.join(vault, DAILY), "utf8");
+    await ok("note.save", {
+      path: DAILY,
+      content: `${body.trimEnd()}\n  - [ ] core child\n- [ ] typed by hand\n`,
+    });
+    writeViewState(database, { realm: "Coding" });
+    const coding = await ok<Today>("daily.tasks");
+    expect(coding.tasks.map((task) => task.text)).toEqual(["typed by hand"]);
+    expect(coding.others).toBe(2);
+    writeViewState(database, { realm: "Core" });
+    const core = await ok<Today>("daily.tasks");
+    expect(core.tasks.map((task) => task.text)).toEqual(["core parent", "core child", "typed by hand"]);
+    expect(core.others).toBe(0);
+  });
+
+  test("daily.task.add puts a Task for the active Realm in Today's Daily Note and in the list at once", async () => {
+    writeViewState(database, { realm: "Coding" });
+    await ok("daily.task.add", { text: "fix the parser" });
+    const reply = await ok<Today>("daily.tasks");
+    expect(reply.tasks.map((task) => task.text)).toEqual(["fix the parser"]);
+    expect(reply.tasks[0]?.path).toBe(DAILY);
+    expect(await readFile(path.join(vault, "Coding", "Tasks.md"), "utf8")).toContain("- [ ] fix the parser ^");
+    // It is Coding's, so another Realm counts it rather than lists it.
+    writeViewState(database, { realm: "Core" });
+    const other = await ok<Today>("daily.tasks");
+    expect(other.tasks).toEqual([]);
+    expect(other.others).toBe(1);
+  });
+
+  test("daily.task.add falls back to Core when no Realm is in front, and refuses empty text", async () => {
+    await ok("daily.task.add", { text: "loose end" });
+    expect(await readFile(path.join(vault, "Core", "Tasks.md"), "utf8")).toContain("loose end");
+    expect(await code("daily.task.add", {})).toBe("invalid_payload");
+  });
+
+  test("a Task added then ticked leaves the list", async () => {
+    await ok("daily.task.add", { text: "quick one" });
+    const [added] = (await ok<Today>("daily.tasks")).tasks;
+    await ok("task.complete", { path: added!.path, line: added!.line, done: true });
+    expect((await ok<Today>("daily.tasks")).tasks).toEqual([]);
+  });
 });
 
 describe("Quick-capture", () => {

@@ -20,6 +20,7 @@ import {
   type QuickPlan,
 } from "./panel-model.js";
 import { applyPanelTheme, type PanelRealm } from "./panel-theme.js";
+import { othersLine, taskText, todayButtonLabel } from "./panel-today.js";
 import {
   nextSheet,
   pickerLabel,
@@ -55,7 +56,10 @@ const root = document.getElementById("view");
 const tasksSection = document.getElementById("tasks-section");
 const tasksList = document.getElementById("tasks");
 const tasksEmpty = document.getElementById("tasks-empty");
-const captureForm = document.getElementById("capture");
+const tasksOthers = document.getElementById("tasks-others");
+const taskForm = document.getElementById("task-add");
+const taskInput = document.getElementById("task-add-text") as HTMLInputElement | null;
+const captureForm =document.getElementById("capture");
 const captureInput = document.getElementById("capture-text") as HTMLTextAreaElement | null;
 const captureStatus = document.getElementById("capture-status");
 const queueList = document.getElementById("queue");
@@ -73,6 +77,10 @@ const dockButtons: Record<DockSheet, HTMLElement | null> = {
 // What the worker last sent beside the timer. `undefined` means not known (offline).
 let quick: QuickPlan | undefined;
 let today: PanelTask[] | undefined;
+// Open Tasks of today that belong to other Realms; shown as a number, never listed.
+let todayOthers = 0;
+// The id of the "+ Add Task" request in flight, so its field clears only once the Service has the Task.
+let addingId: string | undefined;
 let startOptions: StartOptions | undefined;
 let queue: QueuedItem[] = [];
 // Whether the header's detail (Start picker, or Pause and End early) is open, and which dock sheet is.
@@ -147,6 +155,13 @@ function renderSlots(): void {
     }
     tasksEmpty.hidden = (today ?? []).length > 0;
   }
+  if (tasksOthers) {
+    const line = othersLine(todayOthers);
+    tasksOthers.hidden = line === undefined;
+    tasksOthers.textContent = line ?? "";
+  }
+  // The dock shows how many Tasks are left; offline nothing is known, so no number.
+  if (dockButtons.today) dockButtons.today.textContent = todayButtonLabel(today?.length);
   if (tasksOffline) tasksOffline.hidden = online && today !== undefined;
   if (noteName) noteName.textContent = pickerLabel(undefined);
   if (queueList) {
@@ -314,6 +329,7 @@ function handle(message: PanelMessage): void {
     quick = message.quick;
     startOptions = message.start;
     today = message.today;
+    todayOthers = message.others;
     queue = message.queue;
     render();
     renderSlots();
@@ -323,6 +339,10 @@ function handle(message: PanelMessage): void {
     // A Quick-capture: its answer goes under the field, and the field is cleared once it is safe.
     captureStatus.textContent = captureOutcomeText(message.outcome);
     if (message.ok && captureInput) captureInput.value = "";
+  }
+  if (message.type === "result" && message.id === addingId) {
+    addingId = undefined;
+    if (message.ok && taskInput) taskInput.value = "";
   }
   if (message.type === "snapshot") {
     // A run starting or ending changes what the header's detail holds, so it closes.
@@ -377,6 +397,15 @@ for (const name of ["today", "inbox"] as const) {
     showSheet();
   });
 }
+
+// Enter in the field submits the form, which adds the Task to today's list.
+taskForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = taskText(taskInput?.value);
+  if (text === undefined || busy) return;
+  addingId = crypto.randomUUID();
+  sendExtra({ type: "add-task", id: addingId, text });
+});
 
 captureForm?.addEventListener("submit", (event) => {
   event.preventDefault();

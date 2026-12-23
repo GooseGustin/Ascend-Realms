@@ -159,15 +159,19 @@ request kind and `src/panel-bridge.ts` maps it, so the panel cannot send anythin
   Preset and duration in `meta` (`dungeon.last_start`) and answers `dungeon.quick`; the button runs
   `dungeon.quick.start`. "Open Ascend to change" focuses the loopback tab on the Service's port, or
   opens `http://127.0.0.1:<port>`. A Realm or Preset that has since gone hides the button.
-- **Today's Tasks.** `daily.tasks` lists the open lines of today's Daily Note. A tick runs
-  `task.complete` (the completion cascade), only for a `Core/Daily/YYYY-MM-DD.md` path.
+- **Today's Tasks.** `daily.tasks` lists the open lines of today's Daily Note for the Realm the
+  app has in front (the Service decides, from the view state; the panel names no Realm) and counts
+  the others, shown as "+N in other Realms". "+ Add Task" sends `daily.task.add { text }`: the
+  Service creates the Task in that Realm's `Tasks.md` and commits it to today's Daily Note. The
+  dock's Today button shows the count of unticked Tasks. A tick runs `task.complete` (the
+  completion cascade), only for a `Core/Daily/YYYY-MM-DD.md` path.
 - **Quick-capture.** The text goes through the same outbox and `capture.add` as the right-click
   menu, as `{ kind: "text" }`, so the Inbox entry has one format. With the Service away it joins the
   outbox (50 at most) and the panel lists what is queued. The panel shows its own result line, so the
   outbox raises no notification for it.
 
 The panel's request allowlist, in the worker: `pause`, `resume`, `end` (timer); `quick-start`,
-`tick`, `capture`, `open-app`. The logic is under `bun test`; the Chrome wiring is checked in the
+`tick`, `add-task`, `capture`, `open-app`. The logic is under `bun test`; the Chrome wiring is checked in the
 dogfood checklist (#24).
 
 ## Notices

@@ -14,6 +14,7 @@ import {
   type QueuedItem,
 } from "./panel-model.js";
 import { parsePanelContext, type PanelRealm } from "./panel-theme.js";
+import { ADD_TASK_COMMAND, parseOthers } from "./panel-today.js";
 import {
   parseStartPresets,
   parseStartRealms,
@@ -110,9 +111,11 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
     const quick = online
       ? deps.request(PANEL_QUERIES.quick, {}).then(parseQuickPlan, () => undefined)
       : Promise.resolve(undefined);
-    const today = online
-      ? deps.request(PANEL_QUERIES.today, {}).then(parseTodayTasks, () => undefined)
+    // One answer feeds both the list and the "+N in other Realms" count.
+    const todayReply = online
+      ? deps.request(PANEL_QUERIES.today, {}).then((reply) => reply, () => undefined)
       : Promise.resolve(undefined);
+    const today = todayReply.then(parseTodayTasks);
     // The picker lists the current Realm's Presets, so it needs both lists; either failing hides it.
     const start: Promise<StartOptions | undefined> = online
       ? Promise.all([deps.request(START_QUERIES.presets, {}), deps.request(START_QUERIES.realms, {})]).then(
@@ -124,10 +127,17 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
           () => undefined,
         )
       : Promise.resolve(undefined);
-    void Promise.all([queue, quick, today, start]).then(([queued, plan, tasks, options]) => {
+    void Promise.all([queue, quick, today, todayReply, start]).then(([queued, plan, tasks, reply, options]) => {
       if (mine !== generation) return;
       for (const port of ports) {
-        port.postMessage({ type: "extras", quick: plan, today: tasks, queue: queued, start: options });
+        port.postMessage({
+          type: "extras",
+          quick: plan,
+          today: tasks,
+          others: parseOthers(reply),
+          queue: queued,
+          start: options,
+        });
       }
     });
   };
@@ -192,6 +202,9 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
           deps.request(TICK_COMMAND, { path: request.path, line: request.line, done: request.done }),
           refreshExtras,
         );
+        return;
+      case "add-task":
+        reply(port, request.id, deps.request(ADD_TASK_COMMAND, { text: request.text }), refreshExtras);
         return;
       case "open-app":
         reply(port, request.id, deps.openApp());
