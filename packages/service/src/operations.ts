@@ -29,7 +29,7 @@ import { validateView } from "@ascend/shared";
 import { parseFrontmatter, readTags, replaceFrontmatterEntry, tagsKey } from "./frontmatter.js";
 import { withFileLock } from "./write-lock.js";
 import { resolveVaultNote } from "./vault-path.js";
-import { completeTask, hasOpenChildren } from "./tasks.js";
+import { completeTask, hasOpenChildren, planTask } from "./tasks.js";
 import {
   countIndexedNotes,
   queryNotes,
@@ -362,6 +362,30 @@ export async function completeTaskAndIndex(
   for (const written of result.written) await reindexNote(context.database, context.vault, written);
   reportChange(context, result.written);
   return { ok: result.changed > 0, ...result };
+}
+
+/**
+ * Moves a one-off Task to another Planned day by rewriting only its
+ * `@YYYY-MM-DD` (calendar drag). A repeat, a Daily line or a bad date is
+ * refused with `invalid_plan`; a note that changed since `baseVersion` is the
+ * same 409 `note_conflict` a save gets.
+ */
+export async function planTaskAndIndex(
+  context: OperationContext,
+  target: TaskTarget & { date: string; baseVersion?: string | undefined },
+): Promise<{ ok: boolean }> {
+  let result: { written: boolean };
+  try {
+    result = await planTask(context.vault, target);
+  } catch (error) {
+    if (error instanceof StaleNoteError) throw new OperationError("note_conflict", error.message, 409);
+    throw new OperationError("invalid_plan", error instanceof Error ? error.message : "Unable to plan that Task");
+  }
+  if (result.written) {
+    await reindexNote(context.database, context.vault, target.path);
+    reportChange(context, [target.path]);
+  }
+  return { ok: result.written };
 }
 
 /** Deletes one task line from its note. */

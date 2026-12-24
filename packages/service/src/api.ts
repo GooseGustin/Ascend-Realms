@@ -65,6 +65,7 @@ import {
   createRealmAndIndex,
   createTaskInRealm,
   OperationError,
+  planTaskAndIndex,
   removeTaskAndIndex,
   saveNoteAndIndex,
   setNoteTags,
@@ -83,6 +84,7 @@ import {
 import { parseCalendarQuery, queryCalendarRange } from "./calendar.js";
 import { isDungeonCommand, runDungeonCommand } from "./dungeon.js";
 import { isPresetCommand, runPresetCommand } from "./presets.js";
+import { isScheduleCommand, runScheduleCommand } from "./schedule-commands.js";
 import { listProtectionGaps } from "./protection-gaps.js";
 import { queryCardQueue, queryCardStats, queryScheduledCards, reviewCard } from "./reviews.js";
 
@@ -919,6 +921,32 @@ export async function handleRequest(request: Request, context: RequestContext): 
     if (url.pathname === "/api/tasks" && request.method === "DELETE") {
       const body = await readBody<{ path: string; line?: number; blockId?: string }>(request);
       return sendJson(await removeTaskAndIndex(context, body), {}, request, port);
+    }
+    // The calendar's drag: the same command as the socket's `task.plan`.
+    if (url.pathname === "/api/tasks/plan" && request.method === "POST") {
+      const body = await readBody<{
+        path: string;
+        line?: number;
+        blockId?: string;
+        date: string;
+        baseVersion?: string;
+      }>(request);
+      return sendJson(await planTaskAndIndex(context, body), {}, request, port);
+    }
+    // The timetable: `POST /api/schedule/block.add` runs the socket's
+    // `schedule.block.add`, and so on; `GET /api/schedule` is `schedule.read`.
+    if (url.pathname === "/api/schedule" || url.pathname.startsWith("/api/schedule/")) {
+      const action = url.pathname === "/api/schedule" ? "read" : url.pathname.slice("/api/schedule/".length);
+      const type = `schedule.${action}`;
+      const isRead = action === "read";
+      if (isScheduleCommand(type) && request.method === (isRead ? "GET" : "POST")) {
+        const body = isRead ? {} : await readBody<unknown>(request);
+        const payload =
+          typeof body === "object" && body !== null && !Array.isArray(body)
+            ? (body as Record<string, unknown>)
+            : {};
+        return sendJson(await runScheduleCommand(context, type, payload), {}, request, port);
+      }
     }
     if (url.pathname === "/api/daily" && request.method === "GET") {
       const date = url.searchParams.get("date") ?? localDateString();

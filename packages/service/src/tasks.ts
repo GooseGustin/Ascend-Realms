@@ -1,12 +1,15 @@
 import { readFile } from "node:fs/promises";
 import type { Database } from "bun:sqlite";
-import { localDateString, stripReminderTime } from "@ascend/shared";
+import { isIsoDate, localDateString, parseTaskTokens, renderTaskText, stripReminderTime } from "@ascend/shared";
 import {
   createDailyNote,
   dailyNotePath,
+  isDailyNotePath,
+  noteVersion,
   parseTaskLine,
   readTextIfExists,
   renderTaskLine,
+  StaleNoteError,
   writeFileAtomic,
   type ParsedTaskLine,
 } from "./vault.js";
@@ -429,4 +432,67 @@ async function carryLocked(
   }
 
   return { written: alreadyCarried ? [target.path] : [dailyPath, target.path], carried };
+}
+
+/** What {@link planTask} needs: the line, the new day, and optionally the version the caller saw. */
+export interface PlanTarget {
+  path: string;
+  line?: number;
+  blockId?: string;
+  /** The new Planned day, `YYYY-MM-DD`. */
+  date: string;
+  /** The version of the note the caller read; a note that changed since is refused. */
+  baseVersion?: string | undefined;
+}
+
+/**
+ * Moves a one-off Task to another Planned day (calendar drag, spec #145). Only
+ * that line's `@YYYY-MM-DD` changes: the text goes through the shared parse,
+ * change, render path, so the time, length and block id are kept and the token
+ * order stays canonical. A repeating Task is refused (its date is an Anchor,
+ * and moving it would change every occurrence), and so is a line in a Daily
+ * Note, whose copy carries no planned date by design (ADR-0037).
+ *
+ * `line` is trusted only while the line there is a Task with the given
+ * `blockId`; otherwise the block id finds it, so a note edited since the
+ * calendar was drawn does not move the wrong line.
+ */
+export async function planTask(vault: string, target: PlanTarget): Promise<{ written: boolean }> {
+  if (!isIsoDate(target.date)) throw new Error(`"${target.date}" is not a date; use YYYY-MM-DD`);
+  const file = await resolveVaultNote(vault, target.path);
+  if (isDailyNotePath(file.relative)) {
+    throw new Error("A Task in a Daily Note has no planned day to move; drag its source Task instead");
+  }
+  return withFileLock(file.absolute, async () => {
+    const content = await readFile(file.absolute, "utf8");
+    if (target.baseVersion !== undefined && noteVersion(content) !== target.baseVersion) {
+      throw new StaleNoteError(file.relative, undefined);
+    }
+    // Split on "\n" only, so a CRLF file keeps its "\r" and is written back as it was.
+    const lines = content.split("\n");
+    const bare = lines.map((text) => text.replace(/\r$/, ""));
+    const at = locatePlanned(bare, target);
+    if (at < 0) return { written: false };
+    const parsed = parseTaskLine(bare[at] ?? "", at + 1);
+    if (!parsed) return { written: false };
+    const tokens = parseTaskTokens(parsed.text);
+    if (tokens.rule) throw new Error("A repeating Task cannot be dragged to a day; edit its repeat instead");
+    const text = renderTaskText({ ...tokens, date: target.date });
+    const ending = (lines[at] ?? "").endsWith("\r") ? "\r" : "";
+    lines[at] = renderTaskLine({ ...parsed, text }) + ending;
+    await writeFileAtomic(file.absolute, lines.join("\n"));
+    return { written: true };
+  });
+}
+
+/** The index of the Task line a plan names: its line if that still holds the block id, else the block id. */
+function locatePlanned(lines: string[], target: PlanTarget): number {
+  const taskAt = (index: number) => parseTaskLine(lines[index] ?? "", index + 1);
+  if (target.line !== undefined && target.line > 0) {
+    const at = target.line - 1;
+    const parsed = taskAt(at);
+    if (parsed && (target.blockId === undefined || parsed.blockId === target.blockId)) return at;
+  }
+  if (!target.blockId) return -1;
+  return lines.findIndex((_, index) => taskAt(index)?.blockId === target.blockId);
 }

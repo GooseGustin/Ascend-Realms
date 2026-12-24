@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { GripVertical, Plus, Settings2, X } from "lucide-react";
 import { WIDGET_SPANS, type Realm } from "@ascend/shared";
+import { CALENDAR_VIEWS, DEFAULT_VIEW, viewOf } from "../calendar/model";
 import { entryKey, readLayout, spanColumns, spanOf, type LayoutEntry } from "../layout";
 import {
   addWidget,
@@ -359,6 +360,7 @@ function WidgetOptions({
   const [title, setTitle] = useState(savedTitle);
   useEffect(() => setTitle(savedTitle), [savedTitle]);
   const titleId = useId();
+  const viewId = useId();
 
   const saveTitle = () => {
     const next = title.trim();
@@ -385,6 +387,23 @@ function WidgetOptions({
               }
             }}
           />
+        </div>
+      )}
+      {widget.options.includes("view") && (
+        <div className="layout-editor-field">
+          <label htmlFor={viewId}>Opens in</label>
+          <select
+            id={viewId}
+            className="realm-settings-input"
+            value={viewOf(entry.view)}
+            onChange={(event) => onPatch({ view: event.target.value === DEFAULT_VIEW ? undefined : event.target.value })}
+          >
+            {CALENDAR_VIEWS.map((option) => (
+              <option key={option} value={option}>
+                {option[0]?.toUpperCase()}{option.slice(1)}
+              </option>
+            ))}
+          </select>
         </div>
       )}
     </div>

@@ -66,6 +66,8 @@ import { Rail, type PanelId } from "./panels/Rail";
 import { RightPanel } from "./panels/RightPanel";
 import { createOutlineLink } from "./outline";
 import { BacklinksWidget, NotesWidget, ProjectsWidget, YesterdayWidget } from "./widgets";
+import { CalendarWidget, serviceCalendar } from "./calendar/CalendarWidget";
+import { viewOf } from "./calendar/model";
 import { FlashcardsWidget } from "./flashcards/FlashcardsWidget";
 import { withEntrySource } from "./flashcards/model";
 
@@ -184,6 +186,8 @@ export function App() {
   // Bumped whenever a review was logged, here or elsewhere, so every
   // Flashcards widget reads its counts again and overlapping decks agree.
   const [cardsRevision, setCardsRevision] = useState(0);
+  /** Bumped on every `index.changed` for a note, so each Calendar widget reads its range again. */
+  const [calendarRevision, setCalendarRevision] = useState(0);
   /** Moves on each `protection.gap` event, so an open Focus settings page re-reads its gaps. */
   const [gapRevision, setGapRevision] = useState(0);
   const [taskText, setTaskText] = useState("");
@@ -281,6 +285,8 @@ export function App() {
               paths.some((item) => typeof item === "string" && item.endsWith(".md"))
             ) {
               setCardsRevision((count) => count + 1);
+              // Tasks, Sessions and Schedule.md are all notes; the calendar draws them.
+              setCalendarRevision((count) => count + 1);
             }
             // The open note changed on disk: our own save, a Service write
             // such as a stamped block id, or an edit in Obsidian. The session
@@ -1264,6 +1270,36 @@ export function App() {
                 files,
                 loadFolders: loadRealmFolders,
                 onChange: (next) => saveEntrySource(selectedRealm, key, next),
+              }}
+            />
+          </Widget>
+        );
+      case "calendar":
+        // Reads only `calendar.range`. A write from here goes through the same
+        // flush-and-refresh as a Task Pool write, so an open note is never
+        // overwritten by the editor's older text (HANDOFF.md §8).
+        return (
+          <Widget key={key} title={title ?? "Calendar"} span={span} open={open} onToggle={onToggle}>
+            <CalendarWidget
+              realm={selectedRealm}
+              defaultView={viewOf(config.view)}
+              span={span}
+              revision={calendarRevision}
+              onChanged={() => void refreshAfterWrite(selectedRealm).catch(() => undefined)}
+              client={{
+                ...serviceCalendar,
+                tick: async (task, done) => {
+                  await session.flush();
+                  await serviceCalendar.tick(task, done);
+                },
+                addTask: async (path, text) => {
+                  await session.flush();
+                  await serviceCalendar.addTask(path, text);
+                },
+                plan: async (request) => {
+                  await session.flush();
+                  await serviceCalendar.plan(request);
+                },
               }}
             />
           </Widget>
