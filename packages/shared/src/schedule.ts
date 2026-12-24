@@ -74,6 +74,8 @@ export interface ScheduleBlock {
   orphaned: boolean;
   /** The first problem with this block, or `undefined` when it is sound. */
   warning: ScheduleWarning | undefined;
+  /** The line exactly as the file holds it, so a panel can show a block it must not rewrite. */
+  raw: string;
 }
 
 /** What {@link parseSchedule} read. */
@@ -253,6 +255,7 @@ export function parseSchedule(text: string, knownRealms?: readonly string[]): Pa
       realm,
       orphaned,
       warning,
+      raw,
     });
   }
   return { blocks, warnings: warnings.sort((a, b) => a.line - b.line), sections, bodyStart };

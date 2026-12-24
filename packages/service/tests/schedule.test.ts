@@ -27,6 +27,11 @@ function rule(text: string): RecurrenceRule {
 }
 
 describe("parseSchedule", () => {
+  test("a block keeps its raw line, so a panel can show one it must not rewrite", () => {
+    const parsed = parseSchedule("## Coding\n- 09:00-10:00 Deep work   \n- 11:00-12:00 No day\n", ["Coding"]);
+    expect(parsed.blocks.map((block) => block.raw)).toEqual(["- 09:00-10:00 Deep work   ", "- 11:00-12:00 No day"]);
+  });
+
   test("reads a repeating block with its days", () => {
     const { blocks, warnings } = parseSchedule("## Coding\n- 09:00-10:30 Deep work @mon @wed\n", REALMS);
     expect(warnings).toEqual([]);

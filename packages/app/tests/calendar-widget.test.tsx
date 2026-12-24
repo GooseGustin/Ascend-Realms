@@ -59,13 +59,22 @@ const DAYS: Record<string, Partial<CalendarDay>> = {
   "2026-03-06": { tasks: [task({ text: "Friday job", line: 9, blockId: "t9", done: true })] },
 };
 
+const noBlockClient = {
+  readSchedule: async () => ({ version: "v0", blocks: [] }),
+  realmNames: async () => ["Coding"],
+  editBlock: async () => undefined,
+  removeBlock: async () => undefined,
+  stopRepeat: async () => undefined,
+  reopenRepeat: async () => undefined,
+};
+
 function fakeClient(days = DAYS, needsStart: CalendarTask[] = []) {
   const range = mock(async (from: string, to: string, scope: CalendarScope) => answer(from, to, scope, days, needsStart));
   const tick = mock(async (_task: CalendarTask, _done: boolean) => undefined);
   const addTask = mock(async (_path: string, _text: string) => undefined);
   const addBlock = mock(async (_payload: Record<string, string>) => undefined);
   const plan = mock(async (_request: { path: string; line: number; blockId?: string; date: string }) => undefined);
-  const client: CalendarClient = { range, tick, addTask, addBlock, plan };
+  const client: CalendarClient = { range, tick, addTask, addBlock, plan, ...noBlockClient };
   return { client, range, tick, addTask, addBlock, plan };
 }
 
