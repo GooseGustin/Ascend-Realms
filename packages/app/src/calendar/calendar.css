@@ -1,0 +1,102 @@
+/* Calendar widget (#150). Every colour is the Realm's --accent or --wash, or a
+   page token, mixed with color-mix; no literal colour is set. */
+.calendar { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; font-size: 12px; color: var(--ink); }
+.calendar button {
+  font: inherit; color: inherit; cursor: pointer; border-radius: 6px; padding: 3px 8px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid var(--realm-hairline);
+}
+.calendar button:hover { background: var(--realm-wash-hover); }
+.calendar button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-color: var(--realm-hairline-strong);
+}
+.calendar button:focus-visible, .calendar-task:focus-visible, .calendar-span:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 1px;
+}
+.calendar-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.calendar-nav, .calendar-views, .calendar-layers, .calendar-composer-kind { display: inline-flex; gap: 4px; }
+.calendar-title { margin: 0; font-size: 13px; font-weight: 600; flex: 1 1 140px; }
+.calendar-add { display: inline-flex; align-items: center; gap: 4px; }
+.calendar-error { margin: 0; color: var(--danger); }
+.calendar-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.calendar-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+  color: var(--realm-accent-text); background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid var(--realm-hairline-strong);
+}
+
+.calendar-composer {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 10px; align-items: center;
+  padding: 8px; border-radius: 8px; border: 1px solid var(--realm-hairline-strong); background: var(--realm-bg-surface);
+}
+.calendar-composer > .calendar-composer-kind, .calendar-composer > .calendar-composer-actions,
+.calendar-composer > .calendar-error, .calendar-composer > .calendar-recurrence-slot { grid-column: 1 / -1; }
+.calendar-composer-actions { display: flex; gap: 6px; }
+.calendar-composer input {
+  font: inherit; color: inherit; padding: 3px 6px; border-radius: 6px; min-width: 0;
+  background: var(--realm-bg-base); border: 1px solid var(--realm-hairline);
+}
+.calendar-recurrence-slot:empty { display: none; }
+
+/* Items. A Task is a one-line row; a Session or block is a tinted span. */
+.calendar-task {
+  display: flex; align-items: center; gap: 5px; min-width: 0; padding: 1px 4px; border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--realm-bg-surface));
+  border-left: 3px solid var(--accent);
+}
+.calendar-task[draggable="true"] { cursor: grab; }
+.calendar-task[data-done="true"] { opacity: .6; border-left-color: var(--ink-dim); }
+.calendar-task[data-done="true"] .calendar-task-text { text-decoration: line-through; }
+.calendar-task-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.calendar-repeat { margin-left: auto; font-size: 10px; color: var(--ink-dim); }
+.calendar .calendar-tick {
+  flex: none; width: 14px; height: 14px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 4px; background: var(--realm-bg-base);
+}
+.calendar .calendar-tick[aria-checked="true"] { background: var(--accent); color: var(--realm-bg-base); }
+.calendar .calendar-tick:disabled { cursor: default; opacity: .6; }
+.calendar-span {
+  display: flex; align-items: center; gap: 4px; height: 100%; padding: 1px 5px; border-radius: 5px; overflow: hidden;
+  background: color-mix(in srgb, var(--ink-dim) 16%, var(--realm-bg-surface)); border: 1px solid var(--realm-hairline);
+}
+.calendar-span[data-kind="block"] {
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, transparent) 0 6px, transparent 6px 12px), var(--realm-bg-surface);
+  border-color: var(--realm-hairline-strong);
+}
+.calendar-span[data-warning="true"] { border-color: var(--danger); }
+.calendar-span-time { margin-left: auto; font-size: 10px; color: var(--ink-dim); }
+.calendar-span[data-compact="true"], .calendar-task[data-compact="true"] { height: auto; }
+
+/* Week and Day. */
+.calendar-time { --calendar-gutter: 44px; display: flex; flex-direction: column; border: 1px solid var(--realm-hairline); border-radius: 8px; overflow: hidden; }
+.calendar-head-row, .calendar-allday-row { display: grid; grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(0, 1fr)); }
+.calendar-gutter { font-size: 10px; color: var(--ink-dim); padding: 3px 4px; }
+.calendar-dayhead { display: flex; align-items: center; justify-content: space-between; padding: 3px 6px; border-left: 1px solid var(--realm-hairline); }
+.calendar-dayhead[data-today="true"] { color: var(--realm-accent-text); font-weight: 600; }
+.calendar-allday { display: flex; flex-direction: column; gap: 2px; min-height: 22px; padding: 2px; border-left: 1px solid var(--realm-hairline); border-top: 1px solid var(--realm-hairline); }
+.calendar .calendar-addday { padding: 0 3px; line-height: 1; opacity: .6; }
+.calendar-scroll { max-height: 440px; overflow-y: auto; border-top: 1px solid var(--realm-hairline); }
+.calendar-grid { position: relative; display: grid; grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(0, 1fr)); }
+.calendar-hours { position: relative; }
+.calendar-hours span { position: absolute; left: 4px; transform: translateY(-50%); font-size: 10px; color: var(--ink-dim); }
+.calendar-hours span:first-child { transform: none; }
+.calendar-column {
+  position: relative; border-left: 1px solid var(--realm-hairline);
+  background-image: repeating-linear-gradient(to bottom, transparent 0 43px, var(--realm-hairline) 43px 44px);
+}
+.calendar-column[data-today="true"] { background-color: var(--realm-wash); }
+.calendar-placed { position: absolute; padding: 0 1px; box-sizing: border-box; }
+.calendar-placed > .calendar-task { height: 100%; align-items: flex-start; }
+
+/* Month. */
+.calendar-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--realm-hairline); border-radius: 8px; overflow: hidden; }
+.calendar-weekday { padding: 3px 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-dim); }
+.calendar-cell { min-height: 84px; padding: 2px; border-top: 1px solid var(--realm-hairline); border-left: 1px solid var(--realm-hairline); min-width: 0; }
+.calendar-cell[data-outside="true"] { opacity: .55; }
+.calendar-cell[data-today="true"] { background: var(--realm-wash); }
+.calendar-cell-head { display: flex; justify-content: space-between; align-items: center; }
+.calendar .calendar-daynum { border: 0; background: none; padding: 0 3px; }
+.calendar-cell-items { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.calendar .calendar-more { border: 0; background: none; color: var(--ink-dim); padding: 0 3px; }
+[data-drop="true"] { outline: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }

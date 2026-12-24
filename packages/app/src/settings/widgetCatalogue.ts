@@ -14,7 +14,7 @@ import { entryKey, type LayoutEntry } from "../layout";
 export type WidgetTier = "universal" | "specialised" | "generic";
 
 /** An option the editor can set on an instance, beyond span and default open. */
-export type WidgetOption = "title";
+export type WidgetOption = "title" | "view";
 
 /** One widget the catalogue offers. */
 export interface CatalogueWidget {
@@ -47,6 +47,9 @@ export const WIDGET_CATALOGUE: readonly CatalogueWidget[] = [
   { id: "backlinks", name: "Backlinks", tier: "universal", single: true, options: [] },
   // Several decks on one page, each over its own folder or note.
   { id: "flashcards", name: "Flashcards", tier: "specialised", single: false, options: ["title"] },
+  // A generic widget (ADR-0011): it reads the Service's `calendar.range` contract and
+  // ships no plugin UI. `view` is the view it opens in; the Realm-wide toggle starts off.
+  { id: "calendar", name: "Calendar", tier: "generic", single: false, options: ["title", "view"] },
 ];
 
 /** The catalogue entry for a widget id, or undefined for one this version does not know. */

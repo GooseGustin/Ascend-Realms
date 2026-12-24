@@ -1,5 +1,6 @@
 import type {
   AnkiImportReport,
+  CalendarRange,
   CommitFrequency,
   DungeonOverview,
   CardQueue,
@@ -367,7 +368,21 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ path, text, heading }),
     }),
-  updateTask: (task: Task, done: boolean) => {
+  /**
+   * Tasks, Sessions and Schedule blocks per date, expanded by the Service
+   * (`calendar.range`). `realm` scope means the Realm the app has in front.
+   */
+  calendar: (from: string, to: string, scope: "realm" | "all") =>
+    request<CalendarRange>(
+      `/api/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&scope=${scope}`,
+    ),
+  /** Moves a one-off Task to another planned day: the Service rewrites only its `@YYYY-MM-DD`. */
+  planTask: (target: { path: string; line: number; blockId?: string; date: string }) =>
+    request<{ ok: boolean }>("/api/tasks/plan", { method: "POST", body: JSON.stringify(target) }),
+  /** Adds a Schedule block (`schedule.block.add`). The payload is the command's; see `blockPayload`. */
+  addScheduleBlock: (payload: Record<string, string>) =>
+    request<unknown>("/api/schedule/block.add", { method: "POST", body: JSON.stringify(payload) }),
+  updateTask: (task: Pick<Task, "path" | "line" | "blockId">, done: boolean) => {
     const body: { path: string; line: number; blockId?: string; done: boolean } = {
       path: task.path,
       line: task.line,

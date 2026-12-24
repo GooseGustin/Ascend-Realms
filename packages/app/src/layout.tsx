@@ -27,6 +27,8 @@ export interface WidgetConfig extends WidgetEntry {
   key: string;
   open: boolean;
   span: Span;
+  /** A widget option the page reads by id, unchecked: the Calendar's `view:`. */
+  view?: unknown;
 }
 
 /**
@@ -187,6 +189,8 @@ export function widgetsFor(realm: SharedRealm | undefined): WidgetConfig[] {
       span: spanOf(entry.span),
       ...(titleText === undefined ? {} : { title: titleText }),
       ...(sourcePath === undefined ? {} : { source: sourcePath }),
+      // The Calendar's default view; read through `viewOf`, which ignores a value that is not one.
+      ...(entry.view === undefined ? {} : { view: entry.view }),
     };
   });
 }

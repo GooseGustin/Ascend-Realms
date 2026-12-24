@@ -32,6 +32,7 @@ import {
   createTaskInRealm,
   type OperationContext,
   OperationError,
+  planTaskAndIndex,
   removeTaskAndIndex,
   saveNoteAndIndex,
   tailLogs,
@@ -94,6 +95,7 @@ export const COMMANDS = [
   "task.commit",
   "task.complete",
   "task.remove",
+  "task.plan",
   "task.subtask.toggle",
   "daily.tasks",
   "daily.task.add",
@@ -366,6 +368,15 @@ async function runCommand(
     }
     case "task.remove":
       return removeTaskAndIndex(context, taskTarget(payload));
+    // The calendar's drag: rewrites only the Task's `@YYYY-MM-DD`.
+    case "task.plan": {
+      const baseVersion = optionalString(payload, "baseVersion");
+      return planTaskAndIndex(context, {
+        ...taskTarget(payload),
+        date: requireString(payload, "date"),
+        ...(baseVersion === undefined ? {} : { baseVersion }),
+      });
+    }
     // Today's open Daily Note lines for the Realm in front, for the side panel
     // to tick (issues #19, #131). Ticking goes through `task.complete`, so the
     // cascade has one home.
