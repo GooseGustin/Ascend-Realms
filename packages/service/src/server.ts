@@ -18,6 +18,7 @@ import { migrateDatabase } from "./migrate.js";
 import { rebuildIndex, scanVault } from "./indexer.js";
 import { sweepReviewed } from "./inbox.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
+import { commitRepeatMigration, migrateRepeatRules } from "./migrate-repeat-rules.js";
 import * as git from "./git.js";
 import { type CommitSchedule, createCommitSchedule } from "./commit-schedule.js";
 import { createReminderSchedule, recomputeReminders, stopReminders } from "./reminders.js";
@@ -142,6 +143,12 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     if (rewritten.length) await logger.log("info", `Added an id to ${rewritten.length} notes`);
   }
 
+  // One-time, git-visible: old `#daily`/`#weekly` tags become `@` rules (spec
+  // #145). Before indexing, so the index reads the new grammar on its first
+  // pass. The commit waits for the git context below.
+  const repeatRewrites = await migrateRepeatRules(vault, database.database);
+  if (repeatRewrites.length) await logger.log("info", `Migrated repeat rules in ${repeatRewrites.length} notes`);
+
   // A kept item whose 24 hours ran out while the Service was down should not
   // survive into the first index, so the sweep runs before it.
   const inboxContext = { vault, cacheDirectory, database: database.database };
@@ -204,6 +211,10 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
       void logger.log("warn", `Git halted: ${halt.paths.length} conflicted path(s)`);
     },
   });
+  // Its own commit, whatever the commit-frequency setting says.
+  await commitRepeatMigration(gitContext, repeatRewrites).catch((error: unknown) =>
+    logger.log("warn", `Repeat-rule commit failed: ${error instanceof Error ? error.message : String(error)}`),
+  );
   // The Service's own clock drives Reminders; the app only displays them. The
   // schedule is recomputed from the index after anything that can change it,
   // which is how a completed or deleted Task cancels its Reminder.

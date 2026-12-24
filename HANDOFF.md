@@ -399,6 +399,15 @@ indexing the copy without one rather than failing the scan.
   regenerated on collision, copied to the Daily counterpart. A rename or move does not change one.
 - Carry count is inline `%%carried:N%%`. The parser lifts the carry count and the block id off the
   tail **in either order**; `renderTaskLine` emits the documented order.
+- **`@` tokens** (ADR-0037, parser in `packages/shared/src/recurrence.ts`): a run of tokens at the
+  END of the text, in any order, ahead of `%%carried:N%%` and `^id`. `@YYYY-MM-DD` is the Planned
+  day (or the Anchor of a repeat); `@daily`, `@weekly`, `@monthly`, `@mon`..`@sun`,
+  `@every<N>days|weeks|months` are the Recurrence rule; `@until<YYYY-MM-DD>` ends it. A leading
+  `@HHMM` or `HH:MM` with optional `+45m`/`+1h30m` is the Schedule block. An unknown `@word`
+  ends the run and stays text. Write through `parseTaskTokens` and `renderTaskText`, never by
+  string splice, so the order cannot drift. The old `#daily`/`#weekly %%days:...%%` tags mean
+  nothing; `service/src/migrate-repeat-rules.ts` rewrites them once at start-up (meta key
+  `repeat_rules_migrated`, commit `ascend: migrate repeat rules`) and never runs again.
 - `- [>]` is a distinct deferred state. Deferred is carry-over's decision, never a click's — a
   click toggles done and not-done only.
 - Up to three levels of nesting; deeper is flattened to level three, with the original raw
@@ -429,7 +438,7 @@ boundary is local midnight.
 **Yesterday's Review** lists yesterday's unfinished work and offers four actions. **Carry** marks
 yesterday `- [>]`, copies the line into today's Plan with the carry count raised, and **drops the
 leading time** — re-arming it would fire a notification at an hour that already failed once.
-Repeating work (`#daily`, `#weekly`) is excluded from the Review: it is unfinished every morning
+Repeating work (any `@` Recurrence rule) is excluded from the Review: it is unfinished every morning
 by design, and offering it back as carry-over buries the real leftovers.
 
 **Atomic writes.** Every note write goes through temp-file-and-rename. A crash may leave a `.tmp`
@@ -613,13 +622,13 @@ Escape closes without submitting.
 **Why.** PRD §7.3: "repeating tasks remain in the pool after commitment." The exclusion from
 Yesterday's Review is implemented; the pool side is not confirmed.
 
-**Build.** A `#daily` or `#weekly` line is committed to the Daily Note but is **not** removed from
+**Build.** A line with a Recurrence rule (`@daily`, `@mon`, ...) is committed to the Daily Note but is **not** removed from
 the pool and is not treated as satisfied by that commit. Both Daily copies of a repeating task
 carry the same block id, and completion is deduplicated by id and current state. Decide and
 document what the pool shows for a repeating task already committed today — a badge, not a
 disappearance.
 
-**Test.** Extend `packages/service/tests/tasks.test.ts`: committing a `#daily` line leaves it in
+**Test.** Extend `packages/service/tests/tasks.test.ts`: committing an `@daily` line leaves it in
 `/api/tasks`; committing it twice in one day produces two Daily lines sharing one block id;
 completing one does not double-complete.
 
