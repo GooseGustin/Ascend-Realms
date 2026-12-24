@@ -5,6 +5,7 @@ import { AlertTriangle, Check, ChevronLeft, ChevronRight, Plus } from "lucide-re
 import { api, describeError } from "../api";
 import type { Span } from "../layout";
 import { RecurrencePicker } from "../tasks/RecurrencePicker";
+import { BlockPanel, type BlockClient } from "./BlockPanel";
 import {
   ALL_LAYERS,
   CALENDAR_VIEWS,
@@ -46,7 +47,7 @@ import {
  */
 
 /** What the widget asks of the Service; a test passes its own. */
-export interface CalendarClient {
+export interface CalendarClient extends BlockClient {
   range: (from: IsoDate, to: IsoDate, scope: CalendarScope) => Promise<CalendarRange>;
   /** Ticks or unticks a Task through the same completion path as the Task Pool. */
   tick: (task: CalendarTask, done: boolean) => Promise<void>;
@@ -72,6 +73,20 @@ export const serviceCalendar: CalendarClient = {
   },
   plan: async (request) => {
     await api.planTask(request);
+  },
+  readSchedule: () => api.readSchedule(),
+  realmNames: async () => (await api.realms()).realms.map((realm) => realm.name),
+  editBlock: async (line, baseVersion, patch) => {
+    await api.scheduleCommand("block.edit", { line, baseVersion, ...patch });
+  },
+  removeBlock: async (line, baseVersion) => {
+    await api.scheduleCommand("block.remove", { line, baseVersion });
+  },
+  stopRepeat: async (line, baseVersion, until) => {
+    await api.scheduleCommand("repeat.stop", { line, baseVersion, until });
+  },
+  reopenRepeat: async (line, baseVersion) => {
+    await api.scheduleCommand("repeat.reopen", { line, baseVersion });
   },
 };
 
@@ -118,6 +133,7 @@ export function CalendarWidget({
   const [data, setData] = useState<CalendarRange | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [composer, setComposer] = useState<Composer | undefined>(undefined);
+  const [selected, setSelected] = useState<CalendarBlock | undefined>(undefined);
   const [dragging, setDragging] = useState<{ task: CalendarTask; from: IsoDate } | undefined>(undefined);
   const [dropTarget, setDropTarget] = useState<IsoDate | undefined>(undefined);
   const clientRef = useRef(client);
@@ -217,7 +233,7 @@ export function CalendarWidget({
   const needsStart = layers.tasks ? (data?.needsStart ?? []) : [];
   const warnings = layers.blocks ? dates.filter((date) => data?.days[date]?.blocks.some((block) => block.warning)) : [];
 
-  const itemProps = { layers, todayDate, dragging, startDrag, endDrag, tick, move };
+  const itemProps = { layers, todayDate, dragging, startDrag, endDrag, tick, move, selectBlock: setSelected };
 
   return (
     <div className="calendar" data-view={view} data-span={span} data-scope={scope}>
@@ -283,6 +299,21 @@ export function CalendarWidget({
           onSaveBlock={(payload) =>
             write(() => client.addBlock(payload), "Unable to add the block").then((ok) => ok && setComposer(undefined))
           }
+        />
+      )}
+
+      {selected && (
+        <BlockPanel
+          key={`${selected.sourceLine}-${selected.date}`}
+          occurrence={selected}
+          client={client}
+          today={todayDate}
+          onClose={() => setSelected(undefined)}
+          onChanged={() => {
+            reloadCount.current += 1;
+            setReload(reloadCount.current);
+            onChanged?.();
+          }}
         />
       )}
 
@@ -412,6 +443,8 @@ interface ItemProps {
   endDrag: () => void;
   tick: (task: CalendarTask) => void;
   move: (task: CalendarTask, from: IsoDate, to: IsoDate) => void;
+  /** Opens a Schedule block's panel. */
+  selectBlock: (block: CalendarBlock) => void;
   /** Month cells draw items as one-line rows. */
   compact?: boolean;
 }
@@ -482,8 +515,25 @@ function TimedItem({ entry, date, compact = false, ...rest }: ItemProps & { entr
   }
   const label = source.kind === "session" ? sessionLabel(source.session) : blockLabel(source.block);
   const warning = source.kind === "block" && source.block.warning;
+  const block = source.kind === "block" ? source.block : undefined;
+  const open = block ? () => rest.selectBlock(block) : undefined;
   const inner = (
-    <div className="calendar-span" data-kind={source.kind} data-warning={warning} data-compact={compact} aria-label={label} tabIndex={0} title={warning ? "This block overlaps another or has a problem" : label}>
+    <div
+      className="calendar-span"
+      data-kind={source.kind}
+      data-warning={warning}
+      data-compact={compact}
+      aria-label={label}
+      tabIndex={0}
+      role={open ? "button" : undefined}
+      onClick={open}
+      onKeyDown={open && ((event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        open();
+      })}
+      title={warning ? "This block overlaps another or has a problem" : label}
+    >
       {warning && <AlertTriangle size={11} aria-hidden="true" />}
       <span>{source.kind === "session" ? (source.session.preset ?? "Focus") : source.block.title}</span>
       <span className="calendar-span-time">{fromMinutes(entry.start)}</span>

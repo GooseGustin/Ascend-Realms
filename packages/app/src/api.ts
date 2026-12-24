@@ -1,6 +1,7 @@
 import type {
   AnkiImportReport,
   CalendarRange,
+  ScheduleBlock,
   CommitFrequency,
   DungeonOverview,
   CardQueue,
@@ -400,6 +401,11 @@ export const api = {
   /** Adds a Schedule block (`schedule.block.add`). The payload is the command's; see `blockPayload`. */
   addScheduleBlock: (payload: Record<string, string>) =>
     request<unknown>("/api/schedule/block.add", { method: "POST", body: JSON.stringify(payload) }),
+  /** The timetable with its version (`schedule.read`), the `baseVersion` of the next block edit. */
+  readSchedule: () => request<{ version: string; blocks: ScheduleBlock[] }>("/api/schedule"),
+  /** One `schedule.block.edit|remove` or `schedule.repeat.stop|reopen` command; a stale `baseVersion` is a 409. */
+  scheduleCommand: (action: "block.edit" | "block.remove" | "repeat.stop" | "repeat.reopen", payload: Record<string, unknown>) =>
+    request<unknown>(`/api/schedule/${action}`, { method: "POST", body: JSON.stringify(payload) }),
   updateTask: (task: Pick<Task, "path" | "line" | "blockId">, done: boolean) => {
     const body: { path: string; line: number; blockId?: string; done: boolean } = {
       path: task.path,

@@ -100,3 +100,12 @@
 .calendar-cell-items { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .calendar .calendar-more { border: 0; background: none; color: var(--ink-dim); padding: 0 3px; }
 [data-drop="true"] { outline: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
+
+/* The panel a Schedule block opens. */
+.block-panel { margin: 4px 0; padding: 8px 10px; border: 1px solid var(--realm-hairline-strong); border-radius: 8px; background: var(--realm-bg-surface); display: flex; flex-direction: column; gap: 6px; }
+.block-panel-title { margin: 0; font-size: 13px; }
+.block-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 8px; align-items: center; }
+.block-form > .recurrence, .block-form > .repeat-actions, .block-form > .repeat-ended { grid-column: 1 / -1; }
+.block-raw { margin: 0; padding: 4px 6px; overflow-x: auto; border-radius: 5px; background: color-mix(in srgb, var(--ink-dim) 12%, var(--realm-bg-surface)); font-size: 11px; }
+.block-conflict { padding: 6px 8px; border: 1px solid var(--danger); border-radius: 6px; }
+.calendar-span[role="button"] { cursor: pointer; }
