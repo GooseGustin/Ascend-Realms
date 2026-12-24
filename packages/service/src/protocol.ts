@@ -50,6 +50,7 @@ import { createPanelNote, listPanelFolders, listPanelNotes, readPanelNote, saveP
 import { acknowledgeNotice, deliverPending, type NoticeDispatcher, raiseNotice, reportPresence } from "./notices.js";
 import { type CommitSchedule, runGitSettings } from "./commit-schedule.js";
 import { isPresetCommand, PRESET_COMMANDS, runPresetCommand } from "./presets.js";
+import { isScheduleCommand, runScheduleCommand, SCHEDULE_COMMANDS } from "./schedule-commands.js";
 import { BLOCKING_COMMANDS, isBlockingCommand, runBlockingCommand } from "./blocking.js";
 import {
   listProtectionGaps,
@@ -114,6 +115,7 @@ export const COMMANDS = [
   "protection.gap.list",
   "git.settings.get",
   "git.settings.set",
+  ...SCHEDULE_COMMANDS,
   ...DUNGEON_COMMANDS,
   ...PRESET_COMMANDS,
   ...BLOCKING_COMMANDS,
@@ -443,6 +445,7 @@ async function runCommand(
     default:
       if (isDungeonCommand(type)) return runDungeonCommand(dungeonContext(context), type, payload);
       if (isPresetCommand(type)) return runPresetCommand(context, type, payload);
+      if (isScheduleCommand(type)) return runScheduleCommand(context, type, payload);
       if (isBlockingCommand(type)) {
         return runBlockingCommand(dungeonContext(context), type, payload, {
           client: connection?.client,

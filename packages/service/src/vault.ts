@@ -226,6 +226,32 @@ async function ensureTemporariesIgnored(root: string): Promise<void> {
   await appendFile(file, `${separator}*.tmp${eol}`, "utf8");
 }
 
+/** The vault-relative path of the timetable. */
+export const SCHEDULE_PATH = "Core/Schedule.md";
+
+/** What a seeded `Schedule.md` says about its own format. Shown to the user, so it is plain. */
+export const SCHEDULE_SEED = `# Schedule
+
+<!--
+Your weekly timetable. One block per line:
+
+  - 09:00-10:30 Deep work @mon @wed
+  - 14:00-15:00 Review @weekly @2026-12-21
+  - 23:00-07:00 Sleep @daily
+
+A block starts with a time range (an end earlier than the start crosses
+midnight), then a title, then @mon..@sun, @daily, @weekly, @monthly or
+@every2weeks, optionally @YYYY-MM-DD (the start of a repeat, or the day of a
+one-off block) and @untilYYYY-MM-DD. A block with neither a repeat nor a day
+is ignored with a warning.
+
+Put "## <Realm name>" above blocks that belong to one Realm. Blocks above any
+heading show in every Realm. Blocks are not tasks: they cannot be ticked and
+they send no reminders.
+-->
+
+`;
+
 export async function bootstrapVault(
   vault: string,
   environment: ReturnType<typeof getEnvironment> = getEnvironment(),
@@ -248,7 +274,7 @@ export async function bootstrapVault(
   await mkdir(path.join(core, "Projects"), { recursive: true });
   await seedNote(path.join(core, "Presets.md"), presets);
   await seedNote(path.join(core, "Profile.md"), "# Profile\n\n");
-  await seedNote(path.join(core, "Schedule.md"), "# Schedule\n\n");
+  await seedNote(path.join(core, "Schedule.md"), SCHEDULE_SEED);
   await seedNote(path.join(core, "Goals.md"), "# Goals\n\n");
   await mkdir(path.join(core, "Daily"), { recursive: true });
   await mkdir(path.join(core, "Sessions"), { recursive: true });
