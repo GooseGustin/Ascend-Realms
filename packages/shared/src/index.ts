@@ -1,3 +1,5 @@
+import type { TaskSchedule } from "./recurrence.js";
+
 export type Environment = "development" | "production";
 
 export interface ServiceConfig {
@@ -298,6 +300,11 @@ export interface Task {
   blockId: string | undefined;
   carried: number | undefined;
   indent: number;
+  /**
+   * Planned day, repeat rule and time of day, read from the index. Absent on
+   * a Task built straight from a file read; the indexer fills it.
+   */
+  schedule?: TaskSchedule;
 }
 
 export interface Project {
@@ -352,6 +359,7 @@ export type InboxDestination =
 export * from "./dates.js";
 export * from "./extension.js";
 export * from "./reminders.js";
+export * from "./recurrence.js";
 export * from "./dungeon.js";
 export * from "./notices.js";
 export * from "./blocking.js";

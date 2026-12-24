@@ -1,0 +1,11 @@
+-- Version marker for the `@` grammar (issue #146, spec #145).
+--
+-- The tasks table gained duration_min, planned_date and the repeat_* columns,
+-- replacing the old `#daily` / `#weekly %%days%%` reading (ADR-0028, now
+-- superseded). As with 008 and 012 the columns are declared in
+-- 001_initial.sql, because `tasks` is rebuildable: this file only moves the
+-- schema version so migrate.ts drops the cache tables and the Service
+-- reindexes every note with the new parser.
+--
+-- Nothing to run: the statement below only keeps the file non-empty.
+SELECT 1;

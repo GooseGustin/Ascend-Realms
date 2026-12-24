@@ -1620,6 +1620,16 @@ button, input, textarea { font: inherit; color: inherit; }
   padding: 0 4px;
 }
 
+/* An `@` token at the end of an open task: a recurrence word, a planned day or
+   an `@until` date. Quieter than a Reminder, which is a promise to ring. */
+.cm-at-token {
+  font-family: var(--mono);
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
 /* The corner stack. Bottom-right but clear of the rail, above panels and
    below modal overlays, so a Reminder never hides a dialog the user is in. */
 .toasts {

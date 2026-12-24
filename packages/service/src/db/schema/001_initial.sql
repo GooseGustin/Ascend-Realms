@@ -52,9 +52,18 @@ CREATE TABLE IF NOT EXISTS tasks (
   role            TEXT NOT NULL CHECK (role IN ('source', 'daily-copy')),
   text            TEXT NOT NULL,
   state           TEXT NOT NULL CHECK (state IN ('open', 'done', 'deferred')),
-  reminder_time   TEXT,                       -- HH:MM; unpopulated until Reminders ship in Stage 2
+  reminder_time   TEXT,                       -- HH:MM start time of the leading `@HHMM` / `HH:MM`
   carried_count   INTEGER NOT NULL DEFAULT 0,
-  line_no         INTEGER NOT NULL
+  line_no         INTEGER NOT NULL,
+  -- The `@` grammar (issue #146), parsed once at index time by @ascend/shared.
+  duration_min    INTEGER,                    -- `+45m` after the time, minutes
+  planned_date    TEXT,                       -- `@YYYY-MM-DD` on a one-off Task
+  repeat_kind     TEXT CHECK (repeat_kind IN ('daily', 'weekdays', 'weekly', 'monthly', 'interval')),
+  repeat_weekdays TEXT,                       -- 'mon,wed' for kind 'weekdays'
+  repeat_interval INTEGER,                    -- N of `@everyN<unit>`; 1 for the other kinds
+  repeat_unit     TEXT CHECK (repeat_unit IN ('days', 'weeks', 'months')),
+  repeat_anchor   TEXT,                       -- `@YYYY-MM-DD` on a repeating Task
+  repeat_until    TEXT                        -- `@until<date>`, inclusive
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_block ON tasks(block_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_note ON tasks(note_path);

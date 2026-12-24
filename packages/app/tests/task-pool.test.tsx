@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { Task } from "@ascend/shared";
+import { localDateString, shiftDate, taskSchedule, weekdayOf, type Task } from "@ascend/shared";
 import { TaskPoolWidget } from "../src/tasks/TaskPool";
 
 // The widget also asks the Service which lines are in today's Daily Note.
@@ -72,5 +72,16 @@ describe("Task Pool", () => {
 
     expect(screen.getByText("No open tasks in Core.")).toBeTruthy();
     expect(screen.getByText("coding thing")).toBeTruthy();
+  });
+
+  test("badges a Task planned for today and a repeat that skips today", () => {
+    const today = localDateString();
+    const planned = { ...task("Coding/Tasks.md", `file taxes @${today}`), schedule: taskSchedule(`file taxes @${today}`) };
+    const tomorrow = shiftDate(today, 1);
+    const text = `stretch @${weekdayOf(tomorrow)}`;
+    const repeating = { ...task("Coding/Tasks.md", text), schedule: taskSchedule(text) };
+    renderPool([planned, repeating], "Coding");
+    expect(screen.getByText("planned today")).toBeTruthy();
+    expect(screen.getByText(`next: ${weekdayOf(tomorrow)}`)).toBeTruthy();
   });
 });

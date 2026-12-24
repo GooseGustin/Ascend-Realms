@@ -10,16 +10,13 @@
  * A bare four-digit number such as `2024` or `1200` is never a time. The colon
  * or the `@` is what says "this is a clock reading" rather than a year, a
  * quantity or a ticket number, so ordinary text is not misread as an alarm.
+ *
+ * The time may carry a length (`@0930+45m`); the grammar is in recurrence.ts.
  */
 
-/**
- * `HH:MM` or `@HHMM` at the start, followed by whitespace or the end of the
- * text. Hours run 00–23 and minutes 00–59; anything else (`24:00`, `9:30`,
- * `14:30pm`) is ordinary text, as DESIGN.md §5 says an unparseable time is.
- */
-const REMINDER = /^(?:([01]\d|2[0-3]):([0-5]\d)|@([01]\d|2[0-3])([0-5]\d))(?=\s|$)/;
+import { parseTimeSpan } from "./recurrence.js";
 
-/** A recognised leading time: its normalised `HH:MM` and how many characters it spans. */
+/** A recognised leading time: its normalised `HH:MM` and how many characters it spans, a `+45m` length included. */
 export interface ReminderTime {
   /** Always `HH:MM`, whichever way it was written. */
   time: string;
@@ -32,12 +29,11 @@ export interface ReminderTime {
  * text does not start with one. `text` is what follows the checkbox.
  */
 export function parseReminderTime(text: string): ReminderTime | undefined {
-  const match = REMINDER.exec(text);
-  if (!match) return undefined;
-  const hours = match[1] ?? match[3];
-  const minutes = match[2] ?? match[4];
-  if (hours === undefined || minutes === undefined) return undefined;
-  return { time: `${hours}:${minutes}`, length: match[0].length };
+  // The grammar lives with the rest of the `@` tokens (recurrence.ts). A
+  // trailing `+45m` length is part of the token, so it is stripped with it,
+  // but it changes nothing about when the Reminder fires.
+  const span = parseTimeSpan(text);
+  return span ? { time: span.time, length: span.length } : undefined;
 }
 
 /** A Task's text with its leading Reminder time, and the space after it, removed. */
