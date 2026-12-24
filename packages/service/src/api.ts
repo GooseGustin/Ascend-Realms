@@ -80,6 +80,7 @@ import {
   startRealmImport,
   type ImportRegistry,
 } from "./realm-import.js";
+import { parseCalendarQuery, queryCalendarRange } from "./calendar.js";
 import { isDungeonCommand, runDungeonCommand } from "./dungeon.js";
 import { isPresetCommand, runPresetCommand } from "./presets.js";
 import { listProtectionGaps } from "./protection-gaps.js";
@@ -924,6 +925,16 @@ export async function handleRequest(request: Request, context: RequestContext): 
       const dailyPath = await createDailyNote(context.vault, date);
       const dailyNote = await readNote(context.vault, dailyPath);
       return sendJson(dailyNote, {}, request, port);
+    }
+    // The calendar's range: the same answer as the socket's `calendar.range`.
+    // `?from=&to=&scope=realm|all`; a bad date or a range over 62 days is a 400.
+    if (url.pathname === "/api/calendar" && request.method === "GET") {
+      const query = parseCalendarQuery({
+        from: url.searchParams.get("from") ?? undefined,
+        to: url.searchParams.get("to") ?? undefined,
+        ...(url.searchParams.has("scope") ? { scope: url.searchParams.get("scope") } : {}),
+      });
+      return sendJson(await queryCalendarRange(context, query), {}, request, port);
     }
     // Yesterday's unfinished work, for the review widget.
     // Yesterday's Review: defer a line, or carry it into today. Completing and

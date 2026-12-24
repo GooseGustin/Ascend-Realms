@@ -44,6 +44,7 @@ import {
   isDungeonCommand,
   runDungeonCommand,
 } from "./dungeon.js";
+import { parseCalendarQuery, queryCalendarRange } from "./calendar.js";
 import { panelContext } from "./panel-context.js";
 import { addPanelTask, panelToday } from "./panel-today.js";
 import { createPanelNote, listPanelFolders, listPanelNotes, readPanelNote, savePanelNote, searchPanelNotes } from "./panel-notes.js";
@@ -97,6 +98,8 @@ export const COMMANDS = [
   "daily.tasks",
   "daily.task.add",
   "panel.context",
+  // Tasks, Sessions and Schedule blocks per date, for the calendar widget.
+  "calendar.range",
   "panel.note.list",
   "panel.note.search",
   "panel.note.read",
@@ -378,6 +381,10 @@ async function runCommand(
     // The Realm in front in the app and its tokens, for the side panel to wear.
     case "panel.context":
       return panelContext(context.database);
+    // Open to the app and to the extension alike: the calendar widget is in
+    // the app. A range over 62 days or a bad date is `invalid_payload`.
+    case "calendar.range":
+      return queryCalendarRange(context, parseCalendarQuery(payload));
     // The panel's notes (issue #129): scoped to the Realm in front, never the
     // whole vault. Only the extension's socket, identified by its Origin at
     // the upgrade, may ask; the app uses `note.read` and `note.save`.

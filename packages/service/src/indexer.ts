@@ -883,6 +883,39 @@ export function queryTasks(database: Database, realm: string): Task[] {
   return rows.map(toTask);
 }
 
+/**
+ * What the calendar needs from the index for `[from, to]` (both inclusive):
+ * the source Tasks that are planned in the range or repeat (a repeat is
+ * expanded by the caller, so it is returned whatever its dates), and every
+ * Daily Note line in the range except deferred ones. Daily Notes are named by
+ * date, so the path range is the date range.
+ */
+export function queryCalendarTasks(
+  database: Database,
+  from: string,
+  to: string,
+): { sources: Task[]; daily: Task[] } {
+  const sources = database
+    .query(
+      `SELECT ${TASK_COLUMNS}
+         FROM tasks t JOIN notes n ON n.path = t.note_path
+        WHERE t.role = 'source' AND t.state != 'deferred'
+          AND (t.repeat_kind IS NOT NULL OR t.planned_date BETWEEN ? AND ?)
+        ORDER BY t.note_path, t.line_no`,
+    )
+    .all(from, to) as TaskRow[];
+  const daily = database
+    .query(
+      `SELECT ${TASK_COLUMNS}
+         FROM tasks t JOIN notes n ON n.path = t.note_path
+        WHERE t.role = 'daily-copy' AND t.state != 'deferred'
+          AND t.note_path BETWEEN ? AND ?
+        ORDER BY t.note_path, t.line_no`,
+    )
+    .all(`Core/Daily/${from}.md`, `Core/Daily/${to}.md`) as TaskRow[];
+  return { sources: sources.map(toTask), daily: daily.map(toTask) };
+}
+
 /** Every indexed copy of one task, so completion can write back to both. */
 export function queryTasksByBlockId(database: Database, blockId: string): Task[] {
   const rows = database
