@@ -356,8 +356,13 @@ describe("the race", () => {
     const first = removeScheduleBlock(context, { line: 7, baseVersion: version });
     const second = removeScheduleBlock(context, { line: 12, baseVersion: version });
     const results = await Promise.allSettled([first, second]);
-    expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
-    expect((await read()).split("\n")).toContain("- 09:00-10:30 Deep work @mon @wed");
+    // The file lock decides which command runs first, so only the count is
+    // stable: one wins, and the other is refused rather than applied to lines
+    // that have already shifted. Exactly one of the two targets is gone.
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const lines = (await read()).split("\n");
+    const targets = ["- 06:00-07:00 Run @daily", "- 09:00-10:30 Deep work @mon @wed"];
+    expect(targets.filter((target) => lines.includes(target))).toHaveLength(1);
   });
 
   test("a command without a baseVersion is refused", async () => {
