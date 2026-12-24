@@ -1,5 +1,7 @@
 # Repeating tasks carry their weekdays inline
 
+> **Superseded by [ADR-0037](0037-tasks-schedule-with-at-tokens.md).** The `#daily` / `#weekly %%days:...%%` grammar below was replaced by the `@` grammar, and a one-time migration rewrites old lines.
+
 The `#weekly` task grammar includes an inline `%%days:mon,wed%%` marker that names exactly which weekdays the task is due. `#daily` has no marker and means every day. The marker is part of the line so the rule travels with the task — it is visible in Obsidian, survives git diff, and requires no SQLite table.
 
 ## Why

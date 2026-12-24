@@ -91,8 +91,24 @@ A nested checklist line inside a Task line. It has its own block ID, participate
 _Avoid_: Child task, child item
 
 **Repeating Task**:
-A Task tagged `#daily` or `#weekly` in its own line, which stays in the Task Pool after being committed. It is still linked to its Daily Note copy and can be completed.
+A Task whose line carries a Recurrence rule (`@daily`, `@mon`, `@every2weeks`, ...), which stays in the Task Pool after being committed. It is still linked to its Daily Note copy and can be completed. Supersedes the `#daily`/`#weekly` tags of ADR-0028; see ADR-0037.
 _Avoid_: Recurring task, habit, routine
+
+**Planned day**:
+The local date a one-off Task is meant to happen on, written as an `@YYYY-MM-DD` token in its line. It is a plan, not a deadline and not a commitment: committing the Task to a Daily Note is the day it actually happens, and the Daily copy drops the token. A Task with no Planned day is unscheduled.
+_Avoid_: Due date, deadline, scheduled date
+
+**Recurrence rule**:
+The `@` tokens at the end of a Task line that make it repeat: `@daily`, `@weekly`, `@monthly`, `@mon`..`@sun` (several allowed), `@every<N>days|weeks|months`, with an optional `@until<YYYY-MM-DD>`. The shared parser in `packages/shared/src/recurrence.ts` is the only reader of it. Replaces the `#daily`/`#weekly %%days:...%%` tags of ADR-0028.
+_Avoid_: Repeat tag, schedule, cron
+
+**Anchor**:
+The date a Recurrence rule counts from. It is the rule's own `@YYYY-MM-DD` token, or, when the line has none, the date of the first Daily Note the Task was committed to. `@weekly`, `@monthly` and `@every...` mean nothing without one; `@daily` and weekday rules do not need one.
+_Avoid_: Start date, base date
+
+**Schedule block**:
+A time of day with an optional length on a Task line (`@0930+45m`, `09:30+1h30m`), which places the Task on the calendar day grid as a block. Without a time a Task is an all-day item.
+_Avoid_: Event, appointment, time slot
 
 **Carry-over**:
 Yesterday's uncompleted Tasks offered in Yesterday's Review for re-commitment. Never automatic.
@@ -203,11 +219,11 @@ Focus minutes as the time spine, with session counts, interruptions, blocked att
 _Avoid_: Score, quality score, metrics dashboard
 
 **Yesterday's Review**:
-A Stage 1, Steward-free widget that lists yesterday's unchecked lines with complete, defer, carry and remove actions. It excludes repeating `#daily` and `#weekly` lines.
+A Stage 1, Steward-free widget that lists yesterday's unchecked lines with complete, defer, carry and remove actions. It excludes repeating lines (any Recurrence rule).
 _Avoid_: Morning brief, review summary
 
 **Repeating Task**:
-A task tagged `#daily` or `#weekly` in its source line. `#daily` means every day; `#weekly` carries an inline `%%days:mon,wed%%` marker listing the due weekdays (lowercase, comma-separated; no marker = every day). The marker travels with the line. "Committed today" is derived (a copy with this block id exists in today's local Daily Note), so it resets at local midnight with no stored state. The pool never hides a repeating task: non-due ones are dimmed with "next: Wed".
+A task whose source line carries a Recurrence rule in the `@` grammar (ADR-0037): `@daily`, `@mon @wed`, `@weekly`, `@monthly`, `@every2weeks`. The rule travels with the line. "Committed today" is derived (a copy with this block id exists in today's local Daily Note), so it resets at local midnight with no stored state. The pool never hides a repeating task: non-due ones are dimmed with "next: Wed".
 _Avoid_: Recurring task, scheduled task
 
 **Trash**:
