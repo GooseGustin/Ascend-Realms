@@ -177,9 +177,43 @@ describe("calendar.range", () => {
     expect(result.days["2026-12-21"]?.sessions).toEqual([]);
   });
 
-  test("Schedule blocks are an empty list until the Schedule slice fills them", async () => {
+  test("no Schedule.md means no blocks", async () => {
     const result = await range();
     expect(Object.values(result.days).every((d) => d.blocks.length === 0)).toBe(true);
+  });
+
+  const SCHEDULE = [
+    "# Schedule",
+    "",
+    "- 23:00-07:00 Sleep @daily",
+    "",
+    "## Coding",
+    "- 09:00-10:30 Deep work @mon @wed",
+    "",
+    "## Writing",
+    "- 14:00-15:00 Draft @2026-12-22",
+    "",
+    "## Nowhere",
+    "- 08:00-09:00 Ghost @daily",
+    "",
+  ].join("\n");
+
+  test("Schedule blocks are expanded onto their dates with Realm, source line and overnight", async () => {
+    await write("Core/Schedule.md", SCHEDULE);
+    const result = await range();
+    const monday = result.days["2026-12-21"]?.blocks.map((b) => [b.start, b.title, b.realm, b.sourceLine]);
+    expect(monday).toEqual([["09:00", "Deep work", "Coding", 6], ["23:00", "Sleep", null, 3]]);
+    expect(result.days["2026-12-21"]?.blocks[1]).toMatchObject({ overnight: true, durationMinutes: 480, warning: false });
+    expect(result.days["2026-12-22"]?.blocks.map((b) => b.title)).toEqual(["Draft", "Sleep"]);
+    expect(result.days["2026-12-22"]?.blocks.some((b) => b.title === "Ghost")).toBe(false);
+  });
+
+  test("scope realm keeps that Realm's blocks and the ones above any heading, never an unknown heading's", async () => {
+    await write("Core/Schedule.md", SCHEDULE);
+    writeViewState(database, { realm: "Writing" });
+    const result = await range({ scope: "realm" });
+    const titles = Object.values(result.days).flatMap((d) => d.blocks.map((b) => b.title));
+    expect(new Set(titles)).toEqual(new Set(["Sleep", "Draft"]));
   });
 });
 

@@ -62,12 +62,15 @@ export interface CalendarSession {
   path: string;
 }
 
-/** A line of `Schedule.md` on a date. Filled by the Schedule slice (#149); empty until then. */
+/** A line of `Core/Schedule.md` on a date. An overnight block is on the date it starts. */
 export interface CalendarBlock {
   date: IsoDate;
   /** `HH:MM`. */
   start: string;
   end: string;
+  /** True when the end is earlier than the start: the block runs into the next day. */
+  overnight: boolean;
+  durationMinutes: number;
   title: string;
   /** Realm folder the block belongs to, or `null` for none. */
   realm: string | null;

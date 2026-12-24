@@ -19,7 +19,7 @@ import { queryCalendarTasks, queryRealms } from "./indexer.js";
 import { OperationError } from "./operations.js";
 import { dailyOwners } from "./panel-today.js";
 import { panelContext } from "./panel-context.js";
-import { queryScheduleBlocks } from "./schedule-blocks.js";
+import { queryScheduleBlocks } from "./schedule.js";
 
 /** What the query needs: the vault for Session files, the index for everything else. */
 export interface CalendarContext {
@@ -263,8 +263,22 @@ export async function queryCalendarRange(
     if (!day) continue;
     day.sessions = await readSessions(context.vault, date, known ?? (realm ? { path: realm, name: realm } : null));
   }
-  for (const block of await queryScheduleBlocks(context, from, to, realm)) {
-    days[block.date]?.blocks.push(block);
+  // Schedule.md spells a Realm by its name and matches it case-insensitively.
+  // A heading naming no known Realm shows nowhere.
+  const knownNames = queryRealms(context.database).map((r) => r.name);
+  const occurrences = queryScheduleBlocks(context, from, to, known?.name ?? realm ?? undefined, knownNames);
+  for (const { date, block } of occurrences) {
+    days[date]?.blocks.push({
+      date,
+      start: block.start,
+      end: block.end,
+      overnight: block.overnight,
+      durationMinutes: block.durationMinutes,
+      title: block.title,
+      realm: block.realm ?? null,
+      sourceLine: block.line,
+      warning: block.warning !== undefined,
+    });
   }
   for (const day of Object.values(days)) {
     // All-day Tasks first, then by start time, then by place in the note.
