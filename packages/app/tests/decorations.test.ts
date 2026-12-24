@@ -85,3 +85,20 @@ describe("Reminder highlights", () => {
     expect(highlighted(dailyAt(1, false), true)).toEqual([]);
   });
 });
+
+describe("@ grammar tokens", () => {
+  function atTokens(doc: string): string[] {
+    const base = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] });
+    const state = base.update({ selection: EditorSelection.cursor(0) }).state;
+    const found: string[] = [];
+    buildPreview(state, true, handlers).between(0, state.doc.length, (from, to, value) => {
+      if (value.spec.class === "cm-at-token") found.push(state.doc.sliceString(from, to));
+    });
+    return found;
+  }
+
+  test("marks the trailing recurrence, date and until tokens, in any order", () => {
+    const doc = ["# t", "", "- [ ] Gym @until2027-01-31 @wed @mon @2026-12-21 ^aaa111", "- [ ] Call @bob", "- [x] Done @daily"].join("\n");
+    expect(atTokens(doc)).toEqual(["@until2027-01-31", "@wed", "@mon", "@2026-12-21"]);
+  });
+});

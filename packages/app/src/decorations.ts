@@ -23,7 +23,7 @@ import { findLinks, isImageDestination } from "./linkImages";
 import { openableHref } from "./linkOpen";
 import { TableWidget } from "./tables";
 import type { SyntaxNode } from "@lezer/common";
-import { findClozeSpans, parseCardLine, parseReminderTime } from "@ascend/shared";
+import { findClozeSpans, parseCardLine, parseReminderTime, parseTaskTokens } from "@ascend/shared";
 
 /**
  * Live-preview decorations, Obsidian's model rather than Notion's.
@@ -47,6 +47,14 @@ const TAG = /(^|\s)(#[A-Za-z][\w/-]*)/g;
 const WIKILINK = /(!?)\[\[([^\]|#]+)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g;
 
 type TaskState = "open" | "done" | "deferred";
+
+/** The hover text of an `@` token: what the grammar reads it as. */
+function atTokenTitle(word: string): string {
+  const lower = word.toLowerCase();
+  if (lower.startsWith("@until")) return `Repeats until ${lower.slice(6)}, inclusive`;
+  if (/^@\d{4}-/.test(lower)) return `Planned for ${lower.slice(1)}`;
+  return `Repeats: ${lower.slice(1)}`;
+}
 
 /**
  * Whether this note's leading task times are Reminders, so worth highlighting.
@@ -398,6 +406,30 @@ function lineDecorations(
     }
 
     if (onCursor) continue;
+
+    if (task && stateOf(task[3] ?? " ") === "open") {
+      // The `@` tokens at the end of an open Task, from the shared parser the
+      // index uses, so the highlight is exactly what the Service reads.
+      const head = (task[0] ?? "").length;
+      let end = text.length;
+      for (;;) {
+        const tail = /\s+(?:\^[A-Za-z0-9]{6}|%%carried:\d+%%)$/.exec(text.slice(0, end));
+        if (!tail) break;
+        end -= tail[0].length;
+      }
+      const tokens = parseTaskTokens(text.slice(head, end));
+      if (tokens.tailStart < end - head) {
+        for (const word of text.slice(head + tokens.tailStart, end).matchAll(/\S+/g)) {
+          const at = head + tokens.tailStart + (word.index ?? 0);
+          decorations.push(
+            Decoration.mark({ class: "cm-at-token", attributes: { title: atTokenTitle(word[0]) } }).range(
+              line.from + at,
+              line.from + at + word[0].length,
+            ),
+          );
+        }
+      }
+    }
 
     for (const match of text.matchAll(BLOCK_ID)) {
       if (match.index === undefined) continue;

@@ -1,11 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Task as SharedTask } from "@ascend/shared";
 import { ChevronDown, ChevronRight, ListChecks, Plus, Repeat, Trash2 } from "lucide-react";
+import { isRepeating, localDateString, nextOccurrence, weekdayOf } from "@ascend/shared";
 import { api } from "../api";
 
-/** Mirrors the Service's rule: `#daily` or `#weekly` in the line itself. */
-function isRepeating(text: string): boolean {
-  return /(^|\s)#(daily|weekly)(\s|$)/.test(text);
+/**
+ * The pool's schedule badge for a Task: "planned today" for an `@date` equal
+ * to today, "needs a start date" for a repeat with no anchor, "ended" once
+ * `@until` has passed, and "next: wed" for a repeat that skips today.
+ */
+function scheduleLabel(task: SharedTask, today: string): string | undefined {
+  const schedule = task.schedule;
+  if (!schedule) return undefined;
+  if (schedule.plannedDate === today) return "planned today";
+  const rule = schedule.rule;
+  if (!rule) return undefined;
+  if (schedule.needsStart) return "needs a start date";
+  const next = nextOccurrence(rule, today);
+  if (next === undefined) return "ended";
+  return next === today ? undefined : `next: ${weekdayOf(next)}`;
 }
 
 /**
@@ -64,6 +77,9 @@ function PoolTask({
         type="button"
       />
       <span className="pool-text">{task.text}</span>
+      {scheduleLabel(task, localDateString()) && (
+        <span className="badge">{scheduleLabel(task, localDateString())}</span>
+      )}
       {task.carried !== undefined && (
         <span className="badge" title={`Carried ${task.carried}×`}>
           ×{task.carried}

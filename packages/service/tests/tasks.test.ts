@@ -212,14 +212,20 @@ describe("completeTask across both copies", () => {
 });
 
 describe("repeating tasks", () => {
-  test("recognises #daily and #weekly in the line", () => {
-    expect(isRepeating("- [ ] Stand-up #daily ^aaa111")).toBe(true);
-    expect(isRepeating("Review the week #weekly")).toBe(true);
+  test("recognises a recurrence token at the end of the line", () => {
+    expect(isRepeating("Stand-up @daily")).toBe(true);
+    expect(isRepeating("Review the week @weekly @2026-12-21")).toBe(true);
+    expect(isRepeating("Gym @mon @wed")).toBe(true);
   });
 
-  test("is not fooled by a tag that merely starts the same way", () => {
-    expect(isRepeating("Write the #dailyplanner post")).toBe(false);
-    expect(isRepeating("Nothing repeating here")).toBe(false);
+  test("the old #daily and #weekly tags no longer mean anything", () => {
+    expect(isRepeating("Stand-up #daily")).toBe(false);
+    expect(isRepeating("Review #weekly %%days:mon%%")).toBe(false);
+  });
+
+  test("a planned day or an unknown @word is not a repeat", () => {
+    expect(isRepeating("Pay rent @2026-12-21")).toBe(false);
+    expect(isRepeating("Call @bob")).toBe(false);
   });
 });
 
@@ -228,7 +234,7 @@ describe("repeating tasks stay in the pool", () => {
   const DAILY = `Core/Daily/${DATE}.md`;
 
   beforeEach(async () => {
-    await write("Coding/Tasks.md", "- [ ] Stretch #daily\n- [ ] Ship the thing ^t7f3a2\n");
+    await write("Coding/Tasks.md", "- [ ] Stretch @daily\n- [ ] Ship the thing ^t7f3a2\n");
     await rebuildIndex(database, vault);
   });
 
@@ -241,19 +247,47 @@ describe("repeating tasks stay in the pool", () => {
     return content.split("\n").filter((line) => line.includes(needle));
   }
 
-  test("committing a #daily line leaves it open in the pool", async () => {
+  test("committing an @daily line leaves it open in the pool", async () => {
     await commit(1);
     const pool = queryTasks(database, "Coding").filter((task) => task.text.includes("Stretch"));
     expect(pool).toHaveLength(1);
     expect(pool[0]?.done).toBe(false);
   });
 
+  test("the Daily copy drops @date and keeps the recurrence tokens", async () => {
+    await write("Coding/Tasks.md", "- [ ] Water plants @weekly @2026-09-15 @until2026-12-31\n");
+    await rebuildIndex(database, vault);
+    await commit(1);
+    const copy = dailyLines(await read(DAILY), "Water plants")[0] ?? "";
+    expect(copy).toMatch(/^- \[ \] Water plants @weekly @until2026-12-31 \^[a-z0-9]{6}$/);
+    // The source keeps its anchor.
+    expect(await read("Coding/Tasks.md")).toContain("@weekly @2026-09-15 @until2026-12-31");
+  });
+
+  test("a one-off planned task commits without its date", async () => {
+    await write("Coding/Tasks.md", "- [ ] File taxes @2026-09-22\n");
+    await rebuildIndex(database, vault);
+    await commit(1);
+    expect(await read(DAILY)).toMatch(/- \[ \] File taxes \^[a-z0-9]{6}\n/);
+  });
+
+  test("a repeat with no @date anchors on the Daily Note it was first committed to", async () => {
+    await write("Coding/Tasks.md", "- [ ] Water plants @weekly\n");
+    await rebuildIndex(database, vault);
+    const before = queryTasks(database, "Coding")[0];
+    expect(before?.schedule?.needsStart).toBe(true);
+    await commit(1);
+    const after = queryTasks(database, "Coding")[0];
+    expect(after?.schedule?.needsStart).toBe(false);
+    expect(after?.schedule?.rule?.anchor).toBe(DATE);
+  });
+
   test("a source line without a block id is stamped, and the copy shares it", async () => {
     await commit(1);
     const source = await read("Coding/Tasks.md");
-    const id = source.match(/Stretch #daily \^([a-z0-9]{6})/)?.[1];
+    const id = source.match(/Stretch @daily \^([a-z0-9]{6})/)?.[1];
     expect(id).toBeDefined();
-    expect(await read(DAILY)).toContain(`- [ ] Stretch #daily ^${id}`);
+    expect(await read(DAILY)).toContain(`- [ ] Stretch @daily ^${id}`);
     expect(queryCommittedBlockIds(database, DATE)).toContain(id ?? "");
   });
 
@@ -281,11 +315,11 @@ describe("repeating tasks stay in the pool", () => {
     expect(result.written).toEqual([DAILY]);
     expect(result.changed).toBe(2);
     expect(dailyLines(await read(DAILY), "Stretch")).toEqual([
-      `- [x] Stretch #daily ^${id}`,
-      `- [x] Stretch #daily ^${id}`,
+      `- [x] Stretch @daily ^${id}`,
+      `- [x] Stretch @daily ^${id}`,
     ]);
     // The source is a standing rule; ticking today's copy must not retire it.
-    expect(await read("Coding/Tasks.md")).toContain(`- [ ] Stretch #daily ^${id}`);
+    expect(await read("Coding/Tasks.md")).toContain(`- [ ] Stretch @daily ^${id}`);
 
     // A second tick of the other copy is a no-op, not a toggle back.
     await rebuildIndex(database, vault);
@@ -373,10 +407,10 @@ describe("defer and carry", () => {
 });
 
 describe("Yesterday's Review excludes repeating work", () => {
-  test("a #daily line is not offered as carry-over", async () => {
+  test("an @daily line is not offered as carry-over", async () => {
     await write(
       "Core/Daily/2026-09-21.md",
-      "## Plan\n- [ ] Stand-up #daily ^r1r1r1\n- [ ] Real leftover ^r2r2r2\n",
+      "## Plan\n- [ ] Stand-up @daily ^r1r1r1\n- [ ] Real leftover ^r2r2r2\n",
     );
     await rebuildIndex(database, vault);
 

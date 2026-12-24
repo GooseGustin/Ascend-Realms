@@ -3,7 +3,19 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Database } from "bun:sqlite";
 import type { IndexedCard, Note, Project, Realm, Task } from "@ascend/shared";
-import { FENCE, findCards, parseReminderTime } from "@ascend/shared";
+import {
+  FENCE,
+  WEEKDAYS,
+  findCards,
+  needsStartDate,
+  parseTaskTokens,
+  withAnchor,
+  type IntervalUnit,
+  type RecurrenceKind,
+  type RecurrenceRule,
+  type TaskSchedule,
+  type Weekday,
+} from "@ascend/shared";
 import { locateFrontmatter } from "./frontmatter.js";
 import {
   isRepeating,
@@ -176,10 +188,12 @@ function indexTaskLines(database: Database, notePath: string, content: string): 
     // The time is recorded for every line, whatever note holds it, because the
     // grammar does not depend on the note. Whether it fires — today's Daily
     // Note, still open — is the scheduler's question, asked of this column.
-    const reminder = parseReminderTime(parsed.text);
+    const tokens = parseTaskTokens(parsed.text);
+    const rule = tokens.rule;
     database.run(
-      `INSERT INTO tasks (block_id, note_path, parent_block_id, level, role, text, state, reminder_time, carried_count, line_no)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO tasks (block_id, note_path, parent_block_id, level, role, text, state, reminder_time, carried_count, line_no,
+                          duration_min, planned_date, repeat_kind, repeat_weekdays, repeat_interval, repeat_unit, repeat_anchor, repeat_until)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         parsed.blockId ?? null,
         notePath,
@@ -188,9 +202,18 @@ function indexTaskLines(database: Database, notePath: string, content: string): 
         role,
         parsed.text,
         state,
-        reminder?.time ?? null,
+        tokens.time?.time ?? null,
         parsed.carried ?? 0,
         parsed.line,
+        tokens.time?.durationMinutes ?? null,
+        rule ? null : (tokens.date ?? null),
+        rule?.kind ?? null,
+        rule && rule.weekdays.length > 0 ? rule.weekdays.join(",") : null,
+        rule?.interval ?? null,
+        rule?.unit ?? null,
+        rule ? (tokens.date ?? null) : null,
+        // `@until` with no recurrence token means nothing, so it is not indexed.
+        rule ? (tokens.until ?? null) : null,
       ],
     );
     ancestors.push(parsed);
@@ -714,15 +737,66 @@ interface TaskRow {
   carried_count: number;
   line_no: number;
   mtime: number;
+  reminder_time: string | null;
+  duration_min: number | null;
+  planned_date: string | null;
+  repeat_kind: string | null;
+  repeat_weekdays: string | null;
+  repeat_interval: number | null;
+  repeat_unit: string | null;
+  repeat_anchor: string | null;
+  repeat_until: string | null;
+  /** The date of the earliest Daily Note holding a copy with this block id. */
+  first_committed: string | null;
 }
 
 const TASK_COLUMNS = `t.block_id AS block_id, t.note_path AS note_path, t.parent_block_id AS parent_block_id,
          t.level AS level, t.text AS text, t.state AS state, t.carried_count AS carried_count,
-         t.line_no AS line_no, n.mtime AS mtime`;
+         t.line_no AS line_no, n.mtime AS mtime, t.reminder_time AS reminder_time,
+         t.duration_min AS duration_min, t.planned_date AS planned_date, t.repeat_kind AS repeat_kind,
+         t.repeat_weekdays AS repeat_weekdays, t.repeat_interval AS repeat_interval,
+         t.repeat_unit AS repeat_unit, t.repeat_anchor AS repeat_anchor, t.repeat_until AS repeat_until,
+         (SELECT MIN(substr(d.note_path, 12, 10)) FROM tasks d
+           WHERE d.role = 'daily-copy' AND d.block_id IS NOT NULL AND d.block_id = t.block_id
+             AND t.repeat_kind IS NOT NULL) AS first_committed`;
+
+/**
+ * The schedule a row holds, or `undefined` for a plain Task. A repeat with no
+ * `@date` anchors on the Daily Note it was first committed to: derived here,
+ * from the Daily copy that carries the same block id, never stored, so it
+ * cannot go stale when that copy is deleted.
+ */
+function scheduleOf(row: TaskRow): TaskSchedule | undefined {
+  if (!row.reminder_time && !row.planned_date && !row.repeat_kind) return undefined;
+  let rule: RecurrenceRule | undefined;
+  if (row.repeat_kind) {
+    rule = withAnchor(
+      {
+        kind: row.repeat_kind as RecurrenceKind,
+        weekdays: WEEKDAYS.filter((day: Weekday) => row.repeat_weekdays?.split(",").includes(day)),
+        interval: row.repeat_interval ?? 1,
+        unit: (row.repeat_unit ?? "days") as IntervalUnit,
+        anchor: row.repeat_anchor ?? undefined,
+        until: row.repeat_until ?? undefined,
+      },
+      row.first_committed ?? undefined,
+    );
+  }
+  return {
+    time: row.reminder_time
+      ? { time: row.reminder_time, durationMinutes: row.duration_min ?? undefined }
+      : undefined,
+    rule,
+    plannedDate: row.planned_date ?? undefined,
+    needsStart: rule ? needsStartDate(rule) : false,
+  };
+}
 
 function toTask(row: TaskRow): Task {
   const touched = new Date(row.mtime).toISOString();
+  const schedule = scheduleOf(row);
   return {
+    ...(schedule ? { schedule } : {}),
     id: row.block_id ?? `${row.note_path}:${row.line_no}`,
     path: row.note_path,
     line: row.line_no,
@@ -834,7 +908,7 @@ export function queryDailyTasks(database: Database, date: string): Task[] {
         ORDER BY t.line_no`,
     )
     .all(`Core/Daily/${date}.md`) as TaskRow[];
-  // Repeating work is not abandoned carry-over: a #daily line is unfinished
+  // Repeating work is not abandoned carry-over: an @daily line is unfinished
   // every morning by design, and offering it back would bury the real
   // leftovers (stage1-review-and-recommendations.md R-6).
   return rows.map(toTask).filter((task) => !isRepeating(task.text));

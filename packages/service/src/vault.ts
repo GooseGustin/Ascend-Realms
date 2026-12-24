@@ -4,7 +4,7 @@ import type { Stats } from "node:fs";
 import { appendFile, mkdir, readdir, rename, rm, readFile, stat, writeFile } from "node:fs/promises";
 import type { Note, Project, Realm, Task, VaultLayout } from "@ascend/shared";
 import { PALETTES, paletteForName, validateView, sanitizePurpose, type Palette } from "@ascend/shared";
-import { BLOCK_ID_PATTERN, localDateString } from "@ascend/shared";
+import { BLOCK_ID_PATTERN, isRepeating, localDateString, withoutPlannedDate } from "@ascend/shared";
 import { ensureDirectory, getCacheDirectory, getDatabasePath, getEnvironment } from "./config.js";
 import { locateFrontmatter, parseFrontmatter, readTags } from "./frontmatter.js";
 import { assertPlainName, resolveVaultNote, resolveVaultEntry } from "./vault-path.js";
@@ -748,12 +748,11 @@ function findTaskIndex(lines: string[], update: TaskUpdate): number {
 }
 
 /**
- * A repeating task — `#daily` or `#weekly` in the line itself — stays in the
+ * A repeating task — a recurrence token such as `@daily` or `@mon` in the line — stays in the
  * Pool after being committed, and is never offered as abandoned carry-over.
  */
-export function isRepeating(text: string): boolean {
-  return /(^|\s)#(daily|weekly)(\s|$)/.test(text);
-}
+// The one parser lives in @ascend/shared; re-exported so existing callers keep their import.
+export { isRepeating };
 
 export function renderTaskLine(parsed: ParsedTaskLine, done?: boolean): string {
   const box = (done ?? parsed.done) ? "[x]" : parsed.deferred && done === undefined ? "[>]" : "[ ]";
@@ -828,7 +827,7 @@ export interface CommitTaskOptions {
  * copy-without-sync design ADR-0008 rejected.
  *
  * Committing an ordinary task twice in a day is a no-op: it is already in the
- * plan. A repeating task (`#daily`, `#weekly`) may be committed twice, and both
+ * plan. A repeating task (`@daily`, `@mon`, ...) may be committed twice, and both
  * copies carry the same id; doing it twice in one day is a deliberate act, such
  * as two sessions of the same practice.
  */
@@ -883,7 +882,16 @@ async function commitLocked(
 
   // The copy is a top-level, open line whatever the source was: it is today's
   // instance of the work, not a mirror of the source's nesting or state.
-  const copy = renderTaskLine({ ...parsed, indent: 0, marker: "-", done: false, deferred: false });
+  // The `@date` is a plan and committing is the day it happens (spec #145), so
+  // the copy drops it and keeps the recurrence tokens.
+  const copy = renderTaskLine({
+    ...parsed,
+    text: withoutPlannedDate(parsed.text),
+    indent: 0,
+    marker: "-",
+    done: false,
+    deferred: false,
+  });
   const planIndex = lines.indexOf("## Plan");
   const insertion = planIndex === -1 ? lines.length : planIndex + 1;
   lines.splice(insertion, 0, copy);

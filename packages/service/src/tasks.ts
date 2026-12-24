@@ -202,7 +202,7 @@ function applyToBlockId(
  * restored if the second write fails. The vault is the source of truth, so a
  * half-applied completion is the one outcome that must not happen.
  *
- * Repeating tasks (`#daily`, `#weekly`) are the exception to write-back. Their
+ * Repeating tasks (a recurrence token such as `@daily`) are the exception to write-back. Their
  * source line is a standing rule and each Daily copy is one day's instance of
  * it, so completing today's copy must not tick the rule — that would retire it
  * from the pool after one day — and ticking the rule must not rewrite the
