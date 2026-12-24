@@ -578,6 +578,9 @@ export function renderSession(record: SessionRecord): string {
     `- Interruptions: ${record.interruptions}`,
     `- Overrides: ${record.overrides}`,
     `- Blocked attempts: ${record.blockedAttempts}`,
+    // Written only when the run did not complete, so older files and the usual
+    // case read as before; the calendar reads it back as the end reason.
+    ...(record.reason === "completed" ? [] : [`- Ended: ${record.reason}`]),
     ...(record.cardsReviewed
       ? [
           `- Cards reviewed: ${record.cardsReviewed}`,

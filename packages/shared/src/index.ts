@@ -360,6 +360,7 @@ export * from "./dates.js";
 export * from "./extension.js";
 export * from "./reminders.js";
 export * from "./recurrence.js";
+export * from "./calendar.js";
 export * from "./dungeon.js";
 export * from "./notices.js";
 export * from "./blocking.js";

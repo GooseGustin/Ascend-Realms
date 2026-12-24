@@ -27,6 +27,29 @@ function sourceRealms(database: Database, blockIds: string[]): Map<string, strin
 }
 
 /**
+ * Which Realm folder each Daily line belongs to, as a lookup over `lines`. A
+ * Daily line is a copy of a Task committed from a Realm, so its Realm is its
+ * source's top folder. A subtask line has no source of its own and takes its
+ * parent's Realm. `undefined` means a line with neither (typed straight into
+ * the Daily Note). Shared with `calendar.range` so both filter alike.
+ */
+export function dailyOwners(database: Database, lines: Task[]): (task: Task) => string | undefined {
+  const owners = sourceRealms(
+    database,
+    lines.flatMap((task) => (task.blockId ? [task.blockId] : [])),
+  );
+  // Ids repeat across Daily Notes, so a parent is looked up within its own note.
+  const byId = new Map(lines.map((task) => [`${task.path}\n${task.id}`, task]));
+  const ownerOf = (task: Task, depth = 0): string | undefined => {
+    if (task.blockId && owners.has(task.blockId)) return owners.get(task.blockId);
+    const parent = task.parentId ? byId.get(`${task.path}\n${task.parentId}`) : undefined;
+    // The depth bound is only a guard against a malformed parent cycle.
+    return parent && depth < 8 ? ownerOf(parent, depth + 1) : undefined;
+  };
+  return ownerOf;
+}
+
+/**
  * Today's open Daily lines, split into the active Realm's and everyone else's.
  *
  * A Daily line is a copy of a Task committed from a Realm, so its Realm is its
@@ -41,17 +64,7 @@ export function panelToday(database: Database, date: string): PanelToday {
   const open = queryDailyTasks(database, date);
   if (realm === null) return { date, realm, tasks: open, others: 0 };
 
-  const owners = sourceRealms(
-    database,
-    open.flatMap((task) => (task.blockId ? [task.blockId] : [])),
-  );
-  const byId = new Map(open.map((task) => [task.id, task]));
-  const ownerOf = (task: Task, depth = 0): string | undefined => {
-    if (task.blockId && owners.has(task.blockId)) return owners.get(task.blockId);
-    const parent = task.parentId ? byId.get(task.parentId) : undefined;
-    // The depth bound is only a guard against a malformed parent cycle.
-    return parent && depth < 8 ? ownerOf(parent, depth + 1) : undefined;
-  };
+  const ownerOf = dailyOwners(database, open);
   const tasks: Task[] = [];
   let others = 0;
   for (const task of open) {
