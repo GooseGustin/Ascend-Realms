@@ -12,7 +12,7 @@ import type {
   Realm as SharedRealm,
   Task as SharedTask,
 } from "@ascend/shared";
-import { isLightColour, PRESETS_PATH } from "@ascend/shared";
+import { hasEnded, isLightColour, localDateString, PRESETS_PATH, resolveTaskInput } from "@ascend/shared";
 import {
   api,
   describeError,
@@ -202,6 +202,8 @@ export function App() {
   const [privatePaths, setPrivatePaths] = useState<string[]>([]);
   /** DESIGN.md §5: the Pool shows top-level lines by default. */
   const [flatPool, setFlatPool] = useState(false);
+  const [showEndedTasks, setShowEndedTasks] = useState(false);
+  const [taskProblem, setTaskProblem] = useState<string | undefined>(undefined);
   const [relocating, setRelocating] = useState<RelocateRequest | null>(null);
   /** The line to mark after following a link into a note. */
   const [highlightLine, setHighlightLine] = useState<number | undefined>(undefined);
@@ -1001,11 +1003,20 @@ export function App() {
 
   const createTask = (event: FormEvent) => {
     event.preventDefault();
-    const text = taskText.trim();
-    if (!text) return;
+    const typed = taskText.trim();
+    if (!typed) return;
+    // Words such as "tomorrow" become ISO dates and `@` tokens here, before the
+    // line is written, so a file never holds a relative word. Input that clearly
+    // meant a date or repeat and could not be read is refused, not saved as a title.
+    const resolved = resolveTaskInput(typed, localDateString());
+    if (!resolved.ok) {
+      setTaskProblem(resolved.message);
+      return;
+    }
+    setTaskProblem(undefined);
     // `Tasks.md` may be the open note.
     taskWrite(async () => {
-      await api.createTask(`${selectedRealm}/Tasks.md`, text);
+      await api.createTask(`${selectedRealm}/Tasks.md`, resolved.text);
       setTaskText("");
     }, "Unable to add task");
   };
@@ -1228,15 +1239,32 @@ export function App() {
                 // The Realm's own lines: in Core the other Realms' sections
                 // carry their own counts.
                 count={
-                  tasks.filter((task) => !task.done && task.path.startsWith(`${selectedRealm}/`))
-                    .length
+                  tasks.filter(
+                    (task) =>
+                      !task.done &&
+                      task.path.startsWith(`${selectedRealm}/`) &&
+                      !hasEnded(task.schedule, localDateString()),
+                  ).length
                 }
+                endedCount={
+                  tasks.filter(
+                    (task) =>
+                      task.path.startsWith(`${selectedRealm}/`) &&
+                      hasEnded(task.schedule, localDateString()),
+                  ).length
+                }
+                showEnded={showEndedTasks}
+                problem={taskProblem}
                 open={isOpen}
                 flat={flatPool}
                 value={taskText}
                 onToggleOpen={toggle}
                 onToggleFlat={() => setFlatPool((value) => !value)}
-                onChange={setTaskText}
+                onToggleEnded={() => setShowEndedTasks((value) => !value)}
+                onChange={(value) => {
+                  setTaskProblem(undefined);
+                  setTaskText(value);
+                }}
                 onSubmit={createTask}
               />
             )}
@@ -1245,6 +1273,10 @@ export function App() {
               tasks={tasks}
               realm={selectedRealm}
               flat={flatPool}
+              showEnded={showEndedTasks}
+              onRepeat={(task, change) =>
+                taskWrite(() => api.setRepeat(task, change), "Unable to change the repeat")
+              }
               // A commit rewrites today's Daily, which Core keeps open; a tick
               // or a removal rewrites the note the line lives in.
               onCommit={(task) => taskWrite(() => api.commitTask(task), "Unable to commit task")}

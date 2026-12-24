@@ -29,7 +29,7 @@ import { validateView } from "@ascend/shared";
 import { parseFrontmatter, readTags, replaceFrontmatterEntry, tagsKey } from "./frontmatter.js";
 import { withFileLock } from "./write-lock.js";
 import { resolveVaultNote } from "./vault-path.js";
-import { completeTask, hasOpenChildren, planTask } from "./tasks.js";
+import { completeTask, hasOpenChildren, planTask, repeatTask, type RepeatTarget } from "./tasks.js";
 import {
   countIndexedNotes,
   queryNotes,
@@ -380,6 +380,31 @@ export async function planTaskAndIndex(
   } catch (error) {
     if (error instanceof StaleNoteError) throw new OperationError("note_conflict", error.message, 409);
     throw new OperationError("invalid_plan", error instanceof Error ? error.message : "Unable to plan that Task");
+  }
+  if (result.written) {
+    await reindexNote(context.database, context.vault, target.path);
+    reportChange(context, [target.path]);
+  }
+  return { ok: result.written };
+}
+
+/**
+ * Sets, changes, stops or removes a Task's repeat (`task.repeat.set`) by
+ * rewriting only that line's recurrence, `@date` and `@until` tokens. A bad
+ * rule or date, or a Daily Note line, is refused with `invalid_repeat`; a
+ * note that changed since `baseVersion` is the same 409 `note_conflict` a
+ * save gets. `ok` is false when the line already said exactly this.
+ */
+export async function repeatTaskAndIndex(
+  context: OperationContext,
+  target: RepeatTarget,
+): Promise<{ ok: boolean }> {
+  let result: { written: boolean };
+  try {
+    result = await repeatTask(context.vault, target);
+  } catch (error) {
+    if (error instanceof StaleNoteError) throw new OperationError("note_conflict", error.message, 409);
+    throw new OperationError("invalid_repeat", error instanceof Error ? error.message : "Unable to change that repeat");
   }
   if (result.written) {
     await reindexNote(context.database, context.vault, target.path);

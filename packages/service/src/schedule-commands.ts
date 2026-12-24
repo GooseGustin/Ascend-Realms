@@ -1,4 +1,4 @@
-import { parseTaskTokens, type RecurrenceRule } from "@ascend/shared";
+import { parseRuleTokens, type RecurrenceRule } from "@ascend/shared";
 import { OperationError, type OperationContext } from "./operations.js";
 import {
   addScheduleBlock,
@@ -48,11 +48,9 @@ function maybe(payload: Payload, key: string): string | null | undefined {
 /** A repeat written as tokens, `@mon @wed`, into a rule; nothing but recurrence tokens is allowed. */
 function repeatOf(value: string | null | undefined): RecurrenceRule | null | undefined {
   if (value === undefined || value === null) return value;
-  const tokens = parseTaskTokens(value);
-  if (!tokens.rule || tokens.body !== "" || tokens.date !== undefined || tokens.until !== undefined) {
-    throw bad(`"${value}" is not a repeat: use tokens like @mon @wed, @daily or @every2weeks`);
-  }
-  return tokens.rule;
+  const rule = parseRuleTokens(value);
+  if (!rule) throw bad(`"${value}" is not a repeat: use tokens like @mon @wed, @daily or @every2weeks`);
+  return rule;
 }
 
 function lineOf(payload: Payload): number {

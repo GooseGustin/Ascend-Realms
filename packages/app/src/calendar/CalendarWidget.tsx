@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import type { CalendarBlock, CalendarRange, CalendarScope, CalendarSession, CalendarTask, IsoDate } from "@ascend/shared";
-import { localDateString } from "@ascend/shared";
+import { emptyChoice, localDateString, repeatWrite, type RepeatChoice } from "@ascend/shared";
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { api, describeError } from "../api";
 import type { Span } from "../layout";
+import { RecurrencePicker } from "../tasks/RecurrencePicker";
 import {
   ALL_LAYERS,
   CALENDAR_VIEWS,
@@ -274,6 +275,7 @@ export function CalendarWidget({
           key={`${composer.date}-${composer.time}`}
           initial={composer}
           realm={realm}
+          today={todayDate}
           onCancel={() => setComposer(undefined)}
           onSaveTask={(text) =>
             write(() => client.addTask(`${realm}/Tasks.md`, text), "Unable to add the Task").then((ok) => ok && setComposer(undefined))
@@ -511,12 +513,14 @@ function place(entry: PlacedEntry): CSSProperties {
 function CalendarComposer({
   initial,
   realm,
+  today,
   onCancel,
   onSaveTask,
   onSaveBlock,
 }: {
   initial: Composer;
   realm: string;
+  today: IsoDate;
   onCancel: () => void;
   onSaveTask: (text: string) => Promise<unknown>;
   onSaveBlock: (payload: Record<string, string>) => Promise<unknown>;
@@ -528,6 +532,7 @@ function CalendarComposer({
   const [time, setTime] = useState(initial.time);
   const [length, setLength] = useState("");
   const [end, setEnd] = useState(initial.time === "" ? "" : endAfter(initial.time));
+  const [repeat, setRepeat] = useState<RepeatChoice>(() => emptyChoice());
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const titleRef = useRef<HTMLInputElement | null>(null);
@@ -535,13 +540,17 @@ function CalendarComposer({
 
   const submit = async () => {
     setProblem(undefined);
+    // The form's own Date is the planned day, or where a repeat starts, so the
+    // picker's date field is hidden and its choice takes the form's date.
+    const chosen = repeatWrite({ ...repeat, date });
+    if (!chosen.ok) return setProblem(chosen.message);
     if (kind === "task") {
       const minutes = length.trim() === "" ? null : Number(length);
       if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) {
         setProblem("A length is a whole number of minutes, 1 to 1440");
         return;
       }
-      const text = taskText({ title, date, time, durationMinutes: time === "" ? null : minutes });
+      const text = taskText({ title, date, time, durationMinutes: time === "" ? null : minutes, repeat: chosen.write });
       if (text === undefined) return setProblem("Give the Task a title");
       setBusy(true);
       await onSaveTask(text);
@@ -550,7 +559,7 @@ function CalendarComposer({
       const reason = blockProblem(draft);
       if (reason) return setProblem(reason);
       setBusy(true);
-      await onSaveBlock(blockPayload(draft, realm === "Core" ? null : realm));
+      await onSaveBlock(blockPayload(draft, realm === "Core" ? null : realm, chosen.write));
     }
     setBusy(false);
   };
@@ -579,10 +588,6 @@ function CalendarComposer({
         <>
           <label htmlFor={`${id}-length`}>Minutes</label>
           <input id={`${id}-length`} inputMode="numeric" value={length} placeholder="optional" disabled={time === ""} onChange={(event) => setLength(event.target.value)} />
-          {/* #151 adds the recurrence picker here: a repeat rule becomes `@` tokens
-              in the text built by `taskText`, and the Task is then written as
-              a repeat instead of a planned day. Nothing is built for it yet. */}
-          <div className="calendar-recurrence-slot" data-slot="recurrence" />
         </>
       ) : (
         <>
@@ -590,6 +595,9 @@ function CalendarComposer({
           <input id={`${id}-end`} type="time" value={end} onChange={(event) => setEnd(event.target.value)} />
         </>
       )}
+      <div className="calendar-recurrence-slot" data-slot="recurrence">
+        <RecurrencePicker choice={{ ...repeat, date }} onChange={(next) => setRepeat(next)} today={today} hideDate />
+      </div>
       {problem && <p className="calendar-error" role="alert">{problem}</p>}
       <div className="calendar-composer-actions">
         <button type="submit" disabled={busy}>Add</button>
