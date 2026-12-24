@@ -4,6 +4,7 @@ import { App } from "./App";
 import "katex/dist/katex.min.css";
 import "./styles.css";
 import "./calendar/calendar.css";
+import "./tasks/recurrence.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

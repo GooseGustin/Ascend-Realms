@@ -1,6 +1,15 @@
 import { readFile } from "node:fs/promises";
 import type { Database } from "bun:sqlite";
-import { isIsoDate, localDateString, parseTaskTokens, renderTaskText, stripReminderTime } from "@ascend/shared";
+import {
+  applyRepeat,
+  isIsoDate,
+  localDateString,
+  parseRuleTokens,
+  parseTaskTokens,
+  renderTaskText,
+  stripReminderTime,
+  type RepeatPatch,
+} from "@ascend/shared";
 import {
   createDailyNote,
   dailyNotePath,
@@ -459,10 +468,33 @@ export interface PlanTarget {
  */
 export async function planTask(vault: string, target: PlanTarget): Promise<{ written: boolean }> {
   if (!isIsoDate(target.date)) throw new Error(`"${target.date}" is not a date; use YYYY-MM-DD`);
+  return rewriteSourceTask(
+    vault,
+    target,
+    "A Task in a Daily Note has no planned day to move; drag its source Task instead",
+    (text) => {
+      const tokens = parseTaskTokens(text);
+      if (tokens.rule) throw new Error("A repeating Task cannot be dragged to a day; edit its repeat instead");
+      return renderTaskText({ ...tokens, date: target.date });
+    },
+  );
+}
+
+/**
+ * Rewrites the text of one source Task line, and nothing else in the file.
+ * The one path for every calendar-style edit of a line ({@link planTask},
+ * {@link repeatTask}): the file lock, the version check, the line-or-block-id
+ * lookup and CRLF all live here, so each edit is only "text in, text out".
+ * A line whose text would not change is not written.
+ */
+async function rewriteSourceTask(
+  vault: string,
+  target: Pick<PlanTarget, "path" | "line" | "blockId" | "baseVersion">,
+  dailyRefusal: string,
+  edit: (text: string) => string,
+): Promise<{ written: boolean }> {
   const file = await resolveVaultNote(vault, target.path);
-  if (isDailyNotePath(file.relative)) {
-    throw new Error("A Task in a Daily Note has no planned day to move; drag its source Task instead");
-  }
+  if (isDailyNotePath(file.relative)) throw new Error(dailyRefusal);
   return withFileLock(file.absolute, async () => {
     const content = await readFile(file.absolute, "utf8");
     if (target.baseVersion !== undefined && noteVersion(content) !== target.baseVersion) {
@@ -475,9 +507,8 @@ export async function planTask(vault: string, target: PlanTarget): Promise<{ wri
     if (at < 0) return { written: false };
     const parsed = parseTaskLine(bare[at] ?? "", at + 1);
     if (!parsed) return { written: false };
-    const tokens = parseTaskTokens(parsed.text);
-    if (tokens.rule) throw new Error("A repeating Task cannot be dragged to a day; edit its repeat instead");
-    const text = renderTaskText({ ...tokens, date: target.date });
+    const text = edit(parsed.text);
+    if (text === parsed.text) return { written: false };
     const ending = (lines[at] ?? "").endsWith("\r") ? "\r" : "";
     lines[at] = renderTaskLine({ ...parsed, text }) + ending;
     await writeFileAtomic(file.absolute, lines.join("\n"));
@@ -485,8 +516,61 @@ export async function planTask(vault: string, target: PlanTarget): Promise<{ wri
   });
 }
 
+/**
+ * What {@link repeatTask} changes. A field left `undefined` is kept as it is;
+ * `null` removes it. `rule` is the recurrence tokens a user would type
+ * (`@mon @wed`), so a client never builds a rule object of its own.
+ */
+export interface RepeatTarget {
+  path: string;
+  line?: number;
+  blockId?: string;
+  rule?: string | null | undefined;
+  date?: string | null | undefined;
+  until?: string | null | undefined;
+  /** The version of the note the caller read; a note that changed since is refused. */
+  baseVersion?: string | undefined;
+}
+
+/**
+ * Sets, changes or removes a Task's recurrence (`task.repeat.set`: the
+ * picker, "Stop repeating after", "Remove repeat"). Only the recurrence,
+ * `@date` and `@until` tokens of that one line change; its time, body, other
+ * tokens and block id keep their place, and no other line or file is written.
+ */
+export async function repeatTask(vault: string, target: RepeatTarget): Promise<{ written: boolean }> {
+  const patch: RepeatPatch = {};
+  if (target.rule !== undefined) {
+    if (target.rule === null) patch.rule = null;
+    else {
+      const rule = parseRuleTokens(target.rule);
+      if (!rule) throw new Error(`"${target.rule}" is not a repeat; use tokens like @mon @wed, @daily or @every2weeks`);
+      patch.rule = rule;
+    }
+  }
+  for (const key of ["date", "until"] as const) {
+    const value = target[key];
+    if (value === undefined) continue;
+    if (value !== null && !isIsoDate(value)) throw new Error(`"${value}" is not a date; use YYYY-MM-DD`);
+    patch[key] = value;
+  }
+  return rewriteSourceTask(
+    vault,
+    target,
+    "A Task in a Daily Note has no repeat of its own; edit its source Task instead",
+    (text) => {
+      const next = applyRepeat(text, patch);
+      const tokens = parseTaskTokens(next);
+      if (tokens.until && tokens.date && tokens.until < tokens.date) {
+        throw new Error("The end date is before the start date");
+      }
+      return next;
+    },
+  );
+}
+
 /** The index of the Task line a plan names: its line if that still holds the block id, else the block id. */
-function locatePlanned(lines: string[], target: PlanTarget): number {
+function locatePlanned(lines: string[], target: Pick<PlanTarget, "line" | "blockId">): number {
   const taskAt = (index: number) => parseTaskLine(lines[index] ?? "", index + 1);
   if (target.line !== undefined && target.line > 0) {
     const at = target.line - 1;

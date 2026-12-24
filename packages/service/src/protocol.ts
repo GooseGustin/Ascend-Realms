@@ -33,6 +33,7 @@ import {
   type OperationContext,
   OperationError,
   planTaskAndIndex,
+  repeatTaskAndIndex,
   removeTaskAndIndex,
   saveNoteAndIndex,
   tailLogs,
@@ -96,6 +97,7 @@ export const COMMANDS = [
   "task.complete",
   "task.remove",
   "task.plan",
+  "task.repeat.set",
   "task.subtask.toggle",
   "daily.tasks",
   "daily.task.add",
@@ -282,6 +284,14 @@ function optionalString(payload: Payload, key: string): string | undefined {
   return value;
 }
 
+/** `{ [key]: value }` for a string or `null` (clear), `{}` when the key is absent. */
+function nullableField<K extends string>(payload: Payload, key: K): { [P in K]?: string | null } {
+  const value = payload[key];
+  if (value === undefined) return {};
+  if (value !== null && typeof value !== "string") throw invalid(`"${key}" must be a string or null`);
+  return { [key]: value } as { [P in K]?: string | null };
+}
+
 function optionalNumber(payload: Payload, key: string): number | undefined {
   const value = payload[key];
   if (value === undefined) return undefined;
@@ -374,6 +384,19 @@ async function runCommand(
       return planTaskAndIndex(context, {
         ...taskTarget(payload),
         date: requireString(payload, "date"),
+        ...(baseVersion === undefined ? {} : { baseVersion }),
+      });
+    }
+    // The recurrence picker, "Stop repeating after" and "Remove repeat": one
+    // command that changes only a Task line's recurrence, `@date` and `@until`.
+    // A field left out is kept; `null` removes it.
+    case "task.repeat.set": {
+      const baseVersion = optionalString(payload, "baseVersion");
+      return repeatTaskAndIndex(context, {
+        ...taskTarget(payload),
+        ...nullableField(payload, "rule"),
+        ...nullableField(payload, "date"),
+        ...nullableField(payload, "until"),
         ...(baseVersion === undefined ? {} : { baseVersion }),
       });
     }

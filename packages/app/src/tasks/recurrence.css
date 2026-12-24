@@ -1,0 +1,43 @@
+/* The recurrence picker and the repeat panel under a pool row (#151). Colours
+   are the Realm's --accent and the tokens derived from it; nothing here sets a
+   colour of its own. */
+.recurrence { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.recurrence-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.recurrence-row > label { min-width: 7.5em; color: var(--ink-dim); font-size: 12px; }
+.recurrence select, .recurrence input, .repeat-editor input {
+  font: inherit; color: inherit; padding: 3px 6px; border-radius: 6px; min-width: 0;
+  background: var(--realm-bg-base); border: 1px solid var(--realm-hairline);
+}
+.recurrence input[type="number"] { width: 5em; }
+.recurrence-days { display: flex; flex-wrap: wrap; gap: 4px; }
+.recurrence-chip {
+  padding: 2px 9px; border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer;
+  background: var(--realm-bg-base); border: 1px solid var(--realm-hairline); color: inherit;
+}
+.recurrence-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 22%, var(--realm-bg-base));
+  border-color: var(--accent); color: var(--realm-accent-text);
+}
+.recurrence-chip:focus-visible, .recurrence-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.recurrence-clear { background: none; border: 0; padding: 0; font: inherit; font-size: 12px; color: var(--ink-dim); text-decoration: underline; cursor: pointer; }
+.recurrence-warning {
+  margin: 0; padding: 4px 8px; font-size: 12px; border-radius: 6px;
+  border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--realm-bg-base));
+}
+
+.repeat-editor {
+  display: flex; flex-direction: column; gap: 8px; margin: 2px 0 6px 22px; padding: 8px 10px; border-radius: 8px;
+  background: var(--realm-bg-surface); border: 1px solid var(--realm-hairline-strong);
+}
+.repeat-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.repeat-note, .repeat-ended, .repeat-confirm p { margin: 0; font-size: 12px; }
+.repeat-ended { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.repeat-stop { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.repeat-confirm { display: flex; flex-direction: column; gap: 8px; }
+.pool-repeat {
+  display: inline-flex; align-items: center; padding: 2px 4px; border-radius: 6px; cursor: pointer;
+  background: none; border: 0; color: var(--ink-dim); opacity: 0;
+}
+.pool-task:hover .pool-repeat, .pool-task:focus-within .pool-repeat, .pool-repeat[aria-expanded="true"] { opacity: 1; }
+.pool-repeat:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pool-problem { flex: 1 1 100%; margin: 0; font-size: 12px; color: var(--accent); }

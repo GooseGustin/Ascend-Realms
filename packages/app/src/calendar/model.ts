@@ -1,5 +1,7 @@
 import {
+  applyRepeat,
   parseLocalDate,
+  parseRuleTokens,
   renderTaskText,
   shiftDate,
   type CalendarBlock,
@@ -8,6 +10,7 @@ import {
   type CalendarSession,
   type CalendarTask,
   type IsoDate,
+  type RepeatWrite,
 } from "@ascend/shared";
 
 /**
@@ -332,12 +335,16 @@ export interface TaskDraft {
   time: string;
   /** Minutes, or `null` for no length. Only meaningful with a time. */
   durationMinutes: number | null;
+  /** What the recurrence picker chose; its rule, start and end are added as tokens. */
+  repeat?: RepeatWrite | undefined;
 }
 
 /**
  * The line text for a new Task: `09:30+45m Standup @2026-03-02`. The time
  * and the planned day go through the shared renderer, so the line reads
- * back as the same Task the calendar drew. Returns `undefined` for a blank title.
+ * back as the same Task the calendar drew. A picker choice adds its rule and
+ * end the same way, so a new repeat is the line the Service would write for
+ * an edit. Returns `undefined` for a blank title.
  */
 export function taskText(draft: TaskDraft): string | undefined {
   const body = draft.title.trim();
@@ -345,7 +352,11 @@ export function taskText(draft: TaskDraft): string | undefined {
   const time = /^\d{2}:\d{2}$/.test(draft.time)
     ? { time: draft.time, durationMinutes: draft.durationMinutes ?? undefined, style: "colon" as const, length: 0 }
     : undefined;
-  return renderTaskText({ time, rule: undefined, date: draft.date, until: undefined, body, tailStart: 0 });
+  const text = renderTaskText({ time, rule: undefined, date: draft.date, until: undefined, body, tailStart: 0 });
+  const repeat = draft.repeat;
+  if (!repeat) return text;
+  const rule = repeat.rule === null ? undefined : parseRuleTokens(repeat.rule);
+  return applyRepeat(text, { ...(rule ? { rule } : {}), date: repeat.date ?? draft.date, until: repeat.until });
 }
 
 /** The input a new Schedule block is written from. */
@@ -367,13 +378,16 @@ export function blockProblem(draft: BlockDraft): string | undefined {
 }
 
 /** The `schedule.block.add` payload for a draft, one-off on its date, in `realm` when given. */
-export function blockPayload(draft: BlockDraft, realm: string | null): Record<string, string> {
+export function blockPayload(draft: BlockDraft, realm: string | null, repeat?: RepeatWrite): Record<string, string> {
   return {
     start: draft.start,
     end: draft.end,
     title: draft.title.trim(),
     date: draft.date,
     ...(realm ? { realm } : {}),
+    // The picker's rule crosses as the tokens a user would type; the Service parses them.
+    ...(repeat?.rule ? { repeat: repeat.rule } : {}),
+    ...(repeat?.rule && repeat.until ? { until: repeat.until } : {}),
   };
 }
 

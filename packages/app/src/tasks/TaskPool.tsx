@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Task as SharedTask } from "@ascend/shared";
 import { ChevronDown, ChevronRight, ListChecks, Plus, Repeat, Trash2 } from "lucide-react";
-import { isRepeating, localDateString, nextOccurrence, weekdayOf } from "@ascend/shared";
+import { hasEnded, isRepeating, localDateString, nextOccurrence, weekdayOf } from "@ascend/shared";
 import { api } from "../api";
+import { RepeatEditor, type RepeatChange } from "./RepeatEditor";
 
 /**
  * The pool's schedule badge for a Task: "planned today" for an `@date` equal
@@ -15,6 +16,7 @@ function scheduleLabel(task: SharedTask, today: string): string | undefined {
   if (schedule.plannedDate === today) return "planned today";
   const rule = schedule.rule;
   if (!rule) return undefined;
+  if (hasEnded(schedule, today)) return `ended ${rule.until}`;
   if (schedule.needsStart) return "needs a start date";
   const next = nextOccurrence(rule, today);
   if (next === undefined) return "ended";
@@ -47,6 +49,7 @@ function PoolTask({
   onCommit,
   onToggle,
   onRemove,
+  onRepeat,
 }: {
   task: SharedTask;
   /** A copy with this block id is in today's Daily Note. */
@@ -54,8 +57,10 @@ function PoolTask({
   onCommit: (task: SharedTask) => void;
   onToggle: (task: SharedTask, done: boolean) => void;
   onRemove: (task: SharedTask) => void;
+  onRepeat?: ((task: SharedTask, change: RepeatChange) => void) | undefined;
 }) {
   const [committed, setCommitted] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   // The commit is a write to another file, so the row says so for a moment
   // rather than appearing to do nothing.
@@ -66,6 +71,7 @@ function PoolTask({
   }, [committed]);
 
   return (
+    <>
     <div
       className={`pool-task ${task.done ? "done" : ""}`}
       style={task.indent > 0 ? { marginLeft: `${task.indent * 9}px` } : undefined}
@@ -113,6 +119,18 @@ function PoolTask({
         >
           {committed ? "Committed" : "→ Commit"}
         </button>
+        {onRepeat && (
+          <button
+            className="pool-repeat"
+            onClick={() => setEditing((value) => !value)}
+            aria-expanded={editing}
+            aria-label={`Repeat and planned day for ${task.text}`}
+            title="Repeat and planned day"
+            type="button"
+          >
+            <Repeat className="w-3.5 h-3.5" />
+          </button>
+        )}
         <button
           className="pool-remove"
           onClick={() => onRemove(task)}
@@ -124,6 +142,15 @@ function PoolTask({
         </button>
       </div>
     </div>
+    {editing && onRepeat && (
+      <RepeatEditor
+        task={task}
+        today={localDateString()}
+        onChange={(change) => onRepeat(task, change)}
+        onClose={() => setEditing(false)}
+      />
+    )}
+    </>
   );
 }
 
@@ -133,8 +160,12 @@ export function PoolHead({
   open,
   flat,
   value,
+  endedCount = 0,
+  showEnded = false,
+  problem,
   onToggleOpen,
   onToggleFlat,
+  onToggleEnded,
   onChange,
   onSubmit,
 }: {
@@ -143,8 +174,15 @@ export function PoolHead({
   open: boolean;
   flat: boolean;
   value: string;
+  /** Tasks whose repeat has ended; the "Ended" filter appears when there are any. */
+  endedCount?: number;
+  /** The "Ended" filter is on: the pool lists only ended repeats. */
+  showEnded?: boolean;
+  /** Why the add field refused its input, in a plain sentence. */
+  problem?: string | undefined;
   onToggleOpen: () => void;
   onToggleFlat: () => void;
+  onToggleEnded?: (() => void) | undefined;
   onChange: (value: string) => void;
   onSubmit: (event: FormEvent) => void;
 }) {
@@ -178,12 +216,24 @@ export function PoolHead({
         >
           Subtasks
         </button>
+        {onToggleEnded && (endedCount > 0 || showEnded) && (
+          <button
+            className={`ghost-button compact ${showEnded ? "active" : ""}`}
+            onClick={onToggleEnded}
+            type="button"
+            aria-pressed={showEnded}
+            title="Repeats that have passed their end date"
+          >
+            Ended ({endedCount})
+          </button>
+        )}
         <form className="task-form" onSubmit={onSubmit}>
           <input
             value={value}
             onChange={(event) => onChange(event.target.value)}
-            placeholder={`Capture a task… → ${realm}/Tasks.md`}
+            placeholder={`Capture a task… (tomorrow, every other tuesday) → ${realm}/Tasks.md`}
             aria-label="New task"
+            aria-invalid={problem !== undefined}
           />
           <button className="primary-button compact" type="submit">
             <Plus className="w-3.5 h-3.5" /> Add
@@ -200,31 +250,44 @@ export function PoolHead({
           {open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
         </button>
       </div>
+      {problem && <p className="pool-problem" role="alert">{problem}</p>}
     </div>
   );
 }
 
 export function TaskPoolWidget({
-  tasks,
+  tasks: allTasks,
   realm,
   flat,
+  showEnded = false,
   onCommit,
   onToggle,
   onRemove,
+  onRepeat,
   onError,
 }: {
   tasks: SharedTask[];
   realm: string;
   flat: boolean;
+  /** The "Ended" filter: list only repeats past their `@until`. Off, they are left out. */
+  showEnded?: boolean;
   onCommit: (task: SharedTask) => void;
   onToggle: (task: SharedTask, done: boolean) => void;
   onRemove: (task: SharedTask) => void;
+  /** Changes a Task's repeat. Without it the pool shows no repeat button. */
+  onRepeat?: ((task: SharedTask, change: RepeatChange) => void) | undefined;
   /** Reports a failed read of what was committed today, which would otherwise go quietly blank. */
   onError?: ((caught: unknown) => void) | undefined;
 }) {
   // Read through a ref, so an inline callback does not refetch on every render.
   const reportError = useRef(onError);
   reportError.current = onError;
+  // An ended repeat leaves the pool and is listed only under "Ended". The line
+  // itself is untouched in the vault; editing or deleting its `@until` brings it back.
+  const tasks = useMemo(() => {
+    const today = localDateString();
+    return allTasks.filter((task) => hasEnded(task.schedule, today) === showEnded);
+  }, [allTasks, showEnded]);
   const visible = useMemo(
     () => (flat ? tasks : tasks.filter((task) => task.indent === 0)),
     [tasks, flat],
@@ -262,7 +325,13 @@ export function TaskPoolWidget({
     return { own: ownTasks, others: [...byRealm.entries()] };
   }, [visible, realm]);
 
-  if (tasks.length === 0) return <div className="muted small">No open tasks here yet.</div>;
+  if (tasks.length === 0) {
+    return (
+      <div className="muted small">
+        {showEnded ? "No repeats have ended." : "No open tasks here yet."}
+      </div>
+    );
+  }
   if (visible.length === 0) {
     return (
       <div className="muted small">
@@ -279,6 +348,7 @@ export function TaskPoolWidget({
       onCommit={onCommit}
       onToggle={onToggle}
       onRemove={onRemove}
+      onRepeat={onRepeat}
     />
   );
 
@@ -306,6 +376,7 @@ function PoolGroups({
   onCommit,
   onToggle,
   onRemove,
+  onRepeat,
 }: {
   tasks: SharedTask[];
   realm: string;
@@ -313,6 +384,7 @@ function PoolGroups({
   onCommit: (task: SharedTask) => void;
   onToggle: (task: SharedTask, done: boolean) => void;
   onRemove: (task: SharedTask) => void;
+  onRepeat?: ((task: SharedTask, change: RepeatChange) => void) | undefined;
 }) {
   const groups = useMemo(() => {
     const byGroup = new Map<string, SharedTask[]>();
@@ -339,6 +411,7 @@ function PoolGroups({
                 onCommit={onCommit}
                 onToggle={onToggle}
                 onRemove={onRemove}
+                onRepeat={onRepeat}
               />
             ))}
           </div>

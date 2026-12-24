@@ -66,6 +66,7 @@ import {
   createTaskInRealm,
   OperationError,
   planTaskAndIndex,
+  repeatTaskAndIndex,
   removeTaskAndIndex,
   saveNoteAndIndex,
   setNoteTags,
@@ -932,6 +933,21 @@ export async function handleRequest(request: Request, context: RequestContext): 
         baseVersion?: string;
       }>(request);
       return sendJson(await planTaskAndIndex(context, body), {}, request, port);
+    }
+    // The recurrence picker: the same command as the socket's `task.repeat.set`.
+    // `rule`, `date` and `until` are tokens or ISO dates; `null` removes one and
+    // a key left out keeps it.
+    if (url.pathname === "/api/tasks/repeat" && request.method === "POST") {
+      const body = await readBody<{
+        path: string;
+        line?: number;
+        blockId?: string;
+        rule?: string | null;
+        date?: string | null;
+        until?: string | null;
+        baseVersion?: string;
+      }>(request);
+      return sendJson(await repeatTaskAndIndex(context, body), {}, request, port);
     }
     // The timetable: `POST /api/schedule/block.add` runs the socket's
     // `schedule.block.add`, and so on; `GET /api/schedule` is `schedule.read`.

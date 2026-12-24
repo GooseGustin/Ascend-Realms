@@ -379,6 +379,24 @@ export const api = {
   /** Moves a one-off Task to another planned day: the Service rewrites only its `@YYYY-MM-DD`. */
   planTask: (target: { path: string; line: number; blockId?: string; date: string }) =>
     request<{ ok: boolean }>("/api/tasks/plan", { method: "POST", body: JSON.stringify(target) }),
+  /**
+   * Sets, changes, stops or removes a Task's repeat (`task.repeat.set`). The
+   * Service changes only that line's recurrence, `@date` and `@until`: a key
+   * left out keeps its token, `null` removes it.
+   */
+  setRepeat: (
+    task: Pick<Task, "path" | "line" | "blockId">,
+    change: { rule?: string | null; date?: string | null; until?: string | null },
+  ) =>
+    request<{ ok: boolean }>("/api/tasks/repeat", {
+      method: "POST",
+      body: JSON.stringify({
+        path: task.path,
+        line: task.line,
+        ...(task.blockId ? { blockId: task.blockId } : {}),
+        ...change,
+      }),
+    }),
   /** Adds a Schedule block (`schedule.block.add`). The payload is the command's; see `blockPayload`. */
   addScheduleBlock: (payload: Record<string, string>) =>
     request<unknown>("/api/schedule/block.add", { method: "POST", body: JSON.stringify(payload) }),
