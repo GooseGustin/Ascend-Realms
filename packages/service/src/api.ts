@@ -57,7 +57,8 @@ import { replaceFrontmatterEntry } from "./frontmatter.js";
 import type { GitContext } from "./git.js";
 import { type CommitSchedule, runGitSettings } from "./commit-schedule.js";
 import { renameSchema, moveSchema, copySchema, trashRestoreSchema } from "./validation.js";
-import { type AuthState, consumeHandshakeToken, issueHandshakeToken, secretMatches } from "./auth.js";
+import { getEmbeddedAssets } from "./embedded.js";
+import { type AuthState,consumeHandshakeToken, issueHandshakeToken, secretMatches } from "./auth.js";
 import {
   commitTaskToDaily,
   completeTaskAndIndex,
@@ -320,14 +321,19 @@ async function serveStatic(request: Request, context: RequestContext): Promise<R
   if (filePath !== root && !filePath.startsWith(`${root}${path.sep}`)) {
     return sendError("Forbidden", 403, undefined, request, context.getPort());
   }
-  const file = Bun.file(filePath);
+  // A compiled release serves the files baked into the executable; a checkout
+  // serves the app's build directory. Either way `relative` was checked above.
+  const embeddedApp = getEmbeddedAssets()?.app;
+  const embeddedPath = embeddedApp && Object.hasOwn(embeddedApp, relative) ? embeddedApp[relative] : undefined;
+  if (embeddedApp && embeddedPath === undefined) return null;
+  const file = Bun.file(embeddedPath ?? filePath);
   if (!(await file.exists())) return null;
-  const isDocument = filePath.endsWith(".html");
+  const isDocument = relative.endsWith(".html");
   const contentType = isDocument
     ? "text/html; charset=utf-8"
-    : filePath.endsWith(".js")
+    : relative.endsWith(".js")
       ? "text/javascript; charset=utf-8"
-      : filePath.endsWith(".css")
+      : relative.endsWith(".css")
         ? "text/css; charset=utf-8"
         : "application/octet-stream";
   // Serving the app's own document is the handshake: the tab leaves with a
@@ -388,6 +394,18 @@ export async function handleRequest(request: Request, context: RequestContext): 
       request,
       port,
     );
+  }
+
+  // Opening the app from outside the browser (`ascend install`): the CLI mints
+  // a one-time token and opens `/?handshake=<token>`. Spending it serves the
+  // document, which sets the session cookie, so the long-lived CLI credential
+  // never lands in the browser's history and a second use of the address fails.
+  if (request.method === "GET" && url.pathname === "/" && request.headers.get("origin") === null) {
+    const opening = url.searchParams.get("handshake");
+    if (opening && consumeHandshakeToken(context.auth, opening)) {
+      const document = await serveStatic(request, context);
+      if (document) return document;
+    }
   }
 
   // Minting a handshake token is for the native host, which holds the CLI

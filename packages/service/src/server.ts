@@ -14,7 +14,8 @@ import {
 import { ServiceDatabase } from "./database.js";
 import { ServiceLogger } from "./logger.js";
 import { acquireLock, clearLock, writeLock } from "./lock.js";
-import { migrateDatabase } from "./migrate.js";
+import { getEmbeddedAssets } from "./embedded.js";
+import { applySchema, migrateDatabase } from "./migrate.js";
 import { rebuildIndex, scanVault } from "./indexer.js";
 import { sweepReviewed } from "./inbox.js";
 import { bootstrapVault, ensureVaultIdentity } from "./vault.js";
@@ -123,10 +124,13 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
 
   const logger = new ServiceLogger(configDir);
   const database = new ServiceDatabase(databasePath);
-  const schemaChanged = await migrateDatabase(
-    database.database,
-    path.resolve(import.meta.dirname, "db", "schema"),
-  );
+  const embeddedSchema = getEmbeddedAssets()?.schema;
+  const schemaChanged = embeddedSchema
+    ? applySchema(
+        database.database,
+        Object.entries(embeddedSchema).map(([name, sql]) => ({ name, sql })),
+      )
+    : await migrateDatabase(database.database, path.resolve(import.meta.dirname, "db", "schema"));
   await logger.log("info", `Starting Ascend Service for ${vault}`);
 
   // One-time, git-visible: every Note gains an `id:` in frontmatter. Guarded by

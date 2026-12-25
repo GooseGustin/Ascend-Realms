@@ -18,11 +18,16 @@ import {
  * drops the connection. Diagnostics go nowhere.
  */
 
-// Chromium passes the caller's origin first; on Windows a --parent-window
-// flag follows it.
-const callerOrigin = process.argv.slice(2).find((arg) => arg.startsWith("chrome-extension://"));
+/**
+ * Serves one request from the browser and returns. A checkout bundles this
+ * file and runs it directly; a compiled release has no separate script, so its
+ * launcher runs `ascend native-host-run`, which calls this.
+ */
+export async function runNativeHost(args: string[] = process.argv.slice(2)): Promise<void> {
+  // Chromium passes the caller's origin first; on Windows a --parent-window
+  // flag follows it.
+  const callerOrigin = args.find((arg) => arg.startsWith("chrome-extension://"));
 
-async function main(): Promise<void> {
   let pending: Uint8Array = new Uint8Array(0);
   for await (const chunk of Bun.stdin.stream()) {
     const joined = new Uint8Array(pending.length + chunk.length);
@@ -42,5 +47,7 @@ async function main(): Promise<void> {
   }
 }
 
-await main();
-process.exit(0);
+if (import.meta.main) {
+  await runNativeHost();
+  process.exit(0);
+}

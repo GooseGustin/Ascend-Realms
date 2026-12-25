@@ -1,6 +1,6 @@
 import { createExtensionRegistry } from "../src/extensions.js";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
@@ -342,5 +342,36 @@ describe("one-time handshake tokens", () => {
     issueHandshakeToken(auth, 0);
     issueHandshakeToken(auth, HANDSHAKE_TOKEN_TTL_MS + 1);
     expect(auth.handshakeTokens.size).toBe(1);
+  });
+});
+
+describe("opening the app from the CLI", () => {
+  async function withApp(): Promise<void> {
+    await mkdir(path.join(vault, "dist"), { recursive: true });
+    await writeFile(path.join(vault, "dist", "index.html"), "<!doctype html><title>app</title>", "utf8");
+  }
+
+  test("a one-time token in the address serves the document and sets the session cookie", async () => {
+    await withApp();
+    const once = issueHandshakeToken(auth);
+    const response = await handleRequest(new Request(`${APP_ORIGIN}/?handshake=${once}`), context());
+
+    expect(response.status).toBe(200);
+    expect(cookieFrom(response)).toStartWith("ascend_session=");
+  });
+
+  test("the same address cannot be used twice", async () => {
+    await withApp();
+    const once = issueHandshakeToken(auth);
+    await handleRequest(new Request(`${APP_ORIGIN}/?handshake=${once}`), context());
+    const again = await handleRequest(new Request(`${APP_ORIGIN}/?handshake=${once}`), context());
+
+    expect(again.status).toBe(401);
+  });
+
+  test("a made-up token gets nothing", async () => {
+    await withApp();
+    const response = await handleRequest(new Request(`${APP_ORIGIN}/?handshake=guess`), context());
+    expect(response.status).toBe(401);
   });
 });
