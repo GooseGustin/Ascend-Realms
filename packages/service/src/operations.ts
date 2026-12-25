@@ -25,7 +25,7 @@ import {
   writeFileAtomic,
 } from "./vault.js";
 import { readFile } from "node:fs/promises";
-import { validateView } from "@ascend/shared";
+import { ASCEND_VERSION, validateView } from "@ascend/shared";
 import { parseFrontmatter, readTags, replaceFrontmatterEntry, tagsKey } from "./frontmatter.js";
 import { withFileLock } from "./write-lock.js";
 import { resolveVaultNote } from "./vault-path.js";
@@ -125,6 +125,7 @@ export function serviceStatus(context: OperationContext, inputs: StatusInputs): 
     uptimeSeconds: Math.max(0, Math.floor((Date.now() - inputs.startedAt) / 1000)),
     gitState: describeGitState(inputs.git),
     indexCount: countIndexedNotes(context.database),
+    version: ASCEND_VERSION,
   };
 }
 

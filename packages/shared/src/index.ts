@@ -139,6 +139,8 @@ export interface ServiceStatus {
   uptimeSeconds: number;
   gitState: string;
   indexCount: number;
+  /** The Service's release (`ASCEND_VERSION`), so a client can say "update the Service". */
+  version: string;
 }
 
 /**
@@ -373,3 +375,4 @@ export * from "./cards.js";
 export * from "./anki.js";
 export * from "./realm-import.js";
 export * from "./schedule.js";
+export * from "./version.js";

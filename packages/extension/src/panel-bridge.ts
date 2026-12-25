@@ -75,6 +75,8 @@ export interface PanelBridge {
   receiveEvent(type: string, payload: unknown): void;
   /** The outbox changed (a flush ran): panels are sent the queue again. */
   queueChanged(): void;
+  /** What to tell the user about a release mismatch with the Service, or `null` when they agree. */
+  setCompat(message: string | null): void;
 }
 
 /** The event the Service pushes when notes changed on disk or through a command. */
@@ -227,10 +229,19 @@ export function createPanelBridge(deps: PanelBridgeDeps): PanelBridge {
     }
   };
 
+  // The release mismatch notice, kept so a panel opened later still sees it.
+  let compat: string | null = null;
+
   return {
+    setCompat(message) {
+      if (message === compat) return;
+      compat = message;
+      for (const each of ports) each.postMessage({ type: "compat", message });
+    },
     attach(port) {
       ports.add(port);
       port.postMessage(snapshot());
+      if (compat !== null) port.postMessage({ type: "compat", message: compat });
       sendContext(port);
       // A worker that was suspended may be behind the Service, so a panel
       // that opens asks again rather than trusting what was kept.

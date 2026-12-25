@@ -64,6 +64,11 @@ export interface ConnectionDeps {
    * Service offers the notice to another browser.
    */
   onNotice?: (notice: Notice) => Promise<unknown>;
+  /**
+   * Told the Service's release each time a heartbeat is answered, so the
+   * extension can say "update the Service" when the two have drifted apart.
+   */
+  onServiceVersion?: (version: string) => void;
   /** Told each time a socket opens, after the first heartbeat is sent. */
   onOpen?: () => void;
   /** Told each time a socket that was open closes, so a view of the Service can go dark at once. */
@@ -306,6 +311,12 @@ export function createConnection(deps: ConnectionDeps): Connection {
     const envelope = parseEnvelope(data);
     if (!envelope) return;
     if (envelope.kind === "response" || envelope.kind === "error") {
+      // A heartbeat is sent without waiting for its answer, so the answer is
+      // read here, where the Service's release rides on it.
+      if (envelope.kind === "response" && envelope.type === "extension.heartbeat") {
+        const version = (envelope.payload as { serviceVersion?: unknown } | null)?.serviceVersion;
+        if (typeof version === "string") deps.onServiceVersion?.(version);
+      }
       answer(envelope);
       return;
     }
