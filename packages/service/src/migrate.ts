@@ -54,15 +54,26 @@ export async function migrateDatabase(
   schemaDirectory: string,
 ): Promise<boolean> {
   const files = (await readdir(schemaDirectory)).filter((file) => file.endsWith(".sql")).sort();
-  if (files.length === 0) return false;
+  const contents = await Promise.all(
+    files.map(async (file) => ({ name: file, sql: await readFile(path.join(schemaDirectory, file), "utf8") })),
+  );
+  return applySchema(database, contents);
+}
 
-  const latest = files.at(-1) ?? "1";
+/**
+ * Applies schema files already in memory. A compiled release has no schema
+ * directory on disk, so it passes the files it carries; the logic is the same
+ * one implementation as {@link migrateDatabase}, which reads a directory and
+ * calls this.
+ */
+export function applySchema(database: Database, schema: { name: string; sql: string }[]): boolean {
+  const sorted = [...schema].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  if (sorted.length === 0) return false;
+
+  const latest = sorted.at(-1)?.name ?? "1";
   const current = readSchemaVersion(database);
   const rebuilt = current !== undefined && current !== latest;
-
-  const contents = await Promise.all(
-    files.map((file) => readFile(path.join(schemaDirectory, file), "utf8")),
-  );
+  const contents = sorted.map((file) => file.sql);
 
   database.transaction(() => {
     if (rebuilt) dropRebuildableTables(database);

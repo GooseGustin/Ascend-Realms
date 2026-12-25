@@ -1,8 +1,18 @@
 import type { ServiceConfig } from "@ascend/shared";
-import { EXTENSION_ID, EXTENSION_ORIGIN, NATIVE_HOST_NAME } from "@ascend/shared";
 import { homedir } from "node:os";
 import path from "node:path";
-import { access, mkdir, writeFile, chmod } from "node:fs/promises";
+import { access } from "node:fs/promises";
+import { createInterface } from "node:readline/promises";
+import { isCompiledRelease } from "./embedded.js";
+import { installAscend, uninstallAscend, type InstallDeps } from "./install.js";
+import {
+  defaultNativeHostTargets,
+  installNativeHost,
+  nativeHostManifestPath,
+  removeRegistryKey,
+  writeRegistryDefault,
+} from "./native-host-install.js";
+import { checkForUpdate, downloadAndReplace } from "./update.js";
 import {
   clearLock,
   isProcessRunning,
@@ -14,9 +24,14 @@ import {
 import { getConfigDir, getEnvironment, readConfig, writeConfig } from "./config.js";
 import { VERSION } from "./help.js";
 
+export { installNativeHost, nativeHostManifestPath };
+export type { NativeHostTargets, RegistryWriter } from "./native-host-install.js";
+
 interface ParsedArgs {
   command?: string;
   vault?: string;
+  /** `ascend update --check`: report, change nothing. */
+  check?: boolean;
   configDir?: string;
   environment?: "development" | "production";
   noBootstrap?: boolean;
@@ -47,6 +62,8 @@ function parseArgs(args: string[]): ParsedArgs {
       index += 1;
     } else if (arg === "--no-bootstrap") {
       parsed.noBootstrap = true;
+    } else if (arg === "--check") {
+      parsed.check = true;
     } else if (arg === "--config-dir") {
       const value = args[index + 1];
       if (value === undefined) throw new Error("Missing value for --config-dir");
@@ -83,6 +100,9 @@ Usage:
   ascend config get <key>      Read one configuration value
   ascend config set <key> <v>  Write one configuration value
   ascend native-host           Register (or re-register) the extension's native messaging host
+  ascend install               Start at login, register the native host, pick a vault, open the app
+  ascend uninstall             Undo install and remove this binary; your vault is never touched
+  ascend update [--check]      Check the release feed and replace this binary (only when you run it)
 
 Options:
   --vault <path>               Use or create this vault
@@ -139,167 +159,6 @@ async function killProcess(pid: number): Promise<void> {
       // The process may have exited between checks.
     }
   }
-}
-
-/**
- * Where browsers look for a native messaging host (ADR-0019). On Windows,
- * Chrome and Edge read a registry key whose default value is the manifest's
- * path and never scan a directory; on macOS and Linux they scan a per-browser
- * directory for `<name>.json`. Firefox is out of scope until Stage 3, and its
- * manifest format differs (`allowed_extensions`, not `allowed_origins`).
- */
-export interface NativeHostTargets {
-  /** Directories the browser scans for `<name>.json` (macOS, Linux). */
-  directories: string[];
-  /** Registry keys under HKCU whose default value names the manifest (Windows). */
-  registryKeys: string[];
-}
-
-function defaultNativeHostTargets(): NativeHostTargets {
-  const home = homedir();
-  if (process.platform === "win32") {
-    return {
-      directories: [],
-      registryKeys: [
-        `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NATIVE_HOST_NAME}`,
-        `HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\${NATIVE_HOST_NAME}`,
-      ],
-    };
-  }
-  if (process.platform === "darwin") {
-    const support = path.join(home, "Library", "Application Support");
-    return {
-      directories: [
-        path.join(support, "Google", "Chrome", "NativeMessagingHosts"),
-        path.join(support, "Microsoft Edge", "NativeMessagingHosts"),
-        path.join(support, "Chromium", "NativeMessagingHosts"),
-      ],
-      registryKeys: [],
-    };
-  }
-  return {
-    directories: [
-      path.join(home, ".config", "google-chrome", "NativeMessagingHosts"),
-      path.join(home, ".config", "microsoft-edge", "NativeMessagingHosts"),
-      path.join(home, ".config", "chromium", "NativeMessagingHosts"),
-    ],
-    registryKeys: [],
-  };
-}
-
-/** Sets a registry key's default value. A function so tests can record calls instead. */
-export type RegistryWriter = (key: string, value: string) => Promise<void>;
-
-const writeRegistryDefault: RegistryWriter = async (key, value) => {
-  const child = Bun.spawn(["reg", "add", key, "/ve", "/t", "REG_SZ", "/d", value, "/f"], {
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-  if ((await child.exited) !== 0) {
-    throw new Error(`reg add failed: ${(await new Response(child.stderr).text()).trim()}`);
-  }
-};
-
-const MANIFEST_FILE = `${NATIVE_HOST_NAME}.json`;
-
-/** The host manifest's path for a config directory; its presence means "installed". */
-export function nativeHostManifestPath(configDir: string): string {
-  return path.join(configDir, "native-host", MANIFEST_FILE);
-}
-
-/**
- * Installs the native messaging host for the extension's fixed ID, and
- * reinstalls it over whatever is there when run again.
- *
- * The host is bundled into one script, `native-host.js`, because it imports
- * from the rest of the Service; copying `native-host.ts` alone once installed a
- * host that crashed on its first import. The launcher names this `bun` by its
- * absolute path, because a browser starts the host with its own environment,
- * where `bun` may not be on PATH. The manifest's `path` is absolute too: macOS
- * and Linux require it, and the per-browser copies sit far from the launcher.
- *
- * `targets` and `registry` exist so a test can install into a temporary
- * directory and record registry writes; a test must never write into the
- * developer's own browser profile or registry.
- */
-export async function installNativeHost(
-  configDir: string,
-  targets: NativeHostTargets = defaultNativeHostTargets(),
-  registry: RegistryWriter = writeRegistryDefault,
-): Promise<string> {
-  const hostDir = path.join(configDir, "native-host");
-  await mkdir(hostDir, { recursive: true });
-
-  // `bun build` in a child process rather than `Bun.build()` in this one: on
-  // Windows a second in-process build fails with "Unexpected reading file" on
-  // a module the first build already read.
-  const build = Bun.spawn(
-    [
-      process.execPath,
-      "build",
-      path.join(import.meta.dirname, "native-host.ts"),
-      "--target=bun",
-      `--outfile=${path.join(hostDir, "native-host.js")}`,
-    ],
-    { stdout: "ignore", stderr: "pipe" },
-  );
-  if ((await build.exited) !== 0) {
-    throw new Error(`Unable to bundle the native host: ${(await new Response(build.stderr).text()).trim()}`);
-  }
-
-  const windows = process.platform === "win32";
-  const launcher = path.join(hostDir, windows ? "native-host.cmd" : "native-host.sh");
-  // `@echo off` matters: anything cmd echoes lands on stdout, which belongs to
-  // the native messaging frames.
-  await writeFile(
-    launcher,
-    windows
-      ? `@echo off\r\n"${process.execPath}" "%~dp0native-host.js" %*\r\n`
-      : `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/native-host.js" "$@"\n`,
-    "utf8",
-  );
-  if (!windows) await chmod(launcher, 0o755);
-
-  const manifest = {
-    name: NATIVE_HOST_NAME,
-    description: "Ascend Realms Service discovery",
-    type: "stdio",
-    path: launcher,
-    // Chromium wants the origin with its trailing slash.
-    allowed_origins: [`${EXTENSION_ORIGIN}/`],
-  };
-  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
-  const manifestPath = nativeHostManifestPath(configDir);
-  await writeFile(manifestPath, manifestText, "utf8");
-
-  const installed: string[] = [];
-  const failures: string[] = [];
-  for (const directory of targets.directories) {
-    try {
-      await mkdir(directory, { recursive: true });
-      await writeFile(path.join(directory, MANIFEST_FILE), manifestText, "utf8");
-      installed.push(path.join(directory, MANIFEST_FILE));
-    } catch (error) {
-      failures.push(`${directory}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  for (const key of targets.registryKeys) {
-    try {
-      await registry(key, manifestPath);
-      installed.push(key);
-    } catch (error) {
-      failures.push(`${key}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  if (!installed.length && (targets.directories.length || targets.registryKeys.length)) {
-    throw new Error(`Unable to register the native host. ${failures.join("; ")}`);
-  }
-
-  console.log(`Native host registered for extension ${EXTENSION_ID}`);
-  for (const place of installed) console.log(`  ${place}`);
-  for (const failure of failures) console.log(`  failed: ${failure}`);
-  console.log(`Host manifest: ${manifestPath}`);
-  return manifestPath;
 }
 
 /**
@@ -365,22 +224,39 @@ async function backgroundStart(parsed: ParsedArgs): Promise<void> {
   const vault = parsed.vault ?? config.vault;
   if (!vault) throw new Error("No vault selected. Run `ascend --vault <path>` to establish one.");
   const resolved = path.resolve(vault);
-  // Refuse before the child starts, so `start` reports the running Service.
-  // The child bootstraps and saves the config itself, after taking the lock.
+  const lock = await spawnBackground(configDir, environment, resolved);
+  // Print only non-secret fields; the token stays in `service.token`.
+  console.log(
+    JSON.stringify({ pid: lock.pid, port: lock.port, vault: lock.vault, environment: lock.environment }, null, 2),
+  );
+}
+
+/**
+ * Starts the Service as a detached child and waits for its port. Refuses when
+ * one is already running, so `start` reports it. The child bootstraps and
+ * saves the config itself, after taking the lock.
+ */
+async function spawnBackground(
+  configDir: string,
+  environment: "development" | "production",
+  vault: string,
+): Promise<NonNullable<Awaited<ReturnType<typeof readLock>>>> {
   const running = await readLock(configDir);
   if (running?.pid !== undefined && isProcessRunning(running.pid)) {
     throw new ServiceAlreadyRunningError({ ...running, token: "" });
   }
-  // cli.ts is the entry point; cli-commands.ts has no import.meta.main block,
-  // so spawning this module would exit immediately and never take the lock.
+  // A checkout runs `bun cli.ts`; cli-commands.ts has no import.meta.main
+  // block, so spawning this module would exit immediately and never take the
+  // lock. A compiled release is its own entry point, so it runs itself.
+  const entry = isCompiledRelease() ? [] : [path.join(import.meta.dirname, "cli.ts")];
   const child = Bun.spawn(
     [
       process.execPath,
-      path.join(import.meta.dirname, "cli.ts"),
+      ...entry,
       "foreground",
       `--config-dir=${configDir}`,
       `--environment=${environment}`,
-      `--vault=${resolved}`,
+      `--vault=${vault}`,
     ],
     // Every stdio stream is ignored explicitly so the child never inherits the
     // parent's pipe: a piped `start` would otherwise wait for the child to close it.
@@ -390,11 +266,155 @@ async function backgroundStart(parsed: ParsedArgs): Promise<void> {
   // shell, which is the opposite of what `start` is for.
   child.unref();
   console.log(`Ascend Service starting (pid ${child.pid})`);
-  const lock = await waitForLock(configDir, child.pid);
-  // Print only non-secret fields; the token stays in `service.token`.
-  console.log(
-    JSON.stringify({ pid: lock.pid, port: lock.port, vault: lock.vault, environment: lock.environment }, null, 2),
-  );
+  return waitForLock(configDir, child.pid);
+}
+
+/** Asks one question on the terminal. Resolves `undefined`-like empty when there is no terminal. */
+async function askOnTerminal(question: string, fallback: string): Promise<string> {
+  if (!process.stdin.isTTY) return "";
+  const readline = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await readline.question(`${question} [${fallback}] `);
+  } finally {
+    readline.close();
+  }
+}
+
+/** Opens a URL in the default browser. */
+async function openInBrowser(url: string): Promise<void> {
+  const command =
+    process.platform === "win32"
+      ? ["rundll32", "url.dll,FileProtocolHandler", url]
+      : process.platform === "darwin"
+        ? ["open", url]
+        : ["xdg-open", url];
+  Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
+}
+
+/**
+ * Opens the app tab. The Service refuses a page load that carries no
+ * credential, so this first asks it for a one-time handshake token (the same
+ * request the native host makes) and opens the address with that token.
+ */
+async function openAppTab(configDir: string, url: string): Promise<void> {
+  const token = await readToken(configDir);
+  const port = new URL(url).port;
+  if (!token) return openInBrowser(url);
+  const response = await fetch(`http://127.0.0.1:${port}/api/handshake/token`, {
+    method: "POST",
+    headers: { "x-ascend-token": token },
+    signal: AbortSignal.timeout(3_000),
+  });
+  if (!response.ok) return openInBrowser(url);
+  const { token: once } = (await response.json()) as { token: string };
+  await openInBrowser(`${url}?handshake=${encodeURIComponent(once)}`);
+}
+
+/**
+ * The real machine for install, uninstall and update. A run with an explicit
+ * `--config-dir` is a sandbox (a test, a trial): it writes the host files into
+ * that directory but registers nothing in the browsers, the registry or the
+ * login items, for the reason given at {@link ensureNativeHost}.
+ */
+function realInstallDeps(configDir: string, environment: "development" | "production", sandboxed: boolean): InstallDeps {
+  return {
+    platform: process.platform,
+    home: homedir(),
+    appData: process.env.APPDATA,
+    xdgConfigHome: process.env.XDG_CONFIG_HOME,
+    uid: process.getuid?.(),
+    executable: process.execPath,
+    compiled: isCompiledRelease(),
+    nativeHost: sandboxed ? { directories: [], registryKeys: [] } : defaultNativeHostTargets(),
+    registry: writeRegistryDefault,
+    removeRegistry: removeRegistryKey,
+    run: async (command) => {
+      const child = Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+      const code = await child.exited;
+      return { code, stderr: await new Response(child.stderr).text() };
+    },
+    autostart: !sandboxed,
+    startService: async () => {
+      const config = await readConfig(configDir);
+      try {
+        return (await spawnBackground(configDir, environment, config.vault)).port;
+      } catch (error) {
+        // Already running is a fine place to be: report its port.
+        if (error instanceof ServiceAlreadyRunningError) return (await readLock(configDir))?.port;
+        throw error;
+      }
+    },
+    stopService: () => stopCommand(configDir),
+    openUrl: sandboxed ? async () => undefined : (url) => openAppTab(configDir, url),
+    ask: process.stdin.isTTY ? askOnTerminal : undefined,
+    log: (line) => console.log(line),
+  };
+}
+
+async function installCommand(parsed: ParsedArgs): Promise<void> {
+  if (!isCompiledRelease() && parsed.configDir === undefined) {
+    throw new Error(
+      "`ascend install` is for the compiled release. From a checkout, use `bun run start`, or " +
+        "download a release from https://github.com/GooseGustin/Ascend-Realms/releases.",
+    );
+  }
+  const environment = parsed.environment ?? getEnvironment();
+  if (environment === "development" && parsed.configDir === undefined) {
+    throw new Error("`ascend install` registers the production Service; it does not take --dev.");
+  }
+  const configDir = parsed.configDir ?? getConfigDir(environment);
+  await installAscend(configDir, environment, parsed.vault, realInstallDeps(configDir, environment, parsed.configDir !== undefined));
+}
+
+async function uninstallCommand(parsed: ParsedArgs): Promise<void> {
+  const environment = parsed.environment ?? getEnvironment();
+  const configDir = parsed.configDir ?? getConfigDir(environment);
+  await uninstallAscend(configDir, realInstallDeps(configDir, environment, parsed.configDir !== undefined), true);
+}
+
+async function updateCommand(parsed: ParsedArgs): Promise<void> {
+  if (!isCompiledRelease()) {
+    throw new Error("`ascend update` replaces the compiled release. A checkout updates with `git pull`.");
+  }
+  const deps = {
+    fetch: (url: string) => fetch(url, { headers: { "user-agent": "ascend-realms-updater" }, signal: AbortSignal.timeout(60_000) }),
+    platform: process.platform,
+    arch: process.arch,
+    executable: process.execPath,
+    currentVersion: VERSION,
+    log: (line: string) => console.log(line),
+  };
+  const found = await checkForUpdate(deps);
+  if (found.status === "up-to-date") {
+    console.log(`Ascend ${VERSION} is the latest release.`);
+    return;
+  }
+  console.log(`Ascend ${found.version} is available (this is ${VERSION}).`);
+  if (parsed.check) return;
+  const environment = parsed.environment ?? getEnvironment();
+  const configDir = parsed.configDir ?? getConfigDir(environment);
+  // The running Service is the old binary; stop it so the file can be replaced
+  // everywhere, and start the new one if one was running.
+  const lock = await readLock(configDir);
+  const wasRunning = lock?.pid !== undefined && isProcessRunning(lock.pid);
+  if (wasRunning) await stopCommand(configDir);
+  await downloadAndReplace(deps, found);
+  console.log(`Updated to ${found.version}.`);
+  if (wasRunning) {
+    const config = await readConfig(configDir);
+    // The new binary starts the new Service; this process is still the old one.
+    // `deps.executable` was read before the swap: on Linux `process.execPath`
+    // follows the renamed file and would name the old binary.
+    const child = Bun.spawn([deps.executable, "start", `--config-dir=${configDir}`, `--vault=${config.vault}`], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    await child.exited;
+    console.log("Service restarted.");
+  } else {
+    console.log("Run `ascend start` to start the new version.");
+  }
 }
 
 async function configCommand(configDir: string, args: string[]): Promise<void> {
@@ -518,6 +538,25 @@ export async function runCli(args = process.argv.slice(2)): Promise<void> {
   }
   if (parsed.command === "native-host") {
     await installNativeHost(configDir);
+    return;
+  }
+  // What a compiled release's host launcher runs. Not for people: it speaks
+  // the browser's framed protocol on stdin and stdout.
+  if (parsed.command === "native-host-run") {
+    const { runNativeHost } = await import("./native-host.js");
+    await runNativeHost(args.slice(1));
+    process.exit(0);
+  }
+  if (parsed.command === "install") {
+    await installCommand(parsed);
+    return;
+  }
+  if (parsed.command === "uninstall") {
+    await uninstallCommand(parsed);
+    return;
+  }
+  if (parsed.command === "update") {
+    await updateCommand(parsed);
     return;
   }
   if (parsed.command === "stop") {
