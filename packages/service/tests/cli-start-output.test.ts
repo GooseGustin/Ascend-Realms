@@ -42,3 +42,23 @@ test("start returns promptly with a piped stdout, prints the bound port and neve
   expect(printed.port).toBeGreaterThan(0);
   expect(printed).not.toHaveProperty("token");
 }, 30_000);
+
+test("a start with an explicit --config-dir never writes the browser's native host registry", async () => {
+  const query = async (): Promise<string> => {
+    const proc = Bun.spawn(
+      ["reg", "query", "HKCU\Software\Google\Chrome\NativeMessagingHosts\ascend_realms.native_host", "/ve"],
+      { stdout: "pipe", stderr: "ignore" },
+    );
+    const text = await new Response(proc.stdout).text();
+    await proc.exited;
+    return text;
+  };
+  if (process.platform !== "win32") return;
+  const before = await query();
+  const proc = Bun.spawn(args("start"), { stdout: "pipe", stderr: "pipe" });
+  const timeout = setTimeout(() => proc.kill(), 20_000);
+  await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  clearTimeout(timeout);
+  expect(await query()).toBe(before);
+  expect(before).not.toContain(root);
+}, 30_000);

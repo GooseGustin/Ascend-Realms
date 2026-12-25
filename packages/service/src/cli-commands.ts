@@ -307,13 +307,18 @@ export async function installNativeHost(
  * the Service without the user knowing a host exists. Later runs leave it
  * alone; `ascend native-host` re-registers on request. A failure here must not
  * stop the Service, which is useful without the extension.
+ *
+ * A Service started with an explicit `--config-dir` is a sandbox, such as a
+ * test run, so it writes the host files there but never touches the browser
+ * registry. Registering it once pointed Chrome and Edge at a deleted temporary
+ * folder and left the extension unable to find the real Service.
  */
-async function ensureNativeHost(configDir: string): Promise<void> {
+async function ensureNativeHost(configDir: string, sandboxed: boolean): Promise<void> {
   try {
     await access(nativeHostManifestPath(configDir));
   } catch {
     try {
-      await installNativeHost(configDir);
+      await installNativeHost(configDir, sandboxed ? { directories: [], registryKeys: [] } : undefined);
     } catch (error) {
       console.error(
         `Native host not registered (${error instanceof Error ? error.message : String(error)}). ` +
@@ -340,7 +345,7 @@ async function foreground(parsed: ParsedArgs): Promise<void> {
     bootstrap: !parsed.noBootstrap,
   });
   await writeConfig(configDir, { ...config, environment, vault: resolved });
-  await ensureNativeHost(configDir);
+  await ensureNativeHost(configDir, parsed.configDir !== undefined);
   console.log(`Ascend Service listening on http://127.0.0.1:${service.server.port}`);
   console.log(`Vault: ${service.vault}`);
   console.log(`Config: ${configDir}`);
