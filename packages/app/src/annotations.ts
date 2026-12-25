@@ -303,7 +303,7 @@ function selectionTools(state: EditorState): readonly Tooltip[] {
           button("Card", "Make a Card from the selection (Ctrl+Alt+C)", openCardPopover);
         }
         if (reading) {
-          button("Read highlighted", "Read the selection aloud", (target) => (reading.readHighlighted(target), true));
+          button("Read", "Read the selection aloud", (target) => (reading.readHighlighted(target), true));
           button("Read from here", "Read aloud from the start of the selection to the end of the note", (target) => (reading.readFromHere(target), true));
         }
         return { dom };
