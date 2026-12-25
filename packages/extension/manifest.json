@@ -9,8 +9,8 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "icons": { "128": "icon-128.png" },
-  "action": { "default_title": "Ascend Realms", "default_icon": { "128": "icon-128.png" } },
+  "icons": { "16": "icon-16.png", "48": "icon-48.png", "128": "icon-128.png" },
+  "action": { "default_title": "Ascend Realms", "default_icon": { "16": "icon-16.png", "48": "icon-48.png", "128": "icon-128.png" } },
   "side_panel": { "default_path": "panel.html" },
   "permissions": ["nativeMessaging", "alarms", "notifications", "storage", "declarativeNetRequest", "contextMenus", "sidePanel"],
   "host_permissions": ["<all_urls>"],

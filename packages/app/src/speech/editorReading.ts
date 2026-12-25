@@ -64,7 +64,7 @@ export function showReading(view: EditorView, segment: SpeechSegment | null): vo
   });
 }
 
-/** The sentences to speak for the editor's current selection, for "Read highlighted". */
+/** The sentences to speak for the editor's current selection, for "Read". */
 export function highlightedSegments(view: EditorView): SpeechSegment[] {
   const { from, to } = view.state.selection.main;
   return to > from ? toSpeechSegments(view.state.doc.toString(), { from, to }) : [];

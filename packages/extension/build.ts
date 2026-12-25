@@ -30,7 +30,9 @@ if (!result.success) {
   process.exit(1);
 }
 await copyFile(path.join(root, "manifest.json"), path.join(dist, "manifest.json"));
-await copyFile(path.join(root, "icon-128.png"), path.join(dist, "icon-128.png"));
+for (const size of [16, 48, 128]) {
+  await copyFile(path.join(root, `icon-${size}.png`), path.join(dist, `icon-${size}.png`));
+}
 await copyFile(path.join(root, "blocked.html"), path.join(dist, "blocked.html"));
 await copyFile(path.join(root, "challenge.html"), path.join(dist, "challenge.html"));
 await copyFile(path.join(root, "panel.html"), path.join(dist, "panel.html"));

@@ -65,7 +65,7 @@ export function ReadSelectionBar({ reader }: { reader: ReadAloud }) {
       style={{ top: Math.max(4, pick.top - 36), left: Math.max(4, pick.left) }}
     >
       <button type="button" onMouseDown={act(() => toSpeechSegments(pick.highlighted))}>
-        Read highlighted
+        Read
       </button>
       <button
         type="button"
