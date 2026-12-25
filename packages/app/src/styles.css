@@ -492,7 +492,21 @@ button, input, textarea { font: inherit; color: inherit; }
   padding-left: 14px !important;
   padding-right: 14px !important;
 }
-.cm-codeblock-first { border-radius: 8px 8px 0 0; padding-top: 6px !important; }
+.cm-codeblock-first { border-radius: 8px 8px 0 0; padding-top: 6px !important; position: relative; }
+/* Copy button: top right of the block, quiet until the block is hovered. */
+.cm-code-copy {
+  position: absolute; top: 4px; right: 8px;
+  border: 1px solid var(--realm-hairline-strong, var(--line)); border-radius: 6px;
+  background: var(--realm-bg-elevated, var(--surface-2)); color: var(--ink);
+  font: 600 11px/1 var(--font-ui, system-ui, sans-serif);
+  padding: 3px 8px; cursor: pointer; opacity: .55;
+}
+.cm-codeblock:hover .cm-code-copy, .cm-code-copy:focus-visible { opacity: 1; }
+.cm-code-copy:hover { color: var(--realm-accent-text, var(--ink)); }
+/* The selection is drawn on a layer under the text, and a code block's solid
+   background would hide it, so inside the editor it is lifted above the text.
+   Its colour is translucent, so the text stays readable. */
+.cm-editor .cm-scroller > .cm-selectionLayer { z-index: 1 !important; }
 .cm-codeblock-last { border-radius: 0 0 8px 8px; padding-bottom: 6px !important; }
 .cm-codeblock-first.cm-codeblock-last { border-radius: 8px; }
 .cm-code-info {

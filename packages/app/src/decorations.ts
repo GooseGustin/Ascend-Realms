@@ -314,6 +314,68 @@ export class LinkOpenWidget extends WidgetType {
 }
 
 /** A horizontal rule, drawn in place of its `---` while the cursor is elsewhere. */
+/**
+ * The code a block holds, without its fences. A fenced block's first line is
+ * the opening fence, and its last is the closing fence unless the block was
+ * left open at the end of the note. An indented block has its indent removed.
+ */
+export function codeBlockText(state: EditorState, fenced: boolean, first: number, last: number): string {
+  const lines: string[] = [];
+  const closed = fenced && last > first && /^\s*(`{3,}|~{3,})\s*$/.test(state.doc.line(last).text);
+  const start = fenced ? first + 1 : first;
+  const end = closed ? last - 1 : last;
+  for (let number = start; number <= end; number += 1) {
+    const text = state.doc.line(number).text;
+    lines.push(fenced ? text : text.replace(/^( {1,4}|\t)/, ""));
+  }
+  return lines.join("\n");
+}
+
+/**
+ * A small Copy button on the first line of a code block. It carries the code
+ * as a string, so a click never has to read the editor, and it copies even
+ * when the block is locked read-only.
+ */
+export class CopyCodeWidget extends WidgetType {
+  constructor(private readonly code: string) {
+    super();
+  }
+
+  override eq(other: WidgetType): boolean {
+    return other instanceof CopyCodeWidget && other.code === this.code;
+  }
+
+  override toDOM(): HTMLElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cm-code-copy";
+    button.textContent = "Copy";
+    button.title = "Copy the code";
+    button.contentEditable = "false";
+    // On mousedown, so the click never moves the editor's cursor or selection.
+    button.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void navigator.clipboard.writeText(this.code).then(
+        () => {
+          button.textContent = "Copied";
+          window.setTimeout(() => (button.textContent = "Copy"), 1500);
+        },
+        () => {
+          button.textContent = "Not copied";
+          window.setTimeout(() => (button.textContent = "Copy"), 1500);
+        },
+      );
+    });
+    return button;
+  }
+
+  // The button handles its own events; the editor must not place a cursor on them.
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 export class RuleWidget extends WidgetType {
   override eq(other: WidgetType): boolean {
     return other instanceof RuleWidget;
@@ -509,6 +571,12 @@ export function buildPreview(
             Decoration.line({ class: `cm-codeblock${edge}` }).range(state.doc.line(number).from),
           );
         }
+        decorations.push(
+          Decoration.widget({
+            widget: new CopyCodeWidget(codeBlockText(state, node.name === "FencedCode", first, last)),
+            side: 1,
+          }).range(state.doc.line(first).to),
+        );
       }
       if (node.name === "CodeInfo" && node.to > node.from) {
         decorations.push(Decoration.mark({ class: "cm-code-info" }).range(node.from, node.to));
