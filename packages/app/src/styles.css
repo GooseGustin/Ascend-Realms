@@ -687,9 +687,7 @@ button, input, textarea { font: inherit; color: inherit; }
   border-bottom: 1px solid var(--realm-hairline);
 }
 .brand-mark {
-  width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center;
-  background: var(--realm-wash-hover);
-  color: var(--realm-accent-text); font-weight: 700; font-size: 13px; flex: none;
+  width: 24px; height: 24px; border-radius: 6px; object-fit: cover; flex: none;
 }
 .brand { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
 .brand-name { font-size: 12px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; }

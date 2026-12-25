@@ -278,9 +278,7 @@ export function RealmTabs({
   return (
     <header className="topbar">
       <div className="brand">
-        <div className="brand-mark" aria-hidden="true">
-          A
-        </div>
+        <img className="brand-mark" src="/icon-48.png" alt="" aria-hidden="true" />
         <span className="brand-name">Ascend</span>
       </div>
       <nav className="realm-tabs" role="tablist" aria-label="Realms">
