@@ -203,6 +203,7 @@ export const api = {
       uptimeSeconds: number;
       gitState: string;
       indexCount: number;
+      version: string;
     }>("/api/status"),
   /** The browsers whose extension is connected and heartbeating. */
   extensions: () => request<{ extensions: ExtensionConnection[] }>("/api/extensions"),

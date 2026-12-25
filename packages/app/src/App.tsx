@@ -73,7 +73,7 @@ import { withEntrySource } from "./flashcards/model";
 
 import { GitConsentPanel } from "./GitConsent";
 import { ImportRealmDialog } from "./ImportRealmDialog";
-import { type GitStatus, isNotice } from "@ascend/shared";
+import { ASCEND_VERSION, type GitStatus, isNotice, versionMessage } from "@ascend/shared";
 import { connectServiceEvents, documentPresence } from "./events";
 import { addToast, noticeToast, Toasts, type Toast } from "./Toasts";
 
@@ -249,6 +249,19 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setErrorReport] = useState<ErrorReport | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+
+  /**
+   * Says so, in plain words, when this app and the Service are on different
+   * releases (issue #165). The app is served by the Service, so this happens
+   * only when a tab outlives an update or a stale copy is cached.
+   */
+  const announceVersion = (serviceVersion: string | undefined) => {
+    const message = serviceVersion ? versionMessage(serviceVersion, ASCEND_VERSION, "app") : undefined;
+    if (!message) return;
+    setToasts((current) =>
+      addToast(current, { id: "version-mismatch", kind: "reminder", title: "Versions differ", body: message, missed: false }),
+    );
+  };
 
   /**
    * The open note: its path, text, draft and save state all live in the
@@ -446,6 +459,7 @@ export function App() {
         });
         setInboxCount(bootstrap.inboxCount ?? 0);
         setStatus({ ok: statusData.ok, port: statusData.port, gitState: statusData.gitState });
+        announceVersion(statusData.version);
         setGitStatus(gitStatusData);
 
         const realmPath = bootstrap.realms.some((item) => item.path === nextRealm)
@@ -692,6 +706,7 @@ export function App() {
       const [gitStatusData, statusData] = await Promise.all([api.git.status(true), api.status()]);
       setGitStatus(gitStatusData);
       setStatus({ ok: statusData.ok, port: statusData.port, gitState: statusData.gitState });
+      announceVersion(statusData.version);
     } catch {
       // The next load or poll reports it.
     }

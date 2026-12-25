@@ -86,6 +86,8 @@ export type PanelMessage =
   | { type: "result"; id: string; ok: false; error: string; outcome?: string }
   | PanelExtras
   | PanelContextMessage
+  /** The extension and the Service are on different releases; `null` clears the notice. */
+  | { type: "compat"; message: string | null }
   | FilesMessage
   | FilesChangedMessage;
 

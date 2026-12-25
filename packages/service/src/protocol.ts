@@ -14,6 +14,7 @@ import {
   type ServiceState,
   type SessionRecord,
 } from "@ascend/shared";
+import { VERSION } from "./help.js";
 import { queryRealms } from "./indexer.js";
 import {
   connectedExtensions,
@@ -541,7 +542,7 @@ function heartbeat(
   context: ProtocolContext,
   payload: Payload,
   connection: SocketConnection | undefined,
-): { ok: true; staleAfterMs: number } {
+): { ok: true; staleAfterMs: number; serviceVersion: string } {
   if (connection?.client !== "extension") {
     throw new OperationError(ErrorCodes.forbidden, "Only the extension sends heartbeats");
   }
@@ -566,7 +567,7 @@ function heartbeat(
     const browser = context.extensions.connections.get(connection.id)?.browser ?? report.browser;
     recordExtensionReport(context.protectionGaps, { browser, incognitoAllowed, faults }, now);
   }
-  return { ok: true, staleAfterMs: context.extensions.staleAfterMs };
+  return { ok: true, staleAfterMs: context.extensions.staleAfterMs, serviceVersion: VERSION };
 }
 
 /**

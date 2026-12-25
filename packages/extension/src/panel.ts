@@ -331,6 +331,14 @@ function handle(message: PanelMessage): void {
     files.handle(message);
     return;
   }
+  if (message.type === "compat") {
+    const banner = document.getElementById("compat");
+    if (banner) {
+      banner.textContent = message.message ?? "";
+      banner.hidden = message.message === null;
+    }
+    return;
+  }
   if (message.type === "context") {
     // The files belong to one Realm: a different one starts the picker over.
     if ((message.realm?.path ?? null) !== (contextRealm?.path ?? null)) files.realmChanged(message.realm?.path ?? null);

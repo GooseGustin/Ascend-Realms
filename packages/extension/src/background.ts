@@ -5,6 +5,7 @@ import {
   NATIVE_HOST_NAME,
   type Notice,
   parseBlockingRules,
+  versionMessage,
 } from "@ascend/shared";
 import { detectBrowser } from "./browser.js";
 import { createConnection } from "./connection.js";
@@ -211,6 +212,8 @@ const connection = createConnection({
     if (reason !== "closed") console.warn(`Ascend: connection attempt failed: ${reason}`);
   },
   focused: () => focused,
+  onServiceVersion: (version) =>
+    panelBridge.setCompat(versionMessage(version, chrome.runtime.getManifest().version, "extension") ?? null),
   onNotice: show,
   onOpen: () => {
     void enforcer.connected();

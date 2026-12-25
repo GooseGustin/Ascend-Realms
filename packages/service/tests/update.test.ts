@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Database } from "bun:sqlite";
+import { ASCEND_VERSION, compareVersions, relateVersions, versionMessage } from "@ascend/shared";
+import { applySchema, migrateDatabase } from "../src/migrate";
+import { parseChecksums, RELEASE_TARGETS, sha256Hex, targetFor } from "../src/release";
+import { checkForUpdate, downloadAndReplace, type UpdateDeps } from "../src/update";
+import { serviceStatus } from "../src/operations";
+
+let root: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "ascend-update-"));
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+const NEW_BINARY = new TextEncoder().encode("new binary");
+
+function feedFetch(options: { tag?: string; checksum?: string; body?: Uint8Array; omitSums?: boolean } = {}) {
+  const asset = targetFor("linux", "x64")?.asset ?? "";
+  const checksum = options.checksum ?? sha256Hex(options.body ?? NEW_BINARY);
+  const requested: string[] = [];
+  const fetcher = async (url: string): Promise<Response> => {
+    requested.push(url);
+    if (url.endsWith("/latest")) {
+      return Response.json({
+        tag_name: options.tag ?? "v9.0.0",
+        assets: [
+          { name: asset, browser_download_url: "https://example.test/dl/binary" },
+          ...(options.omitSums ? [] : [{ name: "SHA256SUMS", browser_download_url: "https://example.test/dl/sums" }]),
+        ],
+      });
+    }
+    if (url === "https://example.test/dl/sums") return new Response(`${checksum}  ${asset}\n`);
+    if (url === "https://example.test/dl/binary") return new Response((options.body ?? NEW_BINARY).slice().buffer as ArrayBuffer);
+    return new Response("nope", { status: 404 });
+  };
+  return { fetcher, requested };
+}
+
+function updateDeps(fetcher: UpdateDeps["fetch"], executable = path.join(root, "ascend")): UpdateDeps {
+  return {
+    fetch: fetcher,
+    platform: "linux",
+    arch: "x64",
+    executable,
+    currentVersion: "0.1.0",
+    feedUrl: "https://example.test/latest",
+    log: () => {},
+  };
+}
+
+describe("the release's shape", () => {
+  it("publishes the four targets the issue names", () => {
+    expect(RELEASE_TARGETS.map((target) => `${target.platform}-${target.arch}`)).toEqual([
+      "win32-x64",
+      "darwin-arm64",
+      "darwin-x64",
+      "linux-x64",
+    ]);
+  });
+
+  it("reads sha256sum output, with or without the binary marker", () => {
+    const sums = parseChecksums(`${"a".repeat(64)}  one\n${"B".repeat(64)} *two\nnot a line\n`);
+    expect(sums.get("one")).toBe("a".repeat(64));
+    expect(sums.get("two")).toBe("b".repeat(64));
+  });
+});
+
+describe("ascend update", () => {
+  it("reports up to date when the feed is not newer", async () => {
+    const { fetcher } = feedFetch({ tag: "v0.1.0" });
+    expect(await checkForUpdate(updateDeps(fetcher))).toEqual({ status: "up-to-date", version: "0.1.0" });
+  });
+
+  it("finds the asset and checksum for this machine when the feed is newer", async () => {
+    const { fetcher } = feedFetch();
+    const found = await checkForUpdate(updateDeps(fetcher));
+    expect(found).toMatchObject({ status: "available", version: "9.0.0", asset: "ascend-linux-x64" });
+  });
+
+  it("refuses a release that has no checksum file", async () => {
+    const { fetcher } = feedFetch({ omitSums: true });
+    await expect(checkForUpdate(updateDeps(fetcher))).rejects.toThrow("SHA256SUMS");
+  });
+
+  it("replaces the binary when the checksum matches", async () => {
+    const executable = path.join(root, "ascend");
+    await writeFile(executable, "old binary");
+    const { fetcher } = feedFetch();
+    const deps = updateDeps(fetcher, executable);
+    const found = await checkForUpdate(deps);
+    if (found.status !== "available") throw new Error("expected an update");
+
+    await downloadAndReplace(deps, found);
+
+    expect(await readFile(executable, "utf8")).toBe("new binary");
+  });
+
+  it("changes nothing when the checksum does not match", async () => {
+    const executable = path.join(root, "ascend");
+    await writeFile(executable, "old binary");
+    const { fetcher } = feedFetch({ checksum: "0".repeat(64) });
+    const deps = updateDeps(fetcher, executable);
+    const found = await checkForUpdate(deps);
+    if (found.status !== "available") throw new Error("expected an update");
+
+    await expect(downloadAndReplace(deps, found)).rejects.toThrow("Checksum mismatch");
+
+    expect(await readFile(executable, "utf8")).toBe("old binary");
+    expect(await Bun.file(`${executable}.new`).exists()).toBe(false);
+  });
+
+  it("refuses to download over plain HTTP", async () => {
+    const fetcher = async (): Promise<Response> =>
+      Response.json({ tag_name: "v9.0.0", assets: [{ name: "ascend-linux-x64", browser_download_url: "http://example.test/x" }, { name: "SHA256SUMS", browser_download_url: "https://example.test/dl/sums" }] });
+    const sumsAware: UpdateDeps["fetch"] = async (url) =>
+      url === "https://example.test/dl/sums" ? new Response(`${"a".repeat(64)}  ascend-linux-x64\n`) : fetcher();
+    await expect(checkForUpdate(updateDeps(sumsAware))).rejects.toThrow("non-HTTPS");
+  });
+});
+
+describe("versions", () => {
+  it("compares releases numerically", () => {
+    expect(compareVersions("0.10.0", "0.9.0")).toBeGreaterThan(0);
+    expect(compareVersions("v1.0.0", "1.0.0")).toBe(0);
+  });
+
+  it("says to update the Service when a client is newer, and ignores patch drift", () => {
+    expect(relateVersions("0.1.0", "0.2.0")).toBe("client-newer");
+    expect(relateVersions("0.2.0", "0.1.0")).toBe("client-older");
+    expect(relateVersions("0.1.0", "0.1.7")).toBe("same");
+    expect(versionMessage("0.1.0", "0.2.0", "extension")).toStartWith("Update the Service.");
+    expect(versionMessage("0.1.0", "0.2.0", "app")).toStartWith("Update the Service.");
+    expect(versionMessage("0.2.0", "0.1.0", "extension")).toStartWith("Update the extension.");
+    expect(versionMessage("0.1.0", "0.1.0", "app")).toBeUndefined();
+    expect(versionMessage("0.1.0", "garbage", "app")).toBeUndefined();
+  });
+
+  it("carries the Service version in the status the app reads", async () => {
+    const database = new Database(":memory:");
+    await migrateDatabase(database, path.join(import.meta.dirname, "..", "src", "db", "schema"));
+    const status = serviceStatus(
+      { vault: root, database } as never,
+      { port: 1, environment: "production", startedAt: Date.now(), git: undefined } as never,
+    );
+    database.close();
+    expect(status.version).toBe(ASCEND_VERSION);
+  });
+
+  it("applies schema files held in memory, as a compiled release does", () => {
+    const database = new Database(":memory:");
+    const rebuilt = applySchema(database, [
+      { name: "002_b.sql", sql: "CREATE TABLE IF NOT EXISTS b(x);" },
+      { name: "001_a.sql", sql: "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT); CREATE TABLE IF NOT EXISTS a(x);" },
+    ]);
+    expect(rebuilt).toBe(true);
+    expect(database.query("SELECT value FROM meta WHERE key='schema_version'").get()).toEqual({ value: "002_b.sql" });
+    database.close();
+  });
+});
