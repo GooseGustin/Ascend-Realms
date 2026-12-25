@@ -11,6 +11,9 @@
     "test": "bun test packages/service && bun run --cwd packages/extension test && bun run --cwd packages/app test",
     "typecheck": "bun run --cwd packages/shared typecheck && bun run --cwd packages/service typecheck && bun run --cwd packages/extension typecheck && bun run --cwd packages/app typecheck",
     "ascend": "bun run --cwd packages/service ascend",
+    "build:release": "bun run scripts/build-release.ts",
+    "package:extension": "bun run packages/service/scripts/package-extension.ts",
+    "extension-id": "bun run packages/extension/extension-id.ts",
     "start": "bun run --cwd packages/service start",
     "stop": "bun run --cwd packages/service stop",
     "status": "bun run --cwd packages/service status"

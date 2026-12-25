@@ -15,3 +15,8 @@ resources/
 dist.crx
 *.pem
 .pack/
+
+# release build output (compiled binaries, never committed)
+.release/
+.release-test/
+dist-store/
