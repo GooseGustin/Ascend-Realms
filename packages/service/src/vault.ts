@@ -55,7 +55,61 @@ const RESERVED_ROOT_FILES = new Set([
   ".ascend-dev",
 ]);
 const realmConfiguration = `---\nrealm: Core\nkind: core\nnumber: 1\npurpose: "Everything that is not yet a Realm. Capture here, triage from here."\nview:\n  background: "#4d2d14"\n  accent: "#f59e0b"\n  typography: sans\nwidgets:\n  - id: yesterday-review\n    open: true\n    span: full\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\n  - id: backlinks\n    open: false\n    span: half\npresets: []\ndefault-preset: Deep\nallowlist: []\n---\n\n# Core\n\nFree-form body. Nothing here is parsed.`;
-const WELCOME_NOTE = `# Welcome to Ascend\n\nAscend is organised around **Realms** — areas of work, each with its own notes, its own\nlook and its own widgets. The tabs along the top switch between them; **Core** is the one\nabove them all, and holds the things that outlive any single Realm.\n\nA few things worth knowing:\n\n- Every note is a Markdown file you own. Open the vault in Obsidian and it all still works.\n- A task is an unchecked line like this one, anywhere in any note:\n  - [ ] Tick this box to see what happens\n- **Inbox** is where captures land. One inbox, above the Realms, so you never have to decide\n  where something goes at the moment you think of it.\n\nThis note is an ordinary note. Edit it, or delete it.`;
+const WELCOME_NOTE = `# Welcome to Ascend
+
+Ascend is organised around **Realms** — areas of work, each with its own notes, its own
+look and its own widgets. The tabs along the top switch between them; **Core** is the one
+above them all, and holds the things that outlive any single Realm.
+
+A few things worth knowing:
+
+- Every note is a Markdown file you own. Open the vault in Obsidian and it all still works.
+- A task is an unchecked line like this one, anywhere in any note:
+  - [ ] Tick this box to see what happens
+- **Inbox** is where captures land. One inbox, above the Realms, so you never have to decide
+  where something goes at the moment you think of it.
+
+## How to write a task
+
+A task is a checklist line. Everything that schedules it goes at the end, as \`@\` words.
+The examples below are written as code so they do not become real tasks; type them after
+\`- [ ] \` in any note.
+
+- **A planned day:** \`Write the report @2026-12-28\`. This is the day you mean to do it, not a
+  deadline. It does not appear in a Daily Note until you commit it.
+- **A time and a length:** \`09:30+45m Stretch\` or \`@0930+1h30m Deep work\`. The length is
+  \`+45m\`, \`+1h\` or \`+1h30m\`.
+- **Days of the week:** \`Water plants @mon @wed @fri\`. Use \`@mon\` to \`@sun\`, as many as you like.
+- **Every day:** \`Journal @daily\`.
+- **Every week, month or N:** \`Review the budget @weekly @2026-12-28\`,
+  \`Pay rent @monthly @2026-12-01\`, \`Call home @every2weeks @2026-12-28\`.
+  Use \`@every2days\`, \`@every3weeks\` or \`@every2months\` for other gaps.
+  These need a start date, which is the \`@YYYY-MM-DD\`; without one the task shows
+  "needs a start date".
+- **An end:** \`Water plants @mon @wed @until2026-12-31\`. The last day is included.
+
+You can also type plain words in the Task Pool's add field, such as \`tomorrow\`, \`friday\`,
+\`in 3 days\`, \`jan 5\`, \`every other tuesday\` or \`every weekday\`. Ascend turns them into
+the \`@\` words above before it saves, so the file never holds a relative word.
+
+To stop a repeat, use **Stop repeating after…** on the task. It adds \`@until\` and keeps
+every earlier day. **Remove repeat** keeps the task as a one-off.
+
+## How to write a schedule
+
+\`Core/Schedule.md\` holds your timetable. The calendar edits it for you, and you can edit it
+by hand. Each block is a list item that starts with a time range:
+
+- \`- 09:00-10:30 Deep work @mon @wed\`
+- \`- 14:00-15:00 Review @weekly @2026-12-28\`
+- \`- 23:00-07:00 Sleep @daily\` (an end earlier than the start crosses midnight)
+
+Put \`## Coding\` (a Realm's name) above blocks to show them only in that Realm. Blocks above
+any heading show in every Realm. A block with no repeat and no date, or a line Ascend cannot
+read, shows a warning in the calendar and is never rewritten. Blocks cannot be ticked and
+never ring a reminder.
+
+This note is an ordinary note. Edit it, or delete it.`;
 
 const presets = `---\npresets:\n  - name: Deep\n    allowlist: []\n    blocklist:\n      - facebook.com\n      - instagram.com\n      - pinterest.com\n      - x.com\n      - reddit.com\n      - youtube.com\n    hard: [facebook.com, instagram.com, pinterest.com]\n    soft: [reddit.com, x.com]\n    phrase: "I am choosing distraction over my goal"\n    suggested-duration-minutes: 50\n---\n`;
 const taskLinePattern = /^(\s*)([-*+]|\d+[.)])\s+\[([ xX>])\]\s+(.*)$/;
