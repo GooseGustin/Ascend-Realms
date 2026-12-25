@@ -1,0 +1,64 @@
+# Builds the release binaries from a version tag and attaches them, with
+# checksums, to a GitHub Release (issue #165). Written to be reviewed first:
+# nothing here has run. Push a tag like `v0.1.0` to start it.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - run: bun install --frozen-lockfile
+
+      # A tag that disagrees with the version in the code would publish a
+      # binary that reports the wrong number, and `ascend update` would then
+      # offer the same release forever.
+      - name: Check the tag matches the version in the code
+        run: |
+          version=$(grep -oE 'ASCEND_VERSION = "[^"]+"' packages/shared/src/version.ts | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match ASCEND_VERSION $version" >&2
+            exit 1
+          fi
+          manifest=$(grep -oE '"version": "[^"]+"' packages/extension/manifest.json | cut -d'"' -f4)
+          if [ "$manifest" != "$version" ]; then
+            echo "Extension manifest version $manifest does not match $version" >&2
+            exit 1
+          fi
+
+      - run: bun run typecheck
+      - run: bun run test
+
+      # One Linux runner builds all four targets: Bun cross-compiles.
+      - name: Build the binaries and SHA256SUMS
+        run: bun run scripts/build-release.ts
+
+      - name: Build the extension package
+        run: bun run package:extension
+
+      - name: Attach to the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            .release/bin/ascend-windows-x64.exe
+            .release/bin/ascend-macos-arm64
+            .release/bin/ascend-macos-x64
+            .release/bin/ascend-linux-x64
+            .release/bin/SHA256SUMS
+            packages/extension/dist-store/*.zip
+            install.sh
+            install.ps1
+          generate_release_notes: true
