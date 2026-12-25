@@ -67,10 +67,27 @@ export function showReading(view: EditorView, segment: SpeechSegment | null): vo
 /** The sentences to speak for the editor's current selection, for "Read". */
 export function highlightedSegments(view: EditorView): SpeechSegment[] {
   const { from, to } = view.state.selection.main;
-  return to > from ? toSpeechSegments(view.state.doc.toString(), { from, to }) : [];
+  if (to <= from) return [];
+  const found = toSpeechSegments(view.state.doc.toString(), { from, to });
+  return found.length > 0 ? found : codeSegments(view, from, to);
 }
 
 /** The sentences from the selection's start (or the cursor) to the end of the note. */
 export function segmentsFromHere(view: EditorView): SpeechSegment[] {
-  return toSpeechSegments(view.state.doc.toString(), { from: view.state.selection.main.from });
+  const { from } = view.state.selection.main;
+  const found = toSpeechSegments(view.state.doc.toString(), { from });
+  return found.length > 0 ? found : codeSegments(view, from, view.state.doc.length);
+}
+
+/**
+ * Reading skips fenced code, because a note read from the top should not recite
+ * code. Selecting code and pressing Read is a plain request to hear it, so when
+ * nothing else in the range can be spoken, the selected text is read as it is.
+ */
+function codeSegments(view: EditorView, from: number, to: number): SpeechSegment[] {
+  return toSpeechSegments(view.state.doc.sliceString(from, to)).map((segment) => ({
+    ...segment,
+    from: segment.from + from,
+    to: segment.to + from,
+  }));
 }
