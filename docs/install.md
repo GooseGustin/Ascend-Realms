@@ -42,10 +42,10 @@ it is renamed to `ascend.exe.old`; delete that file afterwards.
 
 ## Update
 
-`ascend update` asks GitHub for the latest release, downloads this machine's binary, checks its
+`ascend update` reads the latest release from the GitHub website (not its rate-limited API), downloads this machine's binary, checks its
 SHA-256 against the release's `SHA256SUMS`, stops the Service, swaps the binary and restarts the
 Service if it was running. `ascend update --check` only reports. Nothing runs it for you and the
-Service never polls the feed (the feed address is `UPDATE_FEED_URL` in `packages/service/src/update.ts`).
+Service never polls the feed (the addresses are `UPDATE_LATEST_URL` and `UPDATE_DOWNLOAD_BASE` in `packages/service/src/update.ts`).
 
 When the app or the extension and the Service are on different releases they say so in plain words:
 a newer client shows "Update the Service..." and an older one "Reload this tab" (app) or "Update the

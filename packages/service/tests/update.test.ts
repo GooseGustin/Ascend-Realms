@@ -6,7 +6,13 @@ import { Database } from "bun:sqlite";
 import { ASCEND_VERSION, compareVersions, relateVersions, versionMessage } from "@ascend/shared";
 import { applySchema, migrateDatabase } from "../src/migrate";
 import { parseChecksums, RELEASE_TARGETS, sha256Hex, targetFor } from "../src/release";
-import { checkForUpdate, downloadAndReplace, type UpdateDeps } from "../src/update";
+import {
+  checkForUpdate,
+  downloadAndReplace,
+  UPDATE_DOWNLOAD_BASE,
+  UPDATE_LATEST_URL,
+  type UpdateDeps,
+} from "../src/update";
 import { serviceStatus } from "../src/operations";
 
 let root: string;
@@ -21,23 +27,23 @@ afterEach(async () => {
 
 const NEW_BINARY = new TextEncoder().encode("new binary");
 
+const DOWNLOADS = "https://example.test/dl";
+
 function feedFetch(options: { tag?: string; checksum?: string; body?: Uint8Array; omitSums?: boolean } = {}) {
   const asset = targetFor("linux", "x64")?.asset ?? "";
+  const tag = options.tag ?? "v9.0.0";
   const checksum = options.checksum ?? sha256Hex(options.body ?? NEW_BINARY);
   const requested: string[] = [];
   const fetcher = async (url: string): Promise<Response> => {
     requested.push(url);
-    if (url.endsWith("/latest")) {
-      return Response.json({
-        tag_name: options.tag ?? "v9.0.0",
-        assets: [
-          { name: asset, browser_download_url: "https://example.test/dl/binary" },
-          ...(options.omitSums ? [] : [{ name: "SHA256SUMS", browser_download_url: "https://example.test/dl/sums" }]),
-        ],
-      });
+    if (url === "https://example.test/latest") {
+      return new Response(null, { status: 302, headers: { location: `https://example.test/releases/tag/${tag}` } });
     }
-    if (url === "https://example.test/dl/sums") return new Response(`${checksum}  ${asset}\n`);
-    if (url === "https://example.test/dl/binary") return new Response((options.body ?? NEW_BINARY).slice().buffer as ArrayBuffer);
+    if (url === `${DOWNLOADS}/${tag}/SHA256SUMS`) {
+      return options.omitSums ? new Response("nope", { status: 404 }) : new Response(`${checksum}  ${asset}
+`);
+    }
+    if (url === `${DOWNLOADS}/${tag}/${asset}`) return new Response((options.body ?? NEW_BINARY).slice().buffer as ArrayBuffer);
     return new Response("nope", { status: 404 });
   };
   return { fetcher, requested };
@@ -51,6 +57,7 @@ function updateDeps(fetcher: UpdateDeps["fetch"], executable = path.join(root, "
     executable,
     currentVersion: "0.1.0",
     feedUrl: "https://example.test/latest",
+    downloadBase: DOWNLOADS,
     log: () => {},
   };
 }
@@ -117,11 +124,68 @@ describe("ascend update", () => {
   });
 
   it("refuses to download over plain HTTP", async () => {
-    const fetcher = async (): Promise<Response> =>
-      Response.json({ tag_name: "v9.0.0", assets: [{ name: "ascend-linux-x64", browser_download_url: "http://example.test/x" }, { name: "SHA256SUMS", browser_download_url: "https://example.test/dl/sums" }] });
-    const sumsAware: UpdateDeps["fetch"] = async (url) =>
-      url === "https://example.test/dl/sums" ? new Response(`${"a".repeat(64)}  ascend-linux-x64\n`) : fetcher();
-    await expect(checkForUpdate(updateDeps(sumsAware))).rejects.toThrow("non-HTTPS");
+    const { fetcher } = feedFetch();
+    const deps = { ...updateDeps(fetcher), downloadBase: "http://example.test/dl" };
+    await expect(checkForUpdate(deps)).rejects.toThrow("non-HTTPS");
+  });
+
+  it("never calls the rate-limited API, and the real addresses are on the website", async () => {
+    const { fetcher, requested } = feedFetch();
+    await checkForUpdate(updateDeps(fetcher));
+    expect(requested.some((url) => url.includes("api.github.com"))).toBe(false);
+    expect(UPDATE_LATEST_URL.startsWith("https://github.com/")).toBe(true);
+    expect(UPDATE_DOWNLOAD_BASE.startsWith("https://github.com/")).toBe(true);
+  });
+
+  it("asks for the redirect without following it", async () => {
+    const seen: (string | undefined)[] = [];
+    const { fetcher } = feedFetch();
+    await checkForUpdate(updateDeps(async (url, options) => {
+      seen.push(options?.redirect);
+      return fetcher(url);
+    }));
+    expect(seen[0]).toBe("manual");
+  });
+
+  it("reads the version from a relative redirect too", async () => {
+    const { fetcher } = feedFetch();
+    const relative: UpdateDeps["fetch"] = async (url) =>
+      url === "https://example.test/latest"
+        ? new Response(null, { status: 302, headers: { location: "/releases/tag/v9.1.0" } })
+        : fetcher(url.replace("/v9.1.0/", "/v9.0.0/"));
+    expect(await checkForUpdate(updateDeps(relative))).toMatchObject({ status: "available", version: "9.1.0" });
+  });
+
+  it("is an error, in plain words, when the redirect does not name a version", async () => {
+    const elsewhere: UpdateDeps["fetch"] = async () =>
+      new Response(null, { status: 302, headers: { location: "https://example.test/login" } });
+    await expect(checkForUpdate(updateDeps(elsewhere))).rejects.toThrow("did not name a version");
+  });
+
+  it("says no release exists when the address is a 404", async () => {
+    const none: UpdateDeps["fetch"] = async () => new Response("", { status: 404 });
+    await expect(checkForUpdate(updateDeps(none))).rejects.toThrow("No release has been published yet");
+  });
+
+  it("names the rate limit, and when to retry, on a 403", async () => {
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    const limited: UpdateDeps["fetch"] = async () =>
+      new Response("", { status: 403, headers: { "x-ratelimit-reset": String(reset) } });
+    const error = await checkForUpdate(updateDeps(limited)).catch((caught: Error) => caught);
+    expect((error as Error).message).toContain("GitHub is limiting requests");
+    expect((error as Error).message).toContain("Try again after");
+  });
+
+  it("names the limit on a 429 with Retry-After", async () => {
+    const limited: UpdateDeps["fetch"] = async () => new Response("", { status: 429, headers: { "retry-after": "120" } });
+    await expect(checkForUpdate(updateDeps(limited))).rejects.toThrow("Try again in 2 minute(s)");
+  });
+
+  it("says the address could not be reached when the network fails", async () => {
+    const offline: UpdateDeps["fetch"] = async () => {
+      throw new Error("ENOTFOUND");
+    };
+    await expect(checkForUpdate(updateDeps(offline))).rejects.toThrow("Could not reach example.test");
   });
 });
 

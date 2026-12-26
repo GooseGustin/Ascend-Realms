@@ -377,7 +377,12 @@ async function updateCommand(parsed: ParsedArgs): Promise<void> {
     throw new Error("`ascend update` replaces the compiled release. A checkout updates with `git pull`.");
   }
   const deps = {
-    fetch: (url: string) => fetch(url, { headers: { "user-agent": "ascend-realms-updater" }, signal: AbortSignal.timeout(60_000) }),
+    fetch: (url: string, options?: { redirect?: "manual" | "follow" }) =>
+      fetch(url, {
+        headers: { "user-agent": "ascend-realms-updater" },
+        redirect: options?.redirect ?? "follow",
+        signal: AbortSignal.timeout(60_000),
+      }),
     platform: process.platform,
     arch: process.arch,
     executable: process.execPath,
