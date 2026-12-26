@@ -44,7 +44,9 @@ function handle(message, sender, sendResponse) {
     case "set-enabled-here":
       // Story 50: the panel is hidden on the Ascend tab. Tests how that interacts with open().
       chrome.sidePanel
-        .setOptions({ tabId: sender.tab.id, enabled: message.enabled === true })
+        // A tab-specific entry does not inherit the manifest's default_path, so re-enabling
+        // without a path leaves the tab with no panel ("No active side panel for tabId").
+        .setOptions({ tabId: sender.tab.id, enabled: message.enabled === true, path: "panel.html" })
         .then(() => sendResponse({ ok: true, enabledOnThisTab: message.enabled === true }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
