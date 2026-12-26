@@ -12,6 +12,7 @@ import {
   removeRegistryKey,
   writeRegistryDefault,
 } from "./native-host-install.js";
+import { openApp } from "./open-app.js";
 import { checkForUpdate, installStaged, stageUpdate } from "./update.js";
 import {
   clearLock,
@@ -103,6 +104,7 @@ Usage:
   ascend install               Start at login, register the native host, pick a vault, open the app
   ascend uninstall             Undo install and remove this binary; your vault is never touched
   ascend update [--check]      Check the release feed and replace this binary (only when you run it)
+  ascend open                  Open the app in your browser (the address changes on every start)
 
 Options:
   --vault <path>               Use or create this vault
@@ -281,34 +283,40 @@ async function askOnTerminal(question: string, fallback: string): Promise<string
   }
 }
 
-/** Opens a URL in the default browser. */
-async function openInBrowser(url: string): Promise<void> {
+/**
+ * Opens a URL in the default browser and says whether it worked. The opener is
+ * waited for: the first real install spawned it without waiting, and no tab
+ * appeared, so the command could not tell success from failure (#180).
+ */
+async function openInBrowser(url: string): Promise<boolean> {
   const command =
     process.platform === "win32"
       ? ["rundll32", "url.dll,FileProtocolHandler", url]
       : process.platform === "darwin"
         ? ["open", url]
         : ["xdg-open", url];
-  Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
+  try {
+    const child = Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const code = await Promise.race([
+      child.exited,
+      new Promise<number>((resolve) => setTimeout(() => resolve(0), 8_000)),
+    ]);
+    return code === 0;
+  } catch {
+    return false;
+  }
 }
 
-/**
- * Opens the app tab. The Service refuses a page load that carries no
- * credential, so this first asks it for a one-time handshake token (the same
- * request the native host makes) and opens the address with that token.
- */
-async function openAppTab(configDir: string, url: string): Promise<void> {
-  const token = await readToken(configDir);
-  const port = new URL(url).port;
-  if (!token) return openInBrowser(url);
-  const response = await fetch(`http://127.0.0.1:${port}/api/handshake/token`, {
-    method: "POST",
-    headers: { "x-ascend-token": token },
-    signal: AbortSignal.timeout(3_000),
+/** Opens the app tab through `openApp`, which asks the running Service for a one-time way in. */
+async function openAppTab(configDir: string): Promise<boolean> {
+  return openApp({
+    readLock: () => readLock(configDir),
+    isRunning: isProcessRunning,
+    readToken: () => readToken(configDir),
+    fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(3_000) }),
+    openUrl: openInBrowser,
+    log: (line) => console.log(line),
   });
-  if (!response.ok) return openInBrowser(url);
-  const { token: once } = (await response.json()) as { token: string };
-  await openInBrowser(`${url}?handshake=${encodeURIComponent(once)}`);
 }
 
 /**
@@ -346,7 +354,7 @@ function realInstallDeps(configDir: string, environment: "development" | "produc
       }
     },
     stopService: () => stopCommand(configDir),
-    openUrl: sandboxed ? async () => undefined : (url) => openAppTab(configDir, url),
+    openUrl: sandboxed ? async () => undefined : async () => void (await openAppTab(configDir)),
     ask: process.stdin.isTTY ? askOnTerminal : undefined,
     log: (line) => console.log(line),
   };
@@ -604,6 +612,11 @@ export async function runCli(args = process.argv.slice(2)): Promise<void> {
   }
   if (parsed.command === "update") {
     await updateCommand(parsed);
+    return;
+  }
+  if (parsed.command === "open") {
+    const environment = parsed.environment ?? getEnvironment();
+    if (!(await openAppTab(parsed.configDir ?? getConfigDir(environment)))) process.exitCode = 1;
     return;
   }
   if (parsed.command === "stop") {

@@ -29,6 +29,14 @@ disagree, puts `ascend` on the user's PATH, and runs `ascend install`. That comm
    autostart entry. There is no tray icon (ADR-0017);
 4. starts the Service and opens the app tab.
 
+## Open the app
+
+The address of the app changes every time the Service starts, and a page load without a credential is
+refused, so there is no address to bookmark. Run `ascend open` instead. It asks the running Service
+for a one-time way in and opens your browser with it; the way in works once and is never printed. If
+nothing is running it says so and tells you to run `ascend start`. A browser that visits the plain
+address sees a short page saying the same thing.
+
 Early builds are unsigned. On Windows, SmartScreen may warn on first run: choose **More info**, then
 **Run anyway**. On macOS the installer clears the download quarantine flag.
 

@@ -307,8 +307,11 @@ export async function installAscend(
 
   const port = await deps.startService();
   if (port !== undefined) {
-    deps.log(`Ascend is running on http://127.0.0.1:${port}`);
-    await deps.openUrl(`http://127.0.0.1:${port}/`).catch(() => deps.log("Open the address above in your browser."));
+    // No address is printed: the plain one is refused without a credential, and
+    // the port changes on every start. `ascend open` is the way in (#180).
+    deps.log(`Ascend is running (Service on port ${port}).`);
+    await deps.openUrl(`http://127.0.0.1:${port}/`).catch(() => deps.log("Run `ascend open` to open the app."));
+    deps.log("Open the app any time with: ascend open");
   } else {
     deps.log("The Service did not report a port; run `ascend status` to check.");
   }

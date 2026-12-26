@@ -254,6 +254,16 @@ function sessionCookie(auth: AuthState): string {
   return `ascend_session=${encodeURIComponent(auth.sessionSecret)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800`;
 }
 
+const UNAUTHORIZED_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ascend Realms</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1.25rem;color:#222}
+code{background:#eee;padding:.1em .4em;border-radius:4px}@media(prefers-color-scheme:dark){body{background:#111;color:#ddd}code{background:#222}}</style></head>
+<body><h1>Ascend is running</h1>
+<p>This address does not open the app on its own. To open it, run this in a terminal:</p>
+<p><code>ascend open</code></p>
+<p>The address changes each time Ascend starts, so use that command instead of a bookmark.</p></body></html>`;
+
 async function sendJson(
   data: unknown,
   init: ResponseInit = {},
@@ -423,6 +433,14 @@ export async function handleRequest(request: Request, context: RequestContext): 
   }
 
   if (!isAuthorized(request, url, context.auth, port)) {
+    // A person who types or clicks the plain address meets this page, not JSON.
+    // It names no port, token or vault: it only says how to get in (#180).
+    if (request.method === "GET" && url.pathname === "/" && (request.headers.get("accept") ?? "").includes("text/html")) {
+      return new Response(UNAUTHORIZED_PAGE, {
+        status: 401,
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
     return sendError("Unauthorized", 401, undefined, request, port);
   }
 

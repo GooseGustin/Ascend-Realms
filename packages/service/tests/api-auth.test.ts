@@ -375,3 +375,43 @@ describe("opening the app from the CLI", () => {
     expect(response.status).toBe(401);
   });
 });
+
+describe("the plain address without a credential (#180)", () => {
+  const page = (accept: string): Promise<Response> =>
+    handleRequest(new Request(`${APP_ORIGIN}/`, { headers: { accept } }), context());
+
+  test("a browser visit gets a short page that says how to get in, with 401 and no secrets", async () => {
+    const response = await page("text/html,application/xhtml+xml");
+    expect(response.status).toBe(401);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    const body = await response.text();
+    expect(body).toContain("ascend open");
+    expect(body).not.toContain(TOKEN);
+    expect(body).not.toContain(String(PORT));
+    expect(body).not.toContain(vault);
+  });
+
+  test("a request that does not ask for HTML still gets the JSON error", async () => {
+    const response = await page("application/json");
+    expect(response.status).toBe(401);
+    expect(response.headers.get("content-type")).toContain("application/json");
+  });
+
+  test("API paths keep their JSON 401 even when HTML is accepted", async () => {
+    const response = await handleRequest(
+      new Request(`${APP_ORIGIN}/api/status`, { headers: { accept: "text/html" } }),
+      context(),
+    );
+    expect(response.status).toBe(401);
+    expect(response.headers.get("content-type")).toContain("application/json");
+  });
+
+  test("a spent or wrong handshake token falls through to the explanatory page", async () => {
+    const response = await handleRequest(
+      new Request(`${APP_ORIGIN}/?handshake=nope`, { headers: { accept: "text/html" } }),
+      context(),
+    );
+    expect(response.status).toBe(401);
+    expect(await response.text()).toContain("ascend open");
+  });
+});
