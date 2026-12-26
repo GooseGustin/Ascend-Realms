@@ -10,6 +10,7 @@ import {
   type CommandRunner,
   type InstallDeps,
   installAscend,
+  ensureDirectory,
   registerAutostart,
   uninstallAscend,
 } from "../src/install";
@@ -252,5 +253,42 @@ describe("ascend uninstall", () => {
   it("does not remove an uncompiled runtime even when asked", async () => {
     const result = await uninstallAscend(configDir, deps({ compiled: false, executable: process.execPath }), true);
     expect(result.binary).toBeUndefined();
+  });
+});
+
+describe("ensureDirectory", () => {
+  const eexist = Object.assign(new Error("EEXIST: file already exists, mkdir"), { code: "EEXIST" });
+
+  it("accepts a folder that is already there even when mkdir refuses it (the Windows Startup folder)", async () => {
+    const existing = path.join(root, "Startup");
+    await mkdir(existing, { recursive: true });
+    await writeFile(path.join(existing, "desktop.ini"), "[.ShellClassInfo]", "utf8");
+    await ensureDirectory(existing, async () => {
+      throw eexist;
+    });
+  });
+
+  it("still creates a missing folder, and a folder with its parents", async () => {
+    const nested = path.join(root, "a", "b", "c");
+    await ensureDirectory(nested);
+    await writeFile(path.join(nested, "x"), "x", "utf8");
+  });
+
+  it("rethrows when the path is a file, not a folder", async () => {
+    const file = path.join(root, "not-a-folder");
+    await writeFile(file, "x", "utf8");
+    await expect(
+      ensureDirectory(file, async () => {
+        throw eexist;
+      }),
+    ).rejects.toThrow("EEXIST");
+  });
+
+  it("rethrows when the folder is missing and mkdir failed for another reason", async () => {
+    await expect(
+      ensureDirectory(path.join(root, "never"), async () => {
+        throw new Error("EPERM");
+      }),
+    ).rejects.toThrow("EPERM");
   });
 });

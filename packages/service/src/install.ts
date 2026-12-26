@@ -1,4 +1,4 @@
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ServiceConfig } from "@ascend/shared";
 import { readConfig, writeConfig } from "./config.js";
@@ -171,8 +171,28 @@ function possibleKinds(platform: NodeJS.Platform): AutostartKind[] {
   return ["systemd", "xdg-autostart"];
 }
 
+/**
+ * Makes sure `directory` exists. A recursive `mkdir` should accept a folder
+ * that is already there, but on Windows it throws EEXIST for system folders
+ * such as the Startup folder, which holds a `desktop.ini`. The first real
+ * install failed on exactly that and left no start-at-login entry. So a failed
+ * `mkdir` is accepted when the path turns out to be a directory, and rethrown
+ * when it is not (a file in the way is a real error).
+ */
+export async function ensureDirectory(
+  directory: string,
+  create: (target: string, options: { recursive: true }) => Promise<unknown> = mkdir,
+): Promise<void> {
+  try {
+    await create(directory, { recursive: true });
+  } catch (error) {
+    const isDirectory = await stat(directory).then((info) => info.isDirectory(), () => false);
+    if (!isDirectory) throw error;
+  }
+}
+
 async function writeEntry(entry: AutostartEntry): Promise<void> {
-  await mkdir(path.dirname(entry.file), { recursive: true });
+  await ensureDirectory(path.dirname(entry.file));
   await writeFile(entry.file, entry.content, "utf8");
 }
 
@@ -270,7 +290,16 @@ export async function installAscend(
 
   let autostart: AutostartEntry | undefined;
   if (deps.autostart) {
-    autostart = await registerAutostart(deps);
+    try {
+      autostart = await registerAutostart(deps);
+    } catch (error) {
+      // The native host is already registered by now; say so, so a retry is
+      // understood to be safe and the person knows what is and is not done.
+      throw new Error(
+        `Start at login was not registered: ${error instanceof Error ? error.message : String(error)}. ` +
+          "The vault and the native host are set; fix the cause and run `ascend install` again.",
+      );
+    }
     deps.log(`Start at login: ${autostart.file}`);
   } else {
     deps.log("Start at login: skipped (sandboxed run)");
