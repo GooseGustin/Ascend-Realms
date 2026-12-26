@@ -338,7 +338,7 @@ function realInstallDeps(configDir: string, environment: "development" | "produc
     registry: writeRegistryDefault,
     removeRegistry: removeRegistryKey,
     run: async (command) => {
-      const child = Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+      const child = Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true });
       const code = await child.exited;
       return { code, stderr: await new Response(child.stderr).text() };
     },

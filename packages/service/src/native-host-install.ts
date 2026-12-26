@@ -57,6 +57,7 @@ export const writeRegistryDefault: RegistryWriter = async (key, value) => {
   const child = Bun.spawn(["reg", "add", key, "/ve", "/t", "REG_SZ", "/d", value, "/f"], {
     stdout: "ignore",
     stderr: "pipe",
+    windowsHide: true,
   });
   if ((await child.exited) !== 0) {
     throw new Error(`reg add failed: ${(await new Response(child.stderr).text()).trim()}`);
@@ -121,7 +122,7 @@ export async function installNativeHost(
         "--target=bun",
         `--outfile=${path.join(hostDir, "native-host.js")}`,
       ],
-      { stdout: "ignore", stderr: "pipe" },
+      { stdout: "ignore", stderr: "pipe", windowsHide: true },
     );
     if ((await build.exited) !== 0) {
       throw new Error(`Unable to bundle the native host: ${(await new Response(build.stderr).text()).trim()}`);
@@ -191,7 +192,7 @@ export type RegistryRemover = (key: string) => Promise<void>;
 
 /** Removes a key with `reg delete`. A key that is already gone counts as removed. */
 export const removeRegistryKey: RegistryRemover = async (key) => {
-  const child = Bun.spawn(["reg", "delete", key, "/f"], { stdout: "ignore", stderr: "pipe" });
+  const child = Bun.spawn(["reg", "delete", key, "/f"], { stdout: "ignore", stderr: "pipe", windowsHide: true });
   const code = await child.exited;
   const stderr = (await new Response(child.stderr).text()).trim();
   // reg exits 1 with "unable to find" when there is nothing to delete.

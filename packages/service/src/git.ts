@@ -109,7 +109,14 @@ export async function createGitContext(
  */
 export async function detectGit(context: GitContext): Promise<boolean> {
   try {
-    const proc = spawn([context.gitBinary, "--version"], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const proc = spawn([context.gitBinary, "--version"], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      // The Service runs without a console on Windows, so git would otherwise
+      // open one and flash it on screen for as long as git runs.
+      windowsHide: true,
+    });
     const limit = delay(context.localTimeoutMs);
     const finished = await Promise.race([proc.exited.then(() => true), limit.promise.then(() => false)]);
     limit.cancel();
@@ -159,6 +166,7 @@ async function runGit(
     ],
     {
       cwd: options.cwd ?? context.vault,
+      windowsHide: true,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
