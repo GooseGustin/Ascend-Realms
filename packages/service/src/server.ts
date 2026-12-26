@@ -85,6 +85,12 @@ export interface StartServiceOptions {
   autoCommitDebounce?: number;
   vault?: string;
   bootstrap?: boolean;
+  /**
+   * Called once a stop has finished. The command line passes a function that
+   * ends the process, because a Service stopped over HTTP otherwise left its
+   * process alive with nothing to do (#170).
+   */
+  onStopped?: () => void;
 }
 
 /**
@@ -440,6 +446,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     database.close();
     await clearLock(configDir, process.pid);
     await logger.log("info", "Ascend Service stopped");
+    options.onStopped?.();
   };
 
   // SEC-011: CSP header for all responses

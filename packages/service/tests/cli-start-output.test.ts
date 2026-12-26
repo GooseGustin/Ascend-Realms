@@ -62,3 +62,24 @@ test("a start with an explicit --config-dir never writes the browser's native ho
   expect(await query()).toBe(before);
   expect(before).not.toContain(root);
 }, 30_000);
+
+test("stop ends the Service process, not just its port (#170)", async () => {
+  const proc = Bun.spawn(args("start"), { stdout: "pipe", stderr: "pipe" });
+  const [output] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  const { pid } = JSON.parse(output.slice(output.indexOf("{"))) as { pid: number };
+  const alive = (): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  expect(alive()).toBe(true);
+
+  const stop = Bun.spawn(args("stop"), { stdout: "pipe", stderr: "pipe" });
+  await stop.exited;
+
+  // `stop` waits for the process, so it is gone by the time the command returns.
+  expect(alive()).toBe(false);
+}, 40_000);
