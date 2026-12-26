@@ -32,6 +32,8 @@ export interface UpdateDeps {
   feedUrl?: string;
   /** Overrides {@link UPDATE_DOWNLOAD_BASE}. */
   downloadBase?: string;
+  /** How long a download may go without a byte before it fails; 30 seconds by default. */
+  stallMs?: number;
   log: (line: string) => void;
 }
 
@@ -110,27 +112,79 @@ export async function checkForUpdate(deps: UpdateDeps): Promise<UpdateCheck> {
 }
 
 /**
- * Downloads the new binary, checks it against the published checksum, and
- * swaps it in for `deps.executable`. The old binary is renamed aside first,
- * which also works for a running Windows executable that cannot be
- * overwritten, and is put back if the swap fails.
+ * Downloads the new binary to a staging file next to the executable and
+ * checks it against the published checksum. Nothing else is touched: the old
+ * binary and the running Service are left alone, so a slow, stalled or
+ * corrupt download costs nothing (#177).
+ *
+ * The download has no limit on its total time, because a 120 MB file over a
+ * slow link is not an error. It fails only when no bytes arrive for
+ * `stallMs`. Progress goes to `deps.log` about every tenth of the file.
+ * Returns the staged file's path.
  */
-export async function downloadAndReplace(
+export async function stageUpdate(
   deps: UpdateDeps,
   found: Extract<UpdateCheck, { status: "available" }>,
-): Promise<void> {
+): Promise<string> {
+  const stallMs = deps.stallMs ?? 30_000;
   const response = await request(deps, found.url);
   if (!response.ok) throw new Error(describeFailure(response, "the download"));
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!response.body) throw new Error("The download had no content.");
+
+  const total = Number(response.headers.get("content-length")) || undefined;
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  let nextReport = 0.1;
+  const reader = response.body.getReader();
+  for (;;) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stalled = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`The download stalled: no data for ${Math.round(stallMs / 1000)} seconds. Nothing was changed; try again.`)),
+        stallMs,
+      );
+    });
+    let step: { done: boolean; value?: Uint8Array | undefined };
+    try {
+      step = await Promise.race([reader.read(), stalled]);
+    } catch (error) {
+      await reader.cancel().catch(() => undefined);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (step.done) break;
+    chunks.push(step.value as Uint8Array);
+    received += (step.value as Uint8Array).length;
+    if (total && received / total >= nextReport) {
+      deps.log(`Downloading ${found.asset}: ${Math.floor((received / total) * 100)}% (${Math.round(received / 1_048_576)} of ${Math.round(total / 1_048_576)} MB)`);
+      nextReport = Math.floor((received / total) * 10) / 10 + 0.1;
+    }
+  }
+
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
   const actual = sha256Hex(bytes);
   if (actual !== found.checksum) {
     throw new Error(`Checksum mismatch for ${found.asset}: expected ${found.checksum}, got ${actual}. Nothing was changed.`);
   }
-
   const staged = `${deps.executable}.new`;
-  const parked = `${deps.executable}.old`;
   await writeFile(staged, bytes);
   await chmod(staged, 0o755);
+  return staged;
+}
+
+/**
+ * Swaps a staged binary in for `deps.executable`. The old binary is renamed
+ * aside first, which also works for a running Windows executable that cannot
+ * be overwritten, and is put back if the swap fails.
+ */
+export async function installStaged(deps: UpdateDeps, staged: string): Promise<void> {
+  const parked = `${deps.executable}.old`;
   await rm(parked, { force: true }).catch(() => undefined);
   await rename(deps.executable, parked);
   try {
@@ -143,4 +197,12 @@ export async function downloadAndReplace(
   // A running Windows executable keeps its file open, so this may fail; the
   // next update removes the leftover.
   await rm(parked, { force: true }).catch(() => undefined);
+}
+
+/** Downloads, checks and swaps in one go, for callers that have no Service to stop in between. */
+export async function downloadAndReplace(
+  deps: UpdateDeps,
+  found: Extract<UpdateCheck, { status: "available" }>,
+): Promise<void> {
+  await installStaged(deps, await stageUpdate(deps, found));
 }

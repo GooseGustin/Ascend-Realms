@@ -12,7 +12,7 @@ import {
   removeRegistryKey,
   writeRegistryDefault,
 } from "./native-host-install.js";
-import { checkForUpdate, downloadAndReplace } from "./update.js";
+import { checkForUpdate, installStaged, stageUpdate } from "./update.js";
 import {
   clearLock,
   isProcessRunning,
@@ -202,6 +202,7 @@ async function foreground(parsed: ParsedArgs): Promise<void> {
     environment,
     vault: resolved,
     bootstrap: !parsed.noBootstrap,
+    onStopped: () => process.exit(0),
   });
   await writeConfig(configDir, { ...config, environment, vault: resolved });
   await ensureNativeHost(configDir, parsed.configDir !== undefined);
@@ -377,12 +378,22 @@ async function updateCommand(parsed: ParsedArgs): Promise<void> {
     throw new Error("`ascend update` replaces the compiled release. A checkout updates with `git pull`.");
   }
   const deps = {
-    fetch: (url: string, options?: { redirect?: "manual" | "follow" }) =>
-      fetch(url, {
-        headers: { "user-agent": "ascend-realms-updater" },
-        redirect: options?.redirect ?? "follow",
-        signal: AbortSignal.timeout(60_000),
-      }),
+    // The limit covers connecting and the response headers only. A large body
+    // is allowed as long as it keeps arriving; `stageUpdate` fails a stalled
+    // one. A 60 second limit on the whole request failed every slow download.
+    fetch: async (url: string, options?: { redirect?: "manual" | "follow" }) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        return await fetch(url, {
+          headers: { "user-agent": "ascend-realms-updater" },
+          redirect: options?.redirect ?? "follow",
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    },
     platform: process.platform,
     arch: process.arch,
     executable: process.execPath,
@@ -400,10 +411,29 @@ async function updateCommand(parsed: ParsedArgs): Promise<void> {
   const configDir = parsed.configDir ?? getConfigDir(environment);
   // The running Service is the old binary; stop it so the file can be replaced
   // everywhere, and start the new one if one was running.
+  // Download and check first, with the Service still running: a slow, stalled
+  // or corrupt download then changes nothing (#177).
+  const staged = await stageUpdate(deps, found);
   const lock = await readLock(configDir);
   const wasRunning = lock?.pid !== undefined && isProcessRunning(lock.pid);
   if (wasRunning) await stopCommand(configDir);
-  await downloadAndReplace(deps, found);
+  try {
+    await installStaged(deps, staged);
+  } catch (error) {
+    // The old binary is back (installStaged restores it); bring its Service back too.
+    if (wasRunning) {
+      const config = await readConfig(configDir);
+      Bun.spawn([deps.executable, "start", `--config-dir=${configDir}`, `--vault=${config.vault}`], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+    }
+    throw new Error(
+      `The update could not be installed: ${error instanceof Error ? error.message : String(error)}. ` +
+        `This is still ${VERSION}${wasRunning ? ", and its Service was started again" : ""}.`,
+    );
+  }
   console.log(`Updated to ${found.version}.`);
   if (wasRunning) {
     const config = await readConfig(configDir);
@@ -477,6 +507,18 @@ async function stopCommand(configDir: string): Promise<void> {
   }
   try {
     await stopByHttp(lock, configDir);
+    // The port closing is not the process ending. Wait for the process, and
+    // end it if it stays, so "stopped" is true (#170).
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && isProcessRunning(pid)) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (isProcessRunning(pid)) {
+      await killProcess(pid);
+      await clearLock(configDir, pid);
+      console.log(`Stopped Service on port ${lock.port} (its process did not exit by itself, so it was ended)`);
+      return;
+    }
     await clearLock(configDir, pid);
     console.log(`Stopped Service on port ${lock.port}`);
   } catch (error) {

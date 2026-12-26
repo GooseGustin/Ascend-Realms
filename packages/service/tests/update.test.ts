@@ -9,6 +9,8 @@ import { parseChecksums, RELEASE_TARGETS, sha256Hex, targetFor } from "../src/re
 import {
   checkForUpdate,
   downloadAndReplace,
+  installStaged,
+  stageUpdate,
   UPDATE_DOWNLOAD_BASE,
   UPDATE_LATEST_URL,
   type UpdateDeps,
@@ -226,5 +228,89 @@ describe("versions", () => {
     expect(rebuilt).toBe(true);
     expect(database.query("SELECT value FROM meta WHERE key='schema_version'").get()).toEqual({ value: "002_b.sql" });
     database.close();
+  });
+});
+
+describe("staging a download (#177)", () => {
+  /** A body that delivers `chunks` with `gap` milliseconds between them, then ends or hangs. */
+  function body(chunks: Uint8Array[], gap: number, hang = false): ReadableStream<Uint8Array> {
+    let index = 0;
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (index >= chunks.length) {
+          if (hang) await new Promise(() => {});
+          controller.close();
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, gap));
+        controller.enqueue(chunks[index++] as Uint8Array);
+      },
+    });
+  }
+
+  function fetcherFor(stream: () => ReadableStream<Uint8Array>, length?: number): UpdateDeps["fetch"] {
+    const asset = targetFor("linux", "x64")?.asset ?? "";
+    return async (url) => {
+      if (url === "https://example.test/latest") {
+        return new Response(null, { status: 302, headers: { location: "https://example.test/releases/tag/v9.0.0" } });
+      }
+      if (url === `${DOWNLOADS}/v9.0.0/SHA256SUMS`) return new Response(`${sha256Hex(NEW_BINARY)}  ${asset}
+`);
+      if (url === `${DOWNLOADS}/v9.0.0/${asset}`) {
+        return new Response(stream(), length ? { headers: { "content-length": String(length) } } : {});
+      }
+      return new Response("nope", { status: 404 });
+    };
+  }
+
+  const halves = (): Uint8Array[] => [NEW_BINARY.slice(0, 4), NEW_BINARY.slice(4)];
+
+  it("finishes a download that takes longer than the stall limit in total but keeps arriving", async () => {
+    const executable = path.join(root, "ascend");
+    await writeFile(executable, "old binary");
+    const deps = { ...updateDeps(fetcherFor(() => body(halves(), 60)), executable), stallMs: 150 };
+    const found = await checkForUpdate(deps);
+    if (found.status !== "available") throw new Error("expected an update");
+    const started = Date.now();
+    const staged = await stageUpdate(deps, found);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    expect(await readFile(staged, "utf8")).toBe("new binary");
+    // Staging alone leaves the installed binary as it was.
+    expect(await readFile(executable, "utf8")).toBe("old binary");
+    await installStaged(deps, staged);
+    expect(await readFile(executable, "utf8")).toBe("new binary");
+  });
+
+  it("fails a download that stalls, and changes nothing", async () => {
+    const executable = path.join(root, "ascend");
+    await writeFile(executable, "old binary");
+    const deps = { ...updateDeps(fetcherFor(() => body([NEW_BINARY.slice(0, 4)], 5, true)), executable), stallMs: 80 };
+    const found = await checkForUpdate(deps);
+    if (found.status !== "available") throw new Error("expected an update");
+    await expect(stageUpdate(deps, found)).rejects.toThrow("stalled");
+    expect(await readFile(executable, "utf8")).toBe("old binary");
+    expect(await Bun.file(`${executable}.new`).exists()).toBe(false);
+  });
+
+  it("reports progress while it downloads when the size is known", async () => {
+    const lines: string[] = [];
+    const many = Array.from({ length: 10 }, (_, i) => NEW_BINARY.slice(i, i + 1)).concat([NEW_BINARY.slice(10)]);
+    const deps = { ...updateDeps(fetcherFor(() => body(many, 1), NEW_BINARY.length), path.join(root, "ascend")), log: (line: string) => lines.push(line) };
+    const found = await checkForUpdate(deps);
+    if (found.status !== "available") throw new Error("expected an update");
+    await stageUpdate(deps, found);
+    expect(lines.some((line) => /Downloading .*%/.test(line))).toBe(true);
+  });
+
+  it("changes nothing when the staged file does not match the checksum", async () => {
+    const executable = path.join(root, "ascend");
+    await writeFile(executable, "old binary");
+    const { fetcher } = feedFetch({ checksum: "0".repeat(64) });
+    const deps = updateDeps(fetcher, executable);
+    const found = await checkForUpdate(deps);
+    if (found.status !== "available") throw new Error("expected an update");
+    await expect(stageUpdate(deps, found)).rejects.toThrow("Checksum mismatch");
+    expect(await readFile(executable, "utf8")).toBe("old binary");
+    expect(await Bun.file(`${executable}.new`).exists()).toBe(false);
   });
 });
