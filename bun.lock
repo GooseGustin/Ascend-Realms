@@ -4,6 +4,9 @@
   "workspaces": {
     "": {
       "name": "ascend-realms",
+      "dependencies": {
+        "fflate": "^0.8.4",
+      },
     },
     "packages/app": {
       "name": "@ascend/app",

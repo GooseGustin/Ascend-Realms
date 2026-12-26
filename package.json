@@ -17,5 +17,8 @@
     "start": "bun run --cwd packages/service start",
     "stop": "bun run --cwd packages/service stop",
     "status": "bun run --cwd packages/service status"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
   }
 }
