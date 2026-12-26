@@ -4,7 +4,7 @@
  * the release workflow refuses a tag that does not match it, so a binary can
  * never be published under the wrong number.
  */
-export const ASCEND_VERSION = "0.1.1";
+export const ASCEND_VERSION = "0.1.2";
 
 /** How a client (the app or the extension) relates to the Service's release. */
 export type VersionRelation = "same" | "client-newer" | "client-older" | "unknown";
