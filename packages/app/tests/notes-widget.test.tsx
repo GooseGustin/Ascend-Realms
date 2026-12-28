@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Note } from "@ascend/shared";
 import { dailyNotePath, localDateString } from "@ascend/shared";
 import { NotesWidget } from "../src/widgets";
-import { markdownHighlighting } from "../src/NoteEditor";
+import { markdownHighlighting } from "../src/markdownHighlighting";
 import { tags, type Tag } from "@lezer/highlight";
 
 afterEach(cleanup);
