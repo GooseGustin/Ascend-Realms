@@ -1,6 +1,7 @@
 {
   "name": "@ascend/service",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "bin": {
     "ascend": "./src/cli.ts"

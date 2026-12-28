@@ -1,6 +1,7 @@
 # Installing, releasing and updating Ascend Realms
 
 Issue #165. This is the path from a GitHub Release to a running Service, and the path back out.
+It is released under the MIT license; the text is in `LICENSE` at the repository root.
 The decisions behind it are ADR-0005, 0006, 0017, 0019 and 0038.
 
 ## Install
