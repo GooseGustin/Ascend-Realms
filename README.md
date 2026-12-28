@@ -15,6 +15,8 @@ background Service.
 
 **Install:** see [`docs/install.md`](./docs/install.md) for the one-line installers, `ascend install`, `ascend update`, releases and the extension store listing.
 
+**License:** MIT, see [`LICENSE`](./LICENSE).
+
 The implementation is one Bun workspace at the repository root: `packages/service`, `packages/app`, `packages/extension`, and `packages/shared`. A remote is optional in stage 1; local git commits remain available before backup is configured.
 
 Successor to [`ascend-v3`](../../webDevelopment/ascend-project/ascend-v3) — which lives in the old workspace at
