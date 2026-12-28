@@ -29,6 +29,8 @@ disagree, puts `ascend` on the user's PATH, and runs `ascend install`. That comm
    autostart entry. There is no tray icon (ADR-0017);
 4. starts the Service and opens the app tab.
 
+Once it is installed, [`guide.md`](./guide.md) explains how to use it, from choosing a vault to your first Dungeon.
+
 ## Open the app
 
 The address of the app changes every time the Service starts, and a page load without a credential is
