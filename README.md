@@ -13,6 +13,8 @@ background Service.
 - [`PORTING.md`](./PORTING.md) — what came from the predecessor and what is extracted
 - [`docs/adr/`](./docs/adr/) — decisions, including [Preset ownership](./docs/adr/0018-presets-are-user-level.md) and [Service discovery](./docs/adr/0019-native-messaging-for-service-discovery.md)
 
+**Use it:** [`docs/guide.md`](./docs/guide.md) is the user guide, from first run to your first Dungeon.
+
 **Install:** see [`docs/install.md`](./docs/install.md) for the one-line installers, `ascend install`, `ascend update`, releases and the extension store listing.
 
 **License:** MIT, see [`LICENSE`](./LICENSE).
