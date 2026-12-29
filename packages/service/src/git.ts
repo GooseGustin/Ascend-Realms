@@ -128,7 +128,9 @@ export async function detectGit(context: GitContext): Promise<boolean> {
   return context.available;
 }
 
-interface GitResult {
+/** What one git call produced. `stdoutBytes` is for blobs that may not be text. */
+export interface GitResult {
+  stdoutBytes: Uint8Array;
   stdout: string;
   stderr: string;
   exitCode: number;
@@ -145,14 +147,15 @@ function delay(ms: number): { promise: Promise<void>; cancel: () => void } {
   return { promise, cancel: () => clearTimeout(timer) };
 }
 
-async function runGit(
+/** Runs one git command in the vault with the timeout, hooks and prompts rules above. */
+export async function runGit(
   context: GitContext,
   args: string[],
   options: { network?: boolean; cwd?: string } = {},
 ): Promise<GitResult> {
   // Without the program there is nothing to run; failing here keeps every
   // route from spawning git, so each reports "not a repository" or a refusal.
-  if (!context.available) return { stdout: "", stderr: "git is not installed", exitCode: -1, timedOut: false };
+  if (!context.available) return { stdout: "", stdoutBytes: new Uint8Array(0), stderr: "git is not installed", exitCode: -1, timedOut: false };
   const proc = spawn(
     [
       context.gitBinary,
@@ -181,17 +184,18 @@ async function runGit(
       },
     },
   );
-  const output = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  const output = Promise.all([new Response(proc.stdout).arrayBuffer(), new Response(proc.stderr).text()]);
   const limit = delay(options.network ? context.networkTimeoutMs : context.localTimeoutMs);
   const finished = await Promise.race([proc.exited.then(() => true), limit.promise.then(() => false)]);
   limit.cancel();
   if (!finished) proc.kill();
   const exitCode = await proc.exited;
   const grace = delay(DRAIN_GRACE_MS);
-  const drained = await Promise.race([output, grace.promise.then(() => ["", ""] as const)]);
+  const drained = await Promise.race([output, grace.promise.then(() => [new ArrayBuffer(0), ""] as const)]);
   grace.cancel();
   return {
-    stdout: drained[0],
+    stdout: new TextDecoder().decode(drained[0]),
+    stdoutBytes: new Uint8Array(drained[0]),
     stderr: finished ? drained[1] : `git ${args[0] ?? ""} timed out`,
     exitCode: finished ? exitCode : -1,
     timedOut: !finished,
@@ -202,14 +206,15 @@ function normalizePath(p: string): string {
   return path.resolve(p).replace(/\\/g, "/").toLowerCase();
 }
 
-interface Probe {
+/** What {@link probe} found out about the vault. */
+export interface Probe {
   repo: boolean;
   nestedIn: string | undefined;
   gitDir: string | undefined;
 }
 
 /** Whether the vault is its own repository, the parent it is nested in, and its git directory. */
-async function probe(context: GitContext): Promise<Probe> {
+export async function probe(context: GitContext): Promise<Probe> {
   const result = await runGit(context, ["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
   if (result.exitCode !== 0) return { repo: false, nestedIn: undefined, gitDir: undefined };
   const [toplevel, gitDir] = result.stdout.split("\n").map((line) => line.trim());
@@ -221,7 +226,7 @@ async function probe(context: GitContext): Promise<Probe> {
 }
 
 /** The operation git is in the middle of, read from the marker files it leaves in its directory. */
-function operationInProgress(gitDir: string | undefined): GitOperation | undefined {
+export function operationInProgress(gitDir: string | undefined): GitOperation | undefined {
   if (!gitDir) return undefined;
   if (existsSync(path.join(gitDir, "rebase-merge")) || existsSync(path.join(gitDir, "rebase-apply"))) {
     return "rebase";
@@ -324,7 +329,8 @@ function getHalted(db: Database): boolean {
   return readMeta(db, "git_halted") === "true";
 }
 
-function getHaltedPaths(db: Database): string[] {
+/** The paths recorded when the layer halted. */
+export function getHaltedPaths(db: Database): string[] {
   const raw = readMeta(db, "git_halted_paths");
   if (!raw) return [];
   try {

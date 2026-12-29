@@ -1,5 +1,6 @@
 import type { GitStatus } from "@ascend/shared";
 import React from "react";
+import { ConflictResolver, type ConflictClient } from "./ConflictResolver";
 
 interface GitConsentPanelProps {
   status: GitStatus;
@@ -9,6 +10,10 @@ interface GitConsentPanelProps {
   onCommit: () => void;
   onResume: () => void;
   onClose: () => void;
+  /** Lets the user resolve a halted sync from here (ADR-0039); without it the panel points to a git client. */
+  conflictClient?: ConflictClient | undefined;
+  /** Called after the choices were applied; defaults to `onResume`, which reloads the status. */
+  onResolved?: (() => void) | undefined;
 }
 
 export function GitConsentPanel({
@@ -19,6 +24,8 @@ export function GitConsentPanel({
   onCommit,
   onResume,
   onClose,
+  conflictClient,
+  onResolved,
 }: GitConsentPanelProps) {
   const renderUnasked = () => (
     <>
@@ -60,16 +67,24 @@ export function GitConsentPanel({
       <h4 className="font-bold text-lg mb-2">Git Status</h4>
       {status.halted && (
         <div className="bg-[color-mix(in_srgb,var(--danger)_10%,var(--realm-bg-surface))] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] text-[var(--danger)] px-4 py-3 rounded-md mb-4 text-sm">
-          <strong>Sync Paused!</strong> A conflict occurred during sync. Please resolve the conflict in
-          your vault using a Git client, then click Resume.
+          <strong>Sync Paused!</strong> The same note changed on two computers. Both versions are kept
+          safe. Choose what to keep for each note below.
+          {!conflictClient && (
+            <> Or resolve it in your vault with a Git client, then click Resume.</>
+          )}
           <div className="flex justify-end mt-2">
             <button
               onClick={onResume}
-              className="px-4 py-2 text-sm rounded-md bg-[var(--realm-accent)] text-white font-semibold hover:brightness-110"
+              className="px-4 py-2 text-sm rounded-md border border-[var(--realm-hairline)] text-[var(--ink)] hover:bg-[var(--realm-wash)]"
             >
-              Resume Automatic Sync
+              I fixed it myself: resume
             </button>
           </div>
+        </div>
+      )}
+      {status.halted && conflictClient && (
+        <div className="mb-4">
+          <ConflictResolver client={conflictClient} onResolved={onResolved ?? onResume} />
         </div>
       )}
       <div className="text-sm text-[var(--ink-dim)]">

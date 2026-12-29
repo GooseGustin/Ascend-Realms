@@ -3,6 +3,7 @@ import type {
   CalendarRange,
   ScheduleBlock,
   CommitFrequency,
+  ConflictChoice,
   DungeonOverview,
   CardQueue,
   CardReviewRequest,
@@ -10,6 +11,7 @@ import type {
   CardStats,
   DungeonState,
   ExtensionConnection,
+  GitConflict,
   GitStatus,
   InboxDestination,
   InboxItem,
@@ -615,6 +617,14 @@ export const api = {
       }),
     sync: () => request<{ ok: boolean; message: string }>("/api/git/sync", { method: "POST" }),
     resume: () => request<{ ok: boolean; message: string }>("/api/git/resume", { method: "POST" }),
+    /** The notes sync halted on, with a preview of each side (ADR-0039). */
+    conflicts: () => request<{ ok: boolean; conflicts?: GitConflict[]; message?: string }>("/api/git/conflicts"),
+    /** Applies one choice per conflicted note and lifts the halt. */
+    resolve: (choices: Record<string, ConflictChoice>) =>
+      request<{ ok: boolean; message: string; pushed: boolean }>("/api/git/resolve", {
+        method: "POST",
+        body: JSON.stringify({ choices }),
+      }),
   },
 
   // Trash
