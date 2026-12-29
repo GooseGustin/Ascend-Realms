@@ -30,6 +30,14 @@ disagree, puts `ascend` on the user's PATH, and runs `ascend install`. That comm
    autostart entry. There is no tray icon (ADR-0017);
 4. starts the Service and opens the app tab.
 
+On a second computer, `ascend install --clone <repository address>` first clones your vault's
+repository into `--vault <path>` (default `~/Documents/Ascend`), then does the four steps above with
+that folder. The folder must be empty or missing, so a clone can never overwrite a vault. The clone runs
+with `core.autocrlf=false` and saves that setting in the repository, because a Windows machine's global
+`autocrlf=true` would otherwise make every note look modified. An address that contains a password is
+refused; sign in through git's credential helper (`gh auth login` and `gh auth setup-git` for GitHub).
+Cloning does not turn on auto-commit; that is still your choice in Settings.
+
 Once it is installed, [`guide.md`](./guide.md) explains how to use it, from choosing a vault to your first Dungeon.
 
 ## Open the app
