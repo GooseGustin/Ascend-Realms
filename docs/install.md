@@ -21,8 +21,10 @@ curl -fsSL https://github.com/GooseGustin/Ascend-Realms/releases/latest/download
 Each installer downloads the binary for the machine and the release's `SHA256SUMS`, stops if they
 disagree, puts `ascend` on the user's PATH, and runs `ascend install`. That command:
 
-1. picks the vault: `--vault <path>`, else the one already configured, else it asks (default
-   `~/Documents/Ascend`). The Service creates the vault on its first start;
+1. picks the vault: `--vault <path>`, which is never questioned; else the one already configured,
+   which a terminal install shows and asks you to confirm (an install with no terminal keeps it and
+   prints it); else it asks (default `~/Documents/Ascend`). The Service creates the vault on its
+   first start;
 2. registers the native messaging host so the extension finds the Service (ADR-0019);
 3. registers start-at-login: a hidden script in the Windows Startup folder, a LaunchAgent on macOS
    (`~/Library/LaunchAgents/com.ascend.realms.plist`), a systemd user unit on Linux

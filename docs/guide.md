@@ -27,7 +27,9 @@ Run the one-line installer for your system from [`install.md`](./install.md). It
 `ascend install`, which chooses the vault in this order:
 
 1. the path you gave with `ascend install --vault <path>`;
-2. otherwise the vault already saved in your configuration;
+2. otherwise the vault already saved in your configuration. The installer shows it and asks
+   whether to use it: Enter or `y` keeps it, `n` lets you choose another, and typing a path uses that
+   path. With no terminal to ask, it keeps the saved vault and prints it;
 3. otherwise it asks "Where should your vault live?" in the terminal, and pressing Enter accepts
    the default, `Documents/Ascend` inside your home folder.
 
