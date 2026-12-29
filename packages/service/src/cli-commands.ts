@@ -130,11 +130,33 @@ Options:
  * port 0 when the lock is taken, and a stale lock from a dead Service may remain,
  * so only the spawned child's own bound lock counts.
  */
-async function waitForLock(configDir: string, pid: number, timeoutMs = 10_000): Promise<NonNullable<Awaited<ReturnType<typeof readLock>>>> {
+export async function waitForLock(
+  configDir: string,
+  child: { pid: number; exited: Promise<number> },
+  timeoutMs = 10_000,
+): Promise<NonNullable<Awaited<ReturnType<typeof readLock>>>> {
+  // Watching the child as well as the lock is what separates "still starting"
+  // from "will never start". A child that loses the race for the lock exits at
+  // once, and waiting out the timeout for a lock that can never be its own made
+  // a second start fail with a stack trace (#169).
+  let exitCode: number | undefined;
+  void child.exited.then((code) => {
+    exitCode = code;
+  });
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const lock = await readLock(configDir);
-    if (lock && lock.pid === pid && lock.port > 0) return lock;
+    if (lock && lock.pid === child.pid && lock.port > 0) return lock;
+    if (exitCode !== undefined) {
+      // Another Service took the lock first: that is "already running", not a failure.
+      if (lock && lock.pid !== child.pid && lock.port > 0 && lock.pid !== undefined && isProcessRunning(lock.pid)) {
+        throw new ServiceAlreadyRunningError({ ...lock, token: "" });
+      }
+      throw new Error(
+        `The Service exited before it was ready (exit code ${exitCode}). ` +
+          "Run `ascend foreground` to see why.",
+      );
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error("Service did not create its lock file in time");
@@ -237,7 +259,18 @@ async function backgroundStart(parsed: ParsedArgs): Promise<void> {
   const vault = parsed.vault ?? config.vault;
   if (!vault) throw new Error("No vault selected. Run `ascend --vault <path>` to establish one.");
   const resolved = path.resolve(vault);
-  const lock = await spawnBackground(configDir, environment, resolved);
+  let lock: NonNullable<Awaited<ReturnType<typeof readLock>>>;
+  try {
+    lock = await spawnBackground(configDir, environment, resolved);
+  } catch (error) {
+    // Starting what is already running is not an error: say where it is and
+    // succeed, so a login script or a second `ascend start` does not look broken.
+    if (error instanceof ServiceAlreadyRunningError) {
+      console.log(`Ascend is already running on port ${error.info.port} (vault ${error.info.vault})`);
+      return;
+    }
+    throw error;
+  }
   // Print only non-secret fields; the token stays in `service.token`.
   console.log(
     JSON.stringify({ pid: lock.pid, port: lock.port, vault: lock.vault, environment: lock.environment }, null, 2),
@@ -279,7 +312,7 @@ async function spawnBackground(
   // shell, which is the opposite of what `start` is for.
   child.unref();
   console.log(`Ascend Service starting (pid ${child.pid})`);
-  return waitForLock(configDir, child.pid);
+  return waitForLock(configDir, child);
 }
 
 /** Asks one question on the terminal. Resolves `undefined`-like empty when there is no terminal. */
