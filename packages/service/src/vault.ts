@@ -55,7 +55,12 @@ const RESERVED_ROOT_FILES = new Set([
   ".ascend-dev",
 ]);
 const realmConfiguration = `---\nrealm: Core\nkind: core\nnumber: 1\npurpose: "Everything that is not yet a Realm. Capture here, triage from here."\nview:\n  background: "#4d2d14"\n  accent: "#f59e0b"\n  typography: sans\nwidgets:\n  - id: yesterday-review\n    open: true\n    span: full\n  - id: notes\n    open: true\n    span: full\n  - id: task-pool\n    open: true\n    span: full\n  - id: backlinks\n    open: false\n    span: half\npresets: []\ndefault-preset: Deep\nallowlist: []\n---\n\n# Core\n\nFree-form body. Nothing here is parsed.`;
-const WELCOME_NOTE = `# Welcome to Ascend
+/**
+ * The text of `Core/Welcome.md`, written once when a vault is created (an
+ * existing vault keeps whatever its Welcome note already says). Its shortcut
+ * table must match `SHORTCUTS` in the app; a test compares them.
+ */
+export const WELCOME_NOTE = `# Welcome to Ascend
 
 Ascend is organised around **Realms** — areas of work, each with its own notes, its own
 look and its own widgets. The tabs along the top switch between them; **Core** is the one
@@ -108,6 +113,72 @@ Put \`## Coding\` (a Realm's name) above blocks to show them only in that Realm.
 any heading show in every Realm. A block with no repeat and no date, or a line Ascend cannot
 read, shows a warning in the calendar and is never rewritten. Blocks cannot be ticked and
 never ring a reminder.
+
+## Keyboard shortcuts
+
+\`Mod\` is Ctrl on Windows and Linux, and Cmd on macOS.
+
+| Keys | What it does |
+|------|--------------|
+| \`Mod+P\` | Switch note: open tabs and recent notes |
+| \`Mod+K\` | Open the search panel |
+| \`Mod+S\` | Save the open note now |
+| \`Mod+J\` | Open the Dungeon panel, ready to Start |
+| \`Escape\` | Close the Right Panel |
+| \`Mod+1 … Mod+9\` | Switch to the Realm with that number |
+| \`Arrow keys\` | Move through the file tree; Left and Right fold folders |
+| \`Mod+Shift+H\` | Highlight the selection, or remove the highlight it is in |
+| \`Mod+Alt+F\` | Add a footnote at the cursor and type its note at the end |
+| \`Mod+Alt+C\` | Make a Card from the selection: a cloze, or a question and answer |
+| \`Mod+Alt+T\` | Insert a table |
+| \`Mod+Alt+I\` | Mark links to images as images (the selection, or the whole note) |
+| \`Mod+Alt+Shift+I\` | Add or remove the image mark on the link under the cursor |
+| \`Mod+Alt+L\` | Lock or unlock the open note (read-only in the editor) |
+
+## Install, open and update
+
+Ascend is a small program that runs in the background (the Service) and a browser tab that shows it.
+
+- **Install, Windows** (PowerShell, no administrator rights):
+  \`irm https://github.com/GooseGustin/Ascend-Realms/releases/latest/download/install.ps1 | iex\`
+- **Install, macOS and Linux:**
+  \`curl -fsSL https://github.com/GooseGustin/Ascend-Realms/releases/latest/download/install.sh | sh\`
+- **Open the app:** run \`ascend open\`. The address changes every time the Service starts, so
+  there is nothing to bookmark. The Service starts at login by itself.
+- **Update:** \`ascend update --check\` says whether a newer release exists, and \`ascend update\`
+  installs it and restarts the Service. Nothing updates itself; you run it.
+- **Start, stop, look:** \`ascend start\`, \`ascend stop\`, \`ascend status\`.
+- **Uninstall:** \`ascend uninstall\` removes the program and leaves your vault alone.
+- **The browser extension** blocks sites during a Dungeon and captures pages to the Inbox. It is
+  not in a browser store yet; the user guide says how to load it.
+
+The full guide is at https://github.com/GooseGustin/Ascend-Realms/blob/main/docs/guide.md and the
+install notes are at https://github.com/GooseGustin/Ascend-Realms/blob/main/docs/install.md.
+
+## Keep your vault backed up, and on two computers
+
+Your vault is a git repository once you turn that on, and a private remote such as a private GitHub
+repository keeps it backed up and in step between computers. Ascend never adds the remote for you.
+
+1. Create an empty **private** repository on GitHub, then run \`gh auth login\` and
+   \`gh auth setup-git\` once. The Service cannot type a password, so git has to sign in by itself.
+2. Click the git badge in the top bar and choose **Initialize Repository** (or **Enable**).
+3. In a terminal inside the vault, run \`git remote add origin <the repository's address>\`, then
+   \`git push -u origin HEAD\`.
+4. Pick how often Ascend saves on the **Git** tab of Settings. The default is every 15 minutes.
+
+On a second computer, install Ascend and run
+\`ascend install --clone <the repository's address>\`. It clones the vault into an empty folder (add
+\`--vault <path>\` to choose it), then installs. Click the git badge and choose **Enable** there too.
+Each computer pulls what the other pushed when it starts and every five minutes.
+
+If both computers changed the same note, Ascend stops, keeps both versions and the badge shows
+"Conflict". Click it, and choose for each note: keep this computer's version, the other computer's,
+or both (the other one is saved beside it as a separate note). Nothing is merged for you.
+
+## Where to get help
+
+Report a problem or ask for something at https://github.com/GooseGustin/Ascend-Realms/issues.
 
 This note is an ordinary note. Edit it, or delete it.`;
 
