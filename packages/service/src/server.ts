@@ -83,6 +83,8 @@ export interface StartServiceOptions {
   autoCommitInterval?: number;
   /** Test override: how long "on every save" waits after the last write, in milliseconds. */
   autoCommitDebounce?: number;
+  /** Test override: how often a clean vault pulls from its remote, in milliseconds. */
+  autoPullInterval?: number;
   vault?: string;
   bootstrap?: boolean;
   /**
@@ -387,6 +389,23 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
   });
   const schedule = commitSchedule;
 
+  // A clean vault never reaches `gitSync` through the save timer, so it would
+  // stay behind the other machine for as long as it sat idle (#194). Pull once
+  // at start, without holding startup up for a slow remote, and then on a
+  // timer. The next vault scan indexes whatever the pull brought in.
+  const AUTO_PULL_INTERVAL_MS = 5 * 60 * 1000;
+  const autoPull = async () => {
+    try {
+      await git.gitAutoPull(gitContext);
+    } catch (error) {
+      void logger.log("warn", `Auto-pull failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  void autoPull();
+  const pullTimer = setInterval(() => {
+    void autoPull();
+  }, options.autoPullInterval ?? AUTO_PULL_INTERVAL_MS);
+
   // Trash purge: run at startup and every 6 hours
   const TRASH_PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
   const runTrashPurge = async () => {
@@ -412,6 +431,7 @@ export async function startService(options: StartServiceOptions = {}): Promise<R
     if (stopped) return;
     stopped = true;
     clearInterval(poll);
+    clearInterval(pullTimer);
     schedule.stop();
     clearInterval(purgeTimer);
     stopReminders(reminders);

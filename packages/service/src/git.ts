@@ -614,6 +614,28 @@ export function gitResume(context: GitContext): { ok: boolean; message: string }
 }
 
 /**
+ * Brings in the other machine's commits when this vault has nothing of its own
+ * to save (#194). {@link gitAutoSave} only syncs when something is dirty or
+ * ahead, so a clean, idle machine would otherwise stay behind for days and
+ * then meet a much larger rebase on its first edit. This runs at start and on
+ * a timer. It is the same pull-rebase as {@link gitSync}, so a conflict halts
+ * the layer and resolves nothing.
+ *
+ * It does nothing in three cases. With uncommitted edits, `pull --rebase`
+ * would refuse, and the next save commits first and then syncs. With the
+ * "manual" commit choice, the user decides when history moves. With no
+ * consent, the Service has not been asked to touch the repository at all.
+ */
+export async function gitAutoPull(context: GitContext): Promise<void> {
+  if (context.phase !== "idle") return;
+  const status = await gitStatus(context);
+  if (!status.repo || status.consent !== "granted" || status.operation || !status.remote) return;
+  if (status.dirty > 0) return;
+  if (getCommitFrequency(context.database) === "manual") return;
+  await gitSync(context);
+}
+
+/**
  * The timer's and the quit's save: commit what changed, then pull-rebase and
  * push. Does nothing unless the layer is idle and consent was given. On quit
  * it only commits: a network call should not hold up shutdown.

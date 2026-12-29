@@ -8,6 +8,7 @@ import { isNotice, syncHaltedNotice } from "@ascend/shared";
 import {
   createGitContext,
   detectGit,
+  gitAutoPull,
   gitAutoSave,
   gitCommitAll,
   gitEnable,
@@ -16,6 +17,7 @@ import {
   gitStatus,
   gitSync,
   parseStatus,
+  setCommitFrequency,
   type GitContext,
 } from "../src/git.js";
 import { describeGitState } from "../src/operations.js";
@@ -318,6 +320,88 @@ describe("sync against a remote", () => {
     expect(ctx.phase).toBe("idle");
     expect((await gitStatus(ctx)).haltedPaths).toEqual([]);
     expect((await gitCommitAll(ctx, "ascend: save")).committed).toBe(true);
+  });
+
+  describe("pulling when nothing local changed (#194)", () => {
+    test("a clean, idle vault gets the other machine's commit with no local edit", async () => {
+      await pushFromOther((dir) => writeFile(path.join(dir, "Other.md"), "other\n"));
+      const ctx = await context();
+      await gitEnable(ctx);
+      expect(existsSync(path.join(vault, "Other.md"))).toBe(false);
+
+      await gitAutoPull(ctx);
+
+      expect(await readFile(path.join(vault, "Other.md"), "utf8")).toBe("other\n");
+      expect(ctx.phase).toBe("idle");
+    });
+
+    test("does nothing without consent", async () => {
+      await pushFromOther((dir) => writeFile(path.join(dir, "Other.md"), "other\n"));
+      const ctx = await context();
+
+      await gitAutoPull(ctx);
+
+      expect(existsSync(path.join(vault, "Other.md"))).toBe(false);
+    });
+
+    test("leaves an uncommitted edit to the next save, which commits before it pulls", async () => {
+      await pushFromOther((dir) => writeFile(path.join(dir, "Other.md"), "other\n"));
+      await writeFile(path.join(vault, "Mine.md"), "mine\n");
+      const ctx = await context();
+      await gitEnable(ctx);
+
+      await gitAutoPull(ctx);
+
+      expect(existsSync(path.join(vault, "Other.md"))).toBe(false);
+      expect(await readFile(path.join(vault, "Mine.md"), "utf8")).toBe("mine\n");
+    });
+
+    test("does nothing when the user commits by hand", async () => {
+      await pushFromOther((dir) => writeFile(path.join(dir, "Other.md"), "other\n"));
+      const ctx = await context();
+      await gitEnable(ctx);
+      setCommitFrequency(database, "manual");
+
+      await gitAutoPull(ctx);
+
+      expect(existsSync(path.join(vault, "Other.md"))).toBe(false);
+    });
+
+    test("does nothing without a remote", async () => {
+      git(vault, "remote", "remove", "origin");
+      const ctx = await context();
+      await gitEnable(ctx);
+
+      await gitAutoPull(ctx);
+
+      expect(ctx.phase).toBe("idle");
+    });
+
+    test("a pull that conflicts with a local commit halts and resolves nothing", async () => {
+      await pushFromOther((dir) => writeFile(path.join(dir, "Daily.md"), "theirs\n"));
+      await writeFile(path.join(vault, "Daily.md"), "ours\n");
+      const ctx = await context();
+      await gitEnable(ctx);
+      await gitCommitAll(ctx, "ascend: save");
+      const ourHead = git(vault, "rev-parse", "HEAD");
+
+      await gitAutoPull(ctx);
+
+      expect(ctx.phase).toBe("halted");
+      expect(git(vault, "rev-parse", "HEAD")).toBe(ourHead);
+      expect(halts).toHaveLength(1);
+    });
+
+    test("does nothing while halted", async () => {
+      await pushFromOther((dir) => writeFile(path.join(dir, "Other.md"), "other\n"));
+      const ctx = await context();
+      await gitEnable(ctx);
+      ctx.phase = "halted";
+
+      await gitAutoPull(ctx);
+
+      expect(existsSync(path.join(vault, "Other.md"))).toBe(false);
+    });
   });
 
   test("a pull that times out reports failure and leaves the layer idle", async () => {
