@@ -200,16 +200,62 @@ describe("ascend install", () => {
     expect(recorded.commands).toEqual([]);
   });
 
-  it("keeps a vault already chosen, and asks only when there is none", async () => {
-    const asked: string[] = [];
-    const ask = async (question: string, fallback: string) => {
-      asked.push(question);
-      return fallback;
+  describe("choosing the vault (#171)", () => {
+    const kept = () => path.join(root, "kept");
+    const asking = (...replies: string[]) => {
+      const questions: string[] = [];
+      const ask = async (question: string, fallback: string) => {
+        questions.push(question);
+        return replies.shift() ?? fallback;
+      };
+      return { questions, ask };
     };
-    expect(await chooseVault({ home: root, ask }, undefined, path.join(root, "kept"))).toBe(path.join(root, "kept"));
-    expect(asked).toEqual([]);
-    expect(await chooseVault({ home: root, ask }, undefined, "")).toBe(path.join(root, "Documents", "Ascend"));
-    expect(asked.length).toBe(1);
+
+    it("never asks about a vault given with --vault", async () => {
+      const { questions, ask } = asking();
+      expect(await chooseVault({ home: root, ask }, path.join(root, "given"), kept())).toBe(path.join(root, "given"));
+      expect(questions).toEqual([]);
+    });
+
+    it("shows a configured vault and keeps it on Enter, y or yes", async () => {
+      for (const reply of ["", "y", "Y", "yes"]) {
+        const { questions, ask } = asking(reply);
+        expect(await chooseVault({ home: root, ask }, undefined, kept())).toBe(kept());
+        expect(questions).toHaveLength(1);
+        expect(questions[0]).toContain(kept());
+      }
+    });
+
+    it("asks for a new vault when the answer is n, and uses the default on Enter", async () => {
+      const typed = asking("n", path.join(root, "typed"));
+      expect(await chooseVault({ home: root, ask: typed.ask }, undefined, kept())).toBe(path.join(root, "typed"));
+      expect(typed.questions).toHaveLength(2);
+      const plain = asking("no", "");
+      expect(await chooseVault({ home: root, ask: plain.ask }, undefined, kept())).toBe(
+        path.join(root, "Documents", "Ascend"),
+      );
+    });
+
+    it("takes a path typed in place of an answer", async () => {
+      const { questions, ask } = asking(path.join(root, "elsewhere"));
+      expect(await chooseVault({ home: root, ask }, undefined, kept())).toBe(path.join(root, "elsewhere"));
+      expect(questions).toHaveLength(1);
+    });
+
+    it("keeps a configured vault without a terminal, and asks only when there is none", async () => {
+      expect(await chooseVault({ home: root }, undefined, kept())).toBe(kept());
+      const { questions, ask } = asking();
+      expect(await chooseVault({ home: root, ask }, undefined, "")).toBe(path.join(root, "Documents", "Ascend"));
+      expect(questions).toEqual(["Where should your vault live?"]);
+    });
+
+    it("prints the vault it keeps on the first line of a non-interactive install", async () => {
+      await installAscend(configDir, "production", path.join(root, "old"), deps());
+      recorded.log = [];
+      const result = await installAscend(configDir, "production", undefined, deps(), { compiled: true });
+      expect(result.vault).toBe(path.join(root, "old"));
+      expect(recorded.log[0]).toBe(`Vault: ${path.join(root, "old")}`);
+    });
   });
 });
 

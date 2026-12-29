@@ -239,9 +239,17 @@ export function defaultVaultPath(home: string): string {
 }
 
 /**
- * Picks the vault: the one given, else the one already configured, else the
- * answer to a question on the terminal, else a default. Never moves or
- * deletes anything; the Service creates a missing vault when it starts.
+ * Picks the vault: the one given with `--vault`, which is never asked about;
+ * else the one already configured, which a person at a terminal is asked to
+ * confirm (#171); else the answer to a question on the terminal, else a
+ * default. With no terminal to ask, a configured vault is kept, and
+ * `installAscend` prints it. Never moves or deletes anything; the Service
+ * creates a missing vault when it starts.
+ *
+ * The confirmation exists because a vault saved by an earlier run can be one
+ * the person forgot: the first real install silently reused a development
+ * vault. Answering "n" asks for a new path; any other text that is not a plain
+ * yes is taken as the path itself.
  */
 export async function chooseVault(
   deps: Pick<InstallDeps, "home" | "ask">,
@@ -249,8 +257,15 @@ export async function chooseVault(
   configured: string,
 ): Promise<string> {
   if (given) return path.resolve(given);
-  if (configured) return path.resolve(configured);
   const fallback = defaultVaultPath(deps.home);
+  if (configured) {
+    const kept = path.resolve(configured);
+    if (!deps.ask) return kept;
+    const reply = (await deps.ask(`Use the vault ${kept}? Type y to keep it, n to choose another, or a path`, "y")).trim();
+    const lowered = reply.toLowerCase();
+    if (lowered === "" || lowered === "y" || lowered === "yes") return kept;
+    if (lowered !== "n" && lowered !== "no") return path.resolve(reply);
+  }
   const answer = deps.ask ? (await deps.ask("Where should your vault live?", fallback)).trim() : "";
   return path.resolve(answer || fallback);
 }
