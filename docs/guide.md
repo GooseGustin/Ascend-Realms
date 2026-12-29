@@ -44,7 +44,9 @@ The first start fills a new vault with a `Core` folder. Core is the scope above 
 not a Realm itself, but it has a tab of its own, first in the bar. It holds notes about you rather
 than about a subject. The first start creates these notes in it:
 
-- `Welcome.md`, a short tour that also explains how to write a Task, including repeats and times.
+- `Welcome.md`, a short tour that also explains how to write a Task, including repeats and times,
+  and carries the keyboard shortcuts and the install, update and sync essentials. A vault keeps the
+  Welcome note it was created with, so an older vault does not get newer text.
 - `Tasks.md`, `Inbox.md`, `Goals.md`, `Profile.md` and `Schedule.md`.
 - `Presets.md`, which holds your Presets.
 - `Daily/` and `Sessions/` folders, where Daily Notes and Dungeon records go.
