@@ -254,6 +254,94 @@ cannot see the icon, pin it from the browser's Extensions menu. The panel shows 
 today's Tasks with a **+ Add Task** field, a quick-capture box that saves to the Inbox, and a plain
 text area for notes.
 
+## Use your vault on two computers
+
+Your vault is a folder of Markdown files, and Ascend keeps it in a git repository. To use the same
+vault on two computers, you put that repository on a private remote, such as a private GitHub
+repository, and let each computer's Service push to it and pull from it. Ascend has no server of its
+own for this. You need git installed on both computers, and a git account that can reach the remote.
+
+### On the first computer
+
+1. Create an empty **private** repository on GitHub. Private matters: your notes are in it.
+2. Let git sign in without asking you. The Service runs git with prompts switched off, so it cannot
+   type a password for you. With the GitHub command line, run `gh auth login` once, then
+   `gh auth setup-git`.
+3. In your vault folder, turn the vault into a repository if it is not one yet, and point it at the
+   remote. In the app, click the git badge in the top bar ("Saved", "3 unsaved" or "No git") and
+   choose **Initialize Repository**, or **Enable** if the vault is already a repository. Then, in a
+   terminal inside the vault:
+
+   ```sh
+   git remote add origin <the repository's address>
+   git push -u origin HEAD
+   ```
+
+   If you have the GitHub command line, `gh repo create <name> --private --source . --remote origin --push`
+   does both steps.
+4. Choose how often Ascend saves on the **Git** tab of Settings, in the **Commit frequency** list.
+   The default is every 15 minutes.
+
+Ascend never adds the remote for you. Until a remote named `origin` exists, it only commits on this
+computer and pushes nothing.
+
+### On the second computer
+
+1. Install Ascend and run `ascend install --clone <the repository's address>`. Add
+   `--vault <path>` to choose the folder; otherwise it uses `Documents/Ascend` in your home folder.
+   The folder must be empty or not exist yet, so the command can never overwrite a vault. An address
+   that contains a password is refused. Sign in with `gh auth login` and `gh auth setup-git` instead.
+2. Click the git badge in the top bar and choose **Enable**, then pick a commit frequency on the
+   **Git** tab of Settings. The
+   frequency and your agreement to let Ascend run git are kept per computer, not in the vault, so
+   each computer asks once.
+3. Install the extension in each browser you use on this computer. Blocking is kept by each
+   computer's own Service, so it has to be set up on both.
+
+If you clone the repository yourself with git on Windows, clone with
+`git clone -c core.autocrlf=false <address> <folder>`, or run `git config core.autocrlf false` in the
+vault afterwards. Otherwise git can check every note out with Windows line endings, so every note
+looks changed. `ascend install --clone` does this for you.
+
+### How the two computers stay in step
+
+- **Saving.** On your commit frequency, each computer commits what changed, pulls what the other one
+  has pushed, and pushes its own. When Ascend quits, it only commits.
+- **Pulling.** A computer with nothing unsaved pulls when its Service starts and then every five
+  minutes, so a computer you left open still receives the other's notes. If you have unsaved edits,
+  the next save commits them first and then pulls. With the **manual** commit frequency, nothing is
+  saved or pulled on its own.
+- **Private notes.** A note, folder or Realm you marked Private is kept out of git, so it never
+  reaches the other computer.
+- **The cache.** The `.ascend/` folder is not synced. Each computer rebuilds its own from your notes.
+
+You do not have to close Ascend on one computer before you use the other. It is still safest to let
+the first computer finish a save, which takes at most a few minutes, before you start on the other,
+and to avoid editing the same Daily Note on both computers at the same time.
+
+### When both computers changed the same note
+
+If the two computers changed the same note since they last met, git cannot merge it, and Ascend does
+not guess. It stops saving and syncing, keeps both versions, and tells you: the git badge shows
+"Conflict", and a notification appears through the extension if the app tab is closed.
+
+Click the badge. The panel lists each conflicted note with the start of both versions, and for each
+one you choose:
+
+- **Keep this computer's version.** The other computer's change is dropped from the note.
+- **Keep the other computer's version.** This computer's change is dropped from the note.
+- **Keep both.** This computer's note stays, and the other computer's version is saved beside it as
+  `<name> (other computer <date>).md`, so you can copy over what you want. No note ever gets conflict
+  markers in it.
+
+**Apply my choices** stays off until every note has a choice. Ascend then applies them all, saves
+the result and pushes it, and sync starts again. Nothing is deleted for good, because every saved
+version stays in git history. If you fixed the conflict yourself with git, use **I fixed it myself:
+resume** instead. A note deleted on one computer and changed on the other is handled the same way.
+
+If the other computer changes again while you are choosing, Ascend applies nothing and asks you to
+look at the list again.
+
 ## What the Service does in the background
 
 The Service is a small program that runs on your computer. It:
@@ -267,7 +355,8 @@ The Service is a small program that runs on your computer. It:
 - keeps the Dungeon clock and fires Reminders;
 - tells the extension which sites to block;
 - keeps your vault under git. Commits are local, and a remote is optional. If it cannot merge
-  cleanly it stops and asks you, and never resolves a conflict on its own.
+  cleanly it stops and asks you, and never resolves a conflict on its own. To use one vault on two
+  computers, see [Use your vault on two computers](#use-your-vault-on-two-computers).
 
 The installer registers it to start at login, so it is running before you open a browser. It has no
 tray icon. Its state shows in the app tab (a small dot that is lit when the Service is reachable)
@@ -284,6 +373,7 @@ application-data folder under `ascend` (on Windows `%APPDATA%\ascend`), never in
 | `ascend stop` | Stop the Service. |
 | `ascend --vault <path>` | Use or create a vault and run the Service in the foreground. |
 | `ascend install` | Choose a vault, register the native host and start-at-login, start the Service and open the app. Safe to repeat. |
+| `ascend install --clone <address>` | Clone your vault's repository into an empty folder (`--vault <path>`), then install. For a second computer. |
 | `ascend uninstall` | Undo install and remove the binary. Your vault is never touched. |
 | `ascend update` | Fetch and install the latest release. `ascend update --check` only reports. Nothing runs this for you. |
 | `ascend native-host` | Register or re-register the extension's native host. |
