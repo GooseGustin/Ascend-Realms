@@ -1,4 +1,4 @@
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ServiceConfig } from "@ascend/shared";
 import { readConfig, writeConfig } from "./config.js";
@@ -255,6 +255,59 @@ export async function chooseVault(
   return path.resolve(answer || fallback);
 }
 
+/**
+ * Refuses a clone address that would put a credential where it should not go.
+ * A password in the address ends up in `.git/config` inside the vault, which is
+ * then committed, pushed and read by every tool that touches the vault
+ * (ADR-0016). A leading dash would be read by git as an option.
+ */
+export function checkCloneUrl(url: string): void {
+  if (!url.trim()) throw new Error("--clone needs the address of your vault's repository.");
+  if (url.startsWith("-")) throw new Error("The repository address may not start with a dash.");
+  if (/^[a-z][a-z0-9+.-]*:\/\/[^/@\s]*:[^/@\s]*@/i.test(url)) {
+    throw new Error(
+      "The repository address contains a password. Remove it and sign in through git's credential helper instead " +
+        "(for GitHub: `gh auth login` and `gh auth setup-git`).",
+    );
+  }
+}
+
+/** Whether `directory` is missing or holds nothing, which is the only place a clone may go. */
+async function isEmptyOrMissing(directory: string): Promise<boolean> {
+  try {
+    return (await readdir(directory)).length === 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+}
+
+/**
+ * Clones an existing vault's repository into `target` for a second machine
+ * (#196). It never writes into a folder that has anything in it, so it cannot
+ * overwrite a vault. The clone runs with `core.autocrlf=false`, and the setting
+ * is saved in the new repository: a Windows machine's global `autocrlf=true`
+ * would otherwise check every file out with CRLF, make the whole vault look
+ * modified, and have the next auto-save commit the line endings of every note.
+ * Cloning does not turn auto-commit on; that is still the user's choice in
+ * Settings (ADR-0014).
+ */
+export async function cloneVault(deps: Pick<InstallDeps, "run" | "log">, url: string, target: string): Promise<void> {
+  checkCloneUrl(url);
+  if (!(await isEmptyOrMissing(target))) {
+    throw new Error(
+      `${target} already has files in it, so the vault was not cloned there. Choose an empty folder with --vault, or leave out --clone to use the folder as it is.`,
+    );
+  }
+  const cloned = await deps
+    .run(["git", "-c", "core.autocrlf=false", "clone", "--", url, target])
+    .catch(() => ({ code: -1, stderr: "git could not be started. Install git and try again." }));
+  if (cloned.code !== 0) throw new Error(`git clone failed: ${cloned.stderr.trim() || "no message"}`);
+  const configured = await deps.run(["git", "-C", target, "config", "core.autocrlf", "false"]);
+  if (configured.code !== 0) throw new Error(`git config failed: ${configured.stderr.trim() || "no message"}`);
+  deps.log(`Cloned your vault into ${target}`);
+}
+
 /** What `ascend install` did, so a caller (and a test) can see each step. */
 export interface InstallResult {
   vault: string;
@@ -268,6 +321,12 @@ export interface InstallResult {
  * config, registers the native host, registers start-at-login, starts the
  * Service and opens the app tab. Each step is repeatable, so running it again
  * repairs a half-finished install.
+ *
+ * With `options.clone`, the vault is first cloned from that repository into
+ * the folder named by `--vault`, or the default folder. This happens before
+ * anything is saved, so a failed clone leaves the configuration untouched. The
+ * already-configured vault is not used here: a clone always needs a folder
+ * chosen for it.
  */
 export async function installAscend(
   configDir: string,
@@ -275,9 +334,16 @@ export async function installAscend(
   vaultArgument: string | undefined,
   deps: InstallDeps,
   hostOptions: NativeHostOptions = {},
+  options: { clone?: string | undefined } = {},
 ): Promise<InstallResult> {
   const config = await readConfig(configDir);
-  const vault = await chooseVault(deps, vaultArgument, config.vault);
+  let vault: string;
+  if (options.clone !== undefined) {
+    vault = path.resolve(vaultArgument || defaultVaultPath(deps.home));
+    await cloneVault(deps, options.clone, vault);
+  } else {
+    vault = await chooseVault(deps, vaultArgument, config.vault);
+  }
   await writeConfig(configDir, { ...config, environment, vault });
   deps.log(`Vault: ${vault}`);
 

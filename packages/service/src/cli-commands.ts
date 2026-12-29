@@ -31,6 +31,8 @@ export type { NativeHostTargets, RegistryWriter } from "./native-host-install.js
 interface ParsedArgs {
   command?: string;
   vault?: string;
+  /** `ascend install --clone <url>`: fetch an existing vault's repository for a second machine. */
+  clone?: string;
   /** `ascend update --check`: report, change nothing. */
   check?: boolean;
   configDir?: string;
@@ -79,6 +81,13 @@ function parseArgs(args: string[]): ParsedArgs {
       index += 1;
     } else if (arg.startsWith("--vault=")) {
       parsed.vault = arg.slice("--vault=".length);
+    } else if (arg === "--clone") {
+      const value = args[index + 1];
+      if (value === undefined) throw new Error("Missing value for --clone");
+      parsed.clone = value;
+      index += 1;
+    } else if (arg.startsWith("--clone=")) {
+      parsed.clone = arg.slice("--clone=".length);
     } else if (!arg.startsWith("-")) {
       parsed.positional.push(arg);
     }
@@ -102,6 +111,7 @@ Usage:
   ascend config set <key> <v>  Write one configuration value
   ascend native-host           Register (or re-register) the extension's native messaging host
   ascend install               Start at login, register the native host, pick a vault, open the app
+  ascend install --clone <url> Same, after cloning your vault's repository (a second computer)
   ascend uninstall             Undo install and remove this binary; your vault is never touched
   ascend update [--check]      Check the release feed and replace this binary (only when you run it)
   ascend open                  Open the app in your browser (the address changes on every start)
@@ -372,7 +382,14 @@ async function installCommand(parsed: ParsedArgs): Promise<void> {
     throw new Error("`ascend install` registers the production Service; it does not take --dev.");
   }
   const configDir = parsed.configDir ?? getConfigDir(environment);
-  await installAscend(configDir, environment, parsed.vault, realInstallDeps(configDir, environment, parsed.configDir !== undefined));
+  await installAscend(
+    configDir,
+    environment,
+    parsed.vault,
+    realInstallDeps(configDir, environment, parsed.configDir !== undefined),
+    {},
+    { clone: parsed.clone },
+  );
 }
 
 async function uninstallCommand(parsed: ParsedArgs): Promise<void> {

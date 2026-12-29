@@ -6,7 +6,9 @@ import path from "node:path";
 import { EXTENSION_ID } from "@ascend/shared";
 import {
   autostartEntry,
+  checkCloneUrl,
   chooseVault,
+  cloneVault,
   type CommandRunner,
   type InstallDeps,
   installAscend,
@@ -290,5 +292,100 @@ describe("ensureDirectory", () => {
         throw new Error("EPERM");
       }),
     ).rejects.toThrow("EPERM");
+  });
+});
+
+describe("ascend install --clone (#196)", () => {
+  const url = "https://github.com/someone/vault.git";
+
+  it("refuses an address with a password, a leading dash or nothing at all", () => {
+    expect(() => checkCloneUrl("https://me:secret@github.com/me/vault.git")).toThrow("password");
+    expect(() => checkCloneUrl("--upload-pack=evil")).toThrow("dash");
+    expect(() => checkCloneUrl("  ")).toThrow("address");
+    expect(() => checkCloneUrl("https://github.com/me/vault.git")).not.toThrow();
+    expect(() => checkCloneUrl("git@github.com:me/vault.git")).not.toThrow();
+  });
+
+  it("clones with autocrlf off, saves the setting, and passes the address after `--`", async () => {
+    const target = path.join(root, "vault");
+    await cloneVault(deps(), url, target);
+    expect(recorded.commands).toEqual([
+      ["git", "-c", "core.autocrlf=false", "clone", "--", url, target],
+      ["git", "-C", target, "config", "core.autocrlf", "false"],
+    ]);
+  });
+
+  it("never clones into a folder that has files in it", async () => {
+    const target = path.join(root, "vault");
+    await mkdir(target, { recursive: true });
+    await writeFile(path.join(target, "Note.md"), "# mine\n", "utf8");
+    await expect(cloneVault(deps(), url, target)).rejects.toThrow("already has files");
+    expect(recorded.commands).toEqual([]);
+    expect(await readFile(path.join(target, "Note.md"), "utf8")).toBe("# mine\n");
+  });
+
+  it("accepts an empty folder", async () => {
+    const target = path.join(root, "vault");
+    await mkdir(target, { recursive: true });
+    await cloneVault(deps(), url, target);
+    expect(recorded.commands).toHaveLength(2);
+  });
+
+  it("reports a failed clone and a missing git", async () => {
+    const failing = deps({ run: async () => ({ code: 128, stderr: "fatal: repository not found\n" }) });
+    await expect(cloneVault(failing, url, path.join(root, "v1"))).rejects.toThrow("repository not found");
+    const missing = deps({
+      run: async () => {
+        throw new Error("spawn git ENOENT");
+      },
+    });
+    await expect(cloneVault(missing, url, path.join(root, "v2"))).rejects.toThrow("Install git");
+  });
+
+  it("installs into the cloned folder, ignoring the configured vault, and saves it", async () => {
+    await installAscend(configDir, "production", path.join(root, "old"), deps());
+    recorded.commands = [];
+    const target = path.join(root, "second-pc");
+    const result = await installAscend(configDir, "production", target, deps(), { compiled: true }, { clone: url });
+    expect(result.vault).toBe(target);
+    expect((await readConfig(configDir)).vault).toBe(target);
+    expect(recorded.commands[0]).toEqual(["git", "-c", "core.autocrlf=false", "clone", "--", url, target]);
+    expect(recorded.log).toContain(`Cloned your vault into ${target}`);
+  });
+
+  it("leaves the configuration untouched when the clone fails", async () => {
+    await installAscend(configDir, "production", path.join(root, "old"), deps());
+    const failing = deps({ run: async () => ({ code: 128, stderr: "fatal: nope" }) });
+    await expect(
+      installAscend(configDir, "production", path.join(root, "new"), failing, { compiled: true }, { clone: url }),
+    ).rejects.toThrow("git clone failed");
+    expect((await readConfig(configDir)).vault).toBe(path.join(root, "old"));
+  });
+
+  it("really clones a local repository, with LF files and autocrlf saved off", async () => {
+    const run: CommandRunner = async (command) => {
+      const proc = Bun.spawnSync(command, { stdout: "ignore", stderr: "pipe" });
+      return { code: proc.exitCode ?? -1, stderr: new TextDecoder().decode(proc.stderr) };
+    };
+    const git = (cwd: string, ...args: string[]): string =>
+      new TextDecoder().decode(
+        Bun.spawnSync(["git", "-c", "user.name=T", "-c", "user.email=t@localhost", ...args], { cwd }).stdout,
+      ).trim();
+    const remote = path.join(root, "remote.git");
+    const seed = path.join(root, "seed");
+    await mkdir(seed, { recursive: true });
+    git(root, "init", "--bare", "-b", "main", remote);
+    git(seed, "init", "-b", "main");
+    await writeFile(path.join(seed, "Daily.md"), "base\n");
+    git(seed, "add", "-A");
+    git(seed, "commit", "-m", "base");
+    git(seed, "push", remote, "main");
+
+    const target = path.join(root, "second-pc");
+    await cloneVault(deps({ run }), remote, target);
+
+    expect(await readFile(path.join(target, "Daily.md"), "utf8")).toBe("base\n");
+    expect(git(target, "config", "--local", "core.autocrlf")).toBe("false");
+    expect(git(target, "status", "--porcelain")).toBe("");
   });
 });
