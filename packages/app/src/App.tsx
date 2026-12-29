@@ -742,6 +742,9 @@ export function App() {
       await load(selectedRealm, selectedPath);
     }, "Unable to sync");
 
+  // The choices were applied by the Service; only the status and notes need reloading.
+  const handleGitResolved = () => void guard(() => load(selectedRealm, selectedPath), "Unable to reload");
+
   const handleGitResume = () =>
     void guard(async () => {
       await api.git.resume();
@@ -1487,6 +1490,8 @@ export function App() {
               onDecline={handleGitDecline}
               onCommit={handleGitCommit}
               onResume={handleGitResume}
+              conflictClient={api.git}
+              onResolved={handleGitResolved}
               onClose={() => setShowGitConsent(false)}
             />
           </div>

@@ -100,7 +100,7 @@ export function syncHaltedNotice(paths: string[], now: number): Notice {
     id: `sync-halted:${now}`,
     kind: "sync-halted",
     title: "Vault sync halted",
-    body: `Pulling changes conflicted in ${files}. Auto-commit is paused and both versions are kept; resolve it in git, then resume.`,
+    body: `Pulling changes conflicted in ${files}. Auto-commit is paused and both versions are kept; open Ascend to choose which version to keep.`,
     missed: false,
     createdAt: now,
   };

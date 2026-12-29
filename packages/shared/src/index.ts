@@ -194,6 +194,31 @@ export interface GitStatus {
   consent: "unasked" | "granted" | "declined";
 }
 
+/** What the user can decide for one conflicted note (ADR-0039). */
+export const CONFLICT_CHOICES = ["mine", "theirs", "both"] as const;
+
+/** One of {@link CONFLICT_CHOICES}: this computer's version, the other's, or both. */
+export type ConflictChoice = (typeof CONFLICT_CHOICES)[number];
+
+/** Narrows an unknown value to a {@link ConflictChoice}. */
+export function isConflictChoice(value: unknown): value is ConflictChoice {
+  return typeof value === "string" && (CONFLICT_CHOICES as readonly string[]).includes(value);
+}
+
+/** One note that conflicted when sync halted, with what each side has (`GET /api/git/conflicts`). */
+export interface GitConflict {
+  /** Vault-relative, POSIX. */
+  path: string;
+  /** Whether this computer still has the note. */
+  hereExists: boolean;
+  /** Whether the other computer still has the note. */
+  thereExists: boolean;
+  /** The start of this computer's text, or `undefined` for a missing or binary note. */
+  herePreview: string | undefined;
+  /** The start of the other computer's text, or `undefined` for a missing or binary note. */
+  therePreview: string | undefined;
+}
+
 /**
  * How often the Service saves the vault to git on its own. Machine-local, so
  * it is never in the vault. `on-save` commits a few seconds after the last

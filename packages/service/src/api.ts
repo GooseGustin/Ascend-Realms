@@ -52,6 +52,7 @@ import {
 } from "./inbox.js";
 import * as trash from "./trash.js";
 import * as git from "./git.js";
+import * as gitConflicts from "./git-conflicts.js";
 import { addPrivate, listPrivate, removePrivate } from "./private-notes.js";
 import { replaceFrontmatterEntry } from "./frontmatter.js";
 import type { GitContext } from "./git.js";
@@ -1171,6 +1172,21 @@ export async function handleRequest(request: Request, context: RequestContext): 
       }
       if (url.pathname === "/api/git/resume" && request.method === "POST") {
         return sendJson(git.gitResume(gitContext), {}, request, port);
+      }
+      // ADR-0039: the halted notes with a preview of each side, then the user's
+      // choice for every one of them.
+      if (url.pathname === "/api/git/conflicts" && request.method === "GET") {
+        const result = await gitConflicts.listConflicts(gitContext);
+        return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
+      }
+      if (url.pathname === "/api/git/resolve" && request.method === "POST") {
+        const body = await readBody<{ choices?: unknown }>(request);
+        const choices = body.choices;
+        if (typeof choices !== "object" || choices === null || Array.isArray(choices)) {
+          return sendError("A choice for each conflicted note is required", 400, undefined, request, port);
+        }
+        const result = await gitConflicts.resolveConflicts(gitContext, choices as Record<string, unknown>);
+        return sendJson(result, { status: result.ok ? 200 : 400 }, request, port);
       }
     }
 
